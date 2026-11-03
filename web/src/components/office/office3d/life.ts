@@ -1,5 +1,6 @@
 import { mentionHandles } from "../../../lib/mentions"
 import type { Member, StreamEvent } from "../../../types"
+import type { WaitStage } from "../life"
 import { resolveMemberByRef } from "./animations"
 
 export const MENTION_PULSE_MS = 60_000
@@ -71,4 +72,371 @@ export function nextCodeScroll(offset: number, deltaSec: number, reducedMotion: 
   if (reducedMotion || deltaSec <= 0) return offset
   const next = offset - deltaSec * 0.08
   return next - Math.floor(next)
+}
+
+export const LOUNGE_WALK_MS = 2000
+export const CONFETTI_MAX = 180
+export const CONFETTI_PER_BURST = 36
+
+const CONFETTI_COLORS = ["#0e7c74", "#8a4b08", "#b42318", "#1d5bbf", "#a85800"] as const
+
+export interface WorldRect {
+  x: number
+  z: number
+  w: number
+  d: number
+}
+
+export interface Vec2 {
+  x: number
+  z: number
+}
+
+export interface LoungeSlot {
+  id: string
+  x: number
+  y: number
+  z: number
+  seated: boolean
+  yaw: number
+}
+
+export interface LoungeBox {
+  x: number
+  y: number
+  z: number
+  w: number
+  h: number
+  d: number
+}
+
+export interface LoungeLayout {
+  x: number
+  z: number
+  w: number
+  d: number
+  sofa: LoungeBox
+  table: LoungeBox
+  plant: { x: number; y: number; z: number }
+  slots: LoungeSlot[]
+}
+
+export interface WaitVisual {
+  tapping: boolean
+  hourglass: boolean
+  cobweb: boolean
+  dozing: boolean
+  zSprite: boolean
+}
+
+export interface ConfettiParticle {
+  x: number
+  y: number
+  z: number
+  rx: number
+  ry: number
+  rz: number
+  color: string
+}
+
+export function rectsOverlap(a: WorldRect, b: WorldRect, pad = 0): boolean {
+  return Math.abs(a.x - b.x) < (a.w + b.w) / 2 + pad && Math.abs(a.z - b.z) < (a.d + b.d) / 2 + pad
+}
+
+function minDeskClearance(rect: WorldRect, desks: readonly WorldRect[]): number {
+  if (desks.length === 0) return 8
+  let best = Infinity
+  for (const desk of desks) {
+    const dx = Math.abs(rect.x - desk.x) - (rect.w + desk.w) / 2
+    const dz = Math.abs(rect.z - desk.z) - (rect.d + desk.d) / 2
+    const gap = Math.max(dx, dz)
+    if (gap < best) best = gap
+  }
+  return best
+}
+
+function loungeSlots(x: number, z: number, yaw: number): LoungeSlot[] {
+  const side = Math.cos(yaw)
+  const along = Math.sin(yaw)
+  return [
+    { id: "sit-0", x: x - 0.38 * along, y: 0.34, z: z - 0.38 * side, seated: true, yaw },
+    { id: "sit-1", x: x + 0.38 * along, y: 0.34, z: z + 0.38 * side, seated: true, yaw },
+    { id: "stand-0", x: x - 0.95 * along + 0.35 * side, y: 0, z: z - 0.95 * side - 0.35 * along, seated: false, yaw },
+    { id: "stand-1", x: x + 0.95 * along + 0.35 * side, y: 0, z: z + 0.95 * side - 0.35 * along, seated: false, yaw },
+  ]
+}
+
+export function placeLounge(floorW: number, floorD: number, desks: readonly WorldRect[]): LoungeLayout {
+  let w = Math.min(2.5, Math.max(1.8, floorW * 0.28))
+  let d = Math.min(1.8, Math.max(1.2, floorD * 0.22))
+  const halfW = floorW / 2
+  const halfD = floorD / 2
+
+  const corners = (lw: number, ld: number) => [
+    { x: -halfW + lw / 2 + 0.18, z: halfD - ld / 2 - 0.18, yaw: Math.PI },
+    { x: halfW - lw / 2 - 0.18, z: halfD - ld / 2 - 0.18, yaw: Math.PI },
+    { x: -halfW + lw / 2 + 0.18, z: -halfD + ld / 2 + 0.18, yaw: 0 },
+    { x: halfW - lw / 2 - 0.18, z: -halfD + ld / 2 + 0.18, yaw: 0 },
+  ]
+
+  let chosen = corners(w, d)[0]!
+  let bestGap = -Infinity
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    for (const corner of corners(w, d)) {
+      const rect = { x: corner.x, z: corner.z, w, d }
+      if (Math.abs(rect.x) + w / 2 > halfW + 0.02) continue
+      if (Math.abs(rect.z) + d / 2 > halfD + 0.02) continue
+      const overlaps = desks.some((desk) => rectsOverlap(rect, desk, 0.12))
+      const gap = minDeskClearance(rect, desks)
+      if (!overlaps && gap > bestGap) {
+        bestGap = gap
+        chosen = corner
+      }
+    }
+    if (bestGap > 0) break
+    w *= 0.86
+    d *= 0.86
+  }
+
+  const sofa: LoungeBox = {
+    x: chosen.x,
+    y: 0.2,
+    z: chosen.z + (chosen.yaw === 0 ? -0.28 : 0.28),
+    w: Math.min(1.5, w * 0.62),
+    h: 0.38,
+    d: 0.46,
+  }
+  const table: LoungeBox = {
+    x: chosen.x,
+    y: 0.1,
+    z: chosen.z + (chosen.yaw === 0 ? 0.28 : -0.28),
+    w: Math.min(0.78, w * 0.34),
+    h: 0.18,
+    d: 0.46,
+  }
+  const plant = {
+    x: chosen.x + w * 0.38,
+    y: 0.28,
+    z: chosen.z + (chosen.yaw === 0 ? -d * 0.32 : d * 0.32),
+  }
+
+  return {
+    x: chosen.x,
+    z: chosen.z,
+    w,
+    d,
+    sofa,
+    table,
+    plant,
+    slots: loungeSlots(sofa.x, sofa.z, chosen.yaw),
+  }
+}
+
+export function assignLoungeSlots(memberIds: readonly string[], layout: LoungeLayout): Map<string, LoungeSlot> {
+  const assigned = new Map<string, LoungeSlot>()
+  const ids = [...memberIds].sort()
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i]
+    const slot = layout.slots[i % layout.slots.length]
+    if (id && slot) assigned.set(id, slot)
+  }
+  return assigned
+}
+
+function segmentHitsDesk(a: Vec2, b: Vec2, desks: readonly WorldRect[]): boolean {
+  for (let i = 1; i < 8; i += 1) {
+    const t = i / 8
+    const x = a.x + (b.x - a.x) * t
+    const z = a.z + (b.z - a.z) * t
+    if (desks.some((desk) => rectsOverlap({ x, z, w: 0.28, d: 0.28 }, desk))) return true
+  }
+  return false
+}
+
+export function loungePath(from: Vec2, to: Vec2, desks: readonly WorldRect[]): Vec2[] {
+  if (!segmentHitsDesk(from, to, desks)) return [from, to]
+  const viaX: Vec2 = { x: to.x, z: from.z }
+  const viaZ: Vec2 = { x: from.x, z: to.z }
+  const viaXClear = !segmentHitsDesk(from, viaX, desks) && !segmentHitsDesk(viaX, to, desks)
+  const viaZClear = !segmentHitsDesk(from, viaZ, desks) && !segmentHitsDesk(viaZ, to, desks)
+  if (viaZClear) return [from, viaZ, to]
+  if (viaXClear) return [from, viaX, to]
+  const skirt: Vec2 = {
+    x: from.x + Math.sign(to.x - from.x || 1) * 2.4,
+    z: from.z + Math.sign(to.z - from.z || 1) * 2.4,
+  }
+  return [from, viaZ, skirt, to]
+}
+
+function pathLength(path: readonly Vec2[]): number {
+  let len = 0
+  for (let i = 1; i < path.length; i += 1) {
+    const prev = path[i - 1]!
+    const next = path[i]!
+    len += Math.hypot(next.x - prev.x, next.z - prev.z)
+  }
+  return len
+}
+
+function pointAlongPath(path: readonly Vec2[], t: number): Vec2 {
+  if (path.length === 0) return { x: 0, z: 0 }
+  if (path.length === 1 || t <= 0) return path[0]!
+  if (t >= 1) return path[path.length - 1]!
+  const total = pathLength(path)
+  if (total <= 1e-6) return path[path.length - 1]!
+  let remain = t * total
+  for (let i = 1; i < path.length; i += 1) {
+    const prev = path[i - 1]!
+    const next = path[i]!
+    const seg = Math.hypot(next.x - prev.x, next.z - prev.z)
+    if (remain <= seg || i === path.length - 1) {
+      const u = seg <= 1e-6 ? 1 : remain / seg
+      return { x: prev.x + (next.x - prev.x) * u, z: prev.z + (next.z - prev.z) * u }
+    }
+    remain -= seg
+  }
+  return path[path.length - 1]!
+}
+
+export function sampleLoungeWalk(
+  path: readonly Vec2[],
+  startedAt: number,
+  now: number,
+  reducedMotion: boolean,
+): {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  walking: boolean
+  arrived: boolean
+  progress: number
+} {
+  const end = path[path.length - 1] ?? { x: 0, z: 0 }
+  const start = path[0] ?? end
+  const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, LOUNGE_WALK_MS > 0 ? (now - startedAt) / LOUNGE_WALK_MS : 1))
+  const arrived = progress >= 1
+  const walking = !arrived && !reducedMotion
+  const point = arrived || reducedMotion ? end : pointAlongPath(path, progress)
+  let yaw = 0
+  if (path.length >= 2) {
+    const ahead = arrived ? end : pointAlongPath(path, Math.min(1, progress + 0.04))
+    const back = progress <= 0 ? start : point
+    const dx = ahead.x - back.x
+    const dz = ahead.z - back.z
+    if (Math.hypot(dx, dz) > 1e-4) yaw = Math.atan2(dx, dz)
+  }
+  const stride = walking ? Math.abs(Math.sin(progress * Math.PI * 10)) * 0.04 : 0
+  return {
+    x: point.x,
+    y: walking ? stride : 0,
+    z: point.z,
+    yaw,
+    walking,
+    arrived,
+    progress,
+  }
+}
+
+export function waitVisual(stage: WaitStage | undefined, reducedMotion: boolean): WaitVisual | null {
+  if (!stage) return null
+  if (stage === "fresh") {
+    return { tapping: false, hourglass: false, cobweb: false, dozing: false, zSprite: false }
+  }
+  if (stage === "restless") {
+    return { tapping: !reducedMotion, hourglass: true, cobweb: false, dozing: false, zSprite: false }
+  }
+  if (stage === "cobweb") {
+    return { tapping: false, hourglass: false, cobweb: true, dozing: false, zSprite: false }
+  }
+  return { tapping: false, hourglass: false, cobweb: false, dozing: true, zSprite: true }
+}
+
+export function sampleArc(
+  from: [number, number, number],
+  to: [number, number, number],
+  t: number,
+): [number, number, number] {
+  const clamped = Math.min(1, Math.max(0, t))
+  const mx = (from[0] + to[0]) / 2
+  const mz = (from[2] + to[2]) / 2
+  const span = Math.hypot(to[0] - from[0], to[2] - from[2])
+  const my = Math.max(from[1], to[1]) + 0.85 + span * 0.14
+  const u = 1 - clamped
+  return [
+    u * u * from[0] + 2 * u * clamped * mx + clamped * clamped * to[0],
+    u * u * from[1] + 2 * u * clamped * my + clamped * clamped * to[1],
+    u * u * from[2] + 2 * u * clamped * mz + clamped * clamped * to[2],
+  ]
+}
+
+export function sampleConfetti(
+  origin: [number, number, number],
+  startedAt: number,
+  now: number,
+  reducedMotion: boolean,
+  count = CONFETTI_PER_BURST,
+): ConfettiParticle[] {
+  const n = Math.min(Math.max(0, count), CONFETTI_MAX)
+  const age = Math.max(0, now - startedAt) / 1000
+  const out: ConfettiParticle[] = []
+  for (let i = 0; i < n; i += 1) {
+    const ang = i * 0.73
+    const spread = 0.35 + (i % 7) * 0.06
+    const color = CONFETTI_COLORS[i % CONFETTI_COLORS.length] ?? CONFETTI_COLORS[0]
+    if (reducedMotion) {
+      out.push({
+        x: origin[0] + Math.cos(ang) * spread,
+        y: 0.05,
+        z: origin[2] + Math.sin(ang) * spread,
+        rx: 0.4,
+        ry: ang,
+        rz: 0.2,
+        color,
+      })
+      continue
+    }
+    const t = Math.min(age, 1.6)
+    const speed = 0.7 + (i % 5) * 0.1
+    const y = origin[1] + speed * t * 1.4 - 2.6 * t * t
+    out.push({
+      x: origin[0] + Math.cos(ang) * spread * (0.3 + t),
+      y: Math.max(0.04, y),
+      z: origin[2] + Math.sin(ang) * spread * (0.3 + t),
+      rx: t * 4.1 + i,
+      ry: ang + t * 2.2,
+      rz: t * 1.6,
+      color,
+    })
+  }
+  return out
+}
+
+export function celebrateHopY(ageMs: number, reducedMotion: boolean): number {
+  if (reducedMotion || ageMs < 0 || ageMs > 800) return 0
+  return Math.abs(Math.sin((ageMs / 800) * Math.PI * 2)) * 0.16
+}
+
+export function beaconRotation(elapsedSec: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 0
+  return elapsedSec * 2.4
+}
+
+export function authorMap(messages: readonly { id: string; author_id: string }[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const message of messages) map.set(message.id, message.author_id)
+  return map
+}
+
+export function lastMessageTimes(
+  messages: readonly { author_id: string; created_at: string }[],
+): Map<string, number> {
+  const map = new Map<string, number>()
+  for (const message of messages) {
+    const at = Date.parse(message.created_at)
+    if (Number.isNaN(at)) continue
+    const prev = map.get(message.author_id)
+    if (prev === undefined || at > prev) map.set(message.author_id, at)
+  }
+  return map
 }

@@ -1,7 +1,7 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import type { Approval, Channel, Department, Lane, Member, Run, StreamEvent } from "../../../types"
+import type { Approval, Channel, Department, Lane, Member, Message, Run, StreamEvent } from "../../../types"
 import { DESK_H, DESK_W, layoutRoom } from "../layout"
 import { directorLabelAnchor, zoneLabelAnchor } from "./labels"
 import { deriveMemberDesk, deriveOfficeDesks } from "../state"
@@ -646,5 +646,130 @@ describe("Office3DScene", () => {
     expect(dirLabel.z).toBeGreaterThan(rug.z + rug.d / 2)
     expect(Math.abs(dirLabel.x - rug.x)).toBeLessThan(rug.w / 2)
     for (const { rect } of worlds) expect(inside(rect, dirLabel)).toBe(false)
+  })
+
+  it("sends a quiet agent to the lounge and keeps anyone waiting at their desk", async () => {
+    const quietRun: Run = {
+      id: "r-old",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-old",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 40 * 60_000).toISOString(),
+      ended_at: new Date(now - 30 * 60_000).toISOString(),
+    }
+    const waitingRun: Run = {
+      id: "r-wait-long",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-wait",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "waiting_approval",
+      started_at: new Date(now - 12 * 60_000).toISOString(),
+    }
+    const desks = deriveOfficeDesks({ members, runs: [quietRun, waitingRun], approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs: [quietRun, waitingRun] })
+
+    expect(screen.getByTestId("office3d-lounge")).toBeInTheDocument()
+    expect(screen.getByTestId("lounge3d-m-coder")).toHaveTextContent("Coder")
+    expect(screen.queryByTestId("lounge3d-m-claude")).toBeNull()
+    expect(screen.queryByTestId("lounge3d-m-director")).toBeNull()
+    expect(screen.getByTestId("fallback-desk-m-coder")).toHaveAttribute("data-whereabouts", "lounge")
+    expect(screen.getByTestId("fallback-desk-m-claude")).toHaveAttribute("data-whereabouts", "desk")
+    expect(screen.getByTestId("fallback-desk-m-claude")).toHaveAttribute("data-wait-stage", "cobweb")
+    expect(screen.getByTestId("wait-stage3d-m-claude")).toHaveAttribute("data-stage", "cobweb")
+    expect(screen.getByTestId("wait-stage3d-m-claude")).toHaveTextContent("waiting a long time")
+    expect(screen.getByTestId("fallback-desk-m-director")).toHaveAttribute("data-whereabouts", "desk")
+  })
+
+  it("shows celebrate and alarm moments, live links, and couriers in the accessible layer", async () => {
+    const celebrateRun: Run = {
+      id: "r-celeb",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-c",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 20_000).toISOString(),
+      ended_at: new Date(now - 2_000).toISOString(),
+      verification: { ok: true, detail: "" },
+      diff_stat: { files: 1, insertions: 4, deletions: 0 },
+    }
+    const alarmRun: Run = {
+      id: "r-alarm",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-a",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "failed",
+      started_at: new Date(now - 8 * 60_000).toISOString(),
+      ended_at: new Date(now - 3 * 60_000).toISOString(),
+      verification: { ok: false, detail: "tests" },
+    }
+    const liveHandoff: Run = {
+      id: "r-link",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-h",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "running",
+      started_at: new Date(now - 30_000).toISOString(),
+      handoff: true,
+    }
+    const doneHandoff: Run = {
+      id: "r-parcel",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-p",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 20_000).toISOString(),
+      ended_at: new Date(now - 2_000).toISOString(),
+      handoff: true,
+      verification: { ok: true, detail: "" },
+    }
+    const messages: Message[] = [
+      {
+        id: "msg-h",
+        channel_id: "ch-general",
+        author_id: "m-claude",
+        body: "please take this",
+        mentions: ["m-coder"],
+        created_at: new Date(now - 30_000).toISOString(),
+      },
+      {
+        id: "msg-p",
+        channel_id: "ch-general",
+        author_id: "m-director",
+        body: "need this shipped",
+        mentions: ["m-coder"],
+        created_at: new Date(now - 20_000).toISOString(),
+      },
+    ]
+    const runs = [celebrateRun, alarmRun, liveHandoff, doneHandoff]
+    const desks = deriveOfficeDesks({ members, runs, approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs, messages })
+
+    expect(screen.getByTestId("moment3d-r-celeb")).toHaveAttribute("data-kind", "celebrate")
+    expect(screen.getByTestId("moment3d-r-celeb")).toHaveTextContent("Verified")
+    expect(screen.getByTestId("moment3d-r-alarm")).toHaveAttribute("data-kind", "alarm")
+    expect(screen.getByTestId("moment3d-r-alarm")).toHaveTextContent("Checks failed")
+    expect(screen.getByTestId("link3d-r-link")).toHaveTextContent("@claude -> @coder")
+    expect(screen.getByTestId("courier3d-r-parcel")).toHaveAttribute("data-ok", "true")
+  })
+
+  it("labels dusk and dawn from dayPhase and keeps demand rendering when the room is still", async () => {
+    const dusk = new Date(2026, 9, 18, 18, 0, 0).getTime()
+    const duskDesks = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: dusk })
+    await renderScene3D({ desks: duskDesks, now: dusk, reducedMotion: true, webglAvailable: true })
+    expect(screen.getByTestId("office3d-day-period")).toHaveAttribute("data-period", "dusk")
+    expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "demand")
   })
 })

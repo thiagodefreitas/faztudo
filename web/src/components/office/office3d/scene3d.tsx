@@ -3,18 +3,28 @@ import { Billboard, Edges, Html } from "@react-three/drei"
 import type { GridHelper } from "three"
 import { Canvas } from "@react-three/fiber"
 import { useQueryClient } from "@tanstack/react-query"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { api } from "../../../api/client"
 import type { ThemeChoice } from "../../../lib/theme"
 import { onStreamEvent } from "../../../state/bus"
 import { useOpenDirect } from "../../../state/direct"
 import { qk } from "../../../state/keys"
 import { replaceById } from "../../../state/merge"
-import type { Approval, Channel, Department, Lane, Member, Run, StreamEvent } from "../../../types"
+import type { Approval, Channel, Department, Lane, Member, Message, Run, StreamEvent } from "../../../types"
 import { AgentAvatar } from "../../agent-avatar"
 import { WorkspaceNav } from "../../sidebar"
 import { avatarState } from "../avatar"
-import { layoutRoom, type PlacedZone, type Rect, type RoomArea, roomAreas, type Seat } from "../layout"
+import { DESK_H, DESK_W, layoutRoom, type PlacedZone, type Rect, type RoomArea, roomAreas, type Seat } from "../layout"
+import {
+  agentLinks,
+  couriers,
+  deskWaitStage,
+  officeMoments,
+  WAIT_STAGE_LABEL,
+  whereabouts,
+  type WaitStage,
+} from "../life"
+import { ActivityFeed, OfficeHudControls, OfficeReplayBar, SteerBox, useOfficeHud } from "../hud"
 import { DeskDetailPanel, deskMatchesLegend, Legend, type LegendKey, OfficeViewToggle, toggleLegendKey } from "../scene"
 import { type DeskInfo, useOfficeDesks, useReducedMotion } from "../state"
 import { ZoomControls } from "../zoom-controls"
@@ -30,6 +40,7 @@ import {
   CharacterSeatGroup,
   InstancedDeskFurniture,
   LaneMeterStrip3D,
+  RoamingAgent3D,
   seatWorldCoords,
   TaskBoard3D,
   WalkingHandoffActor3D,
@@ -39,11 +50,29 @@ import { SCALE_3D, toWorld } from "./coords"
 import { cycleDeskIndex, isTypingTarget, mapOfficeKey } from "./input"
 import {
   activeMentionIds,
+  assignLoungeSlots,
+  authorMap,
+  celebrateHopY,
+  lastMessageTimes,
+  LOUNGE_WALK_MS,
   MENTION_PULSE_MS,
   mentionRecordsFromEvent,
   mentionRecordsFromEvents,
   type MentionRecord,
+  placeLounge,
+  type LoungeSlot,
+  waitVisual,
+  type WorldRect,
 } from "./life"
+import {
+  AgentLinkArc3D,
+  ConfettiBurst3D,
+  CourierParcel3D,
+  LoungeSet3D,
+  memberHandle,
+  ZoneAlarm3D,
+  zoneWorldOf,
+} from "./moments"
 import { directorLabelAnchor, zoneLabelAnchor, type NameLabelPlacement } from "./labels"
 import {
   deriveCharacterIdentity,
@@ -236,6 +265,16 @@ function RoomWorld({
   onSelect,
   onOpenApproval,
   onFocusArea,
+  lounge,
+  loungeSlots,
+  deskRects,
+  moments,
+  links,
+  courierList,
+  waitByMember,
+  whereaboutsByMember,
+  hopByMember,
+  returning,
 }: {
   width: number
   height: number
@@ -263,6 +302,16 @@ function RoomWorld({
   onSelect: (desk: DeskInfo) => void
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
   onFocusArea: (area: RoomArea) => void
+  lounge: ReturnType<typeof placeLounge>
+  loungeSlots: ReadonlyMap<string, LoungeSlot>
+  deskRects: readonly WorldRect[]
+  moments: readonly { kind: "celebrate" | "alarm"; runId: string; agentId: string; at: number; label: string }[]
+  links: readonly { runId: string; fromId: string; toId: string; active: boolean }[]
+  courierList: readonly { runId: string; fromId: string; toId: string; progress: number; ok: boolean }[]
+  waitByMember: ReadonlyMap<string, WaitStage>
+  whereaboutsByMember: ReadonlyMap<string, "desk" | "lounge">
+  hopByMember: ReadonlyMap<string, number>
+  returning: ReadonlySet<string>
 }) {
   const floorW = width * SCALE_3D
   const floorD = height * SCALE_3D
@@ -299,15 +348,24 @@ function RoomWorld({
     return ids
   }, [handoffs])
 
+  const chairOf = (memberId: string) => {
+    const seat = seatsByMember.get(memberId)
+    if (!seat) return null
+    const coords = seatWorldCoords(seat, width, height)
+    return { x: coords.x, y: 0.2, z: coords.z + coords.chairOffsetZ, scale: coords.scale }
+  }
+
   const labelAnchors = useMemo(() => {
     const anchors: LabelAnchor[] = seats.map((seat) => {
       const coords = seatWorldCoords(seat, width, height)
       const stacked = seat.desk.state === "waiting_approval" || seat.desk.state === "out_of_quota"
+      const slot = loungeSlots.get(seat.desk.member.id)
+      const inLounge = whereaboutsByMember.get(seat.desk.member.id) === "lounge" && slot
       return {
         id: seat.desk.member.id,
-        x: coords.x,
-        y: 1.38 * coords.scale,
-        z: coords.z + coords.chairOffsetZ,
+        x: inLounge ? slot.x : coords.x,
+        y: inLounge ? 1.2 : 1.38 * coords.scale,
+        z: inLounge ? slot.z : coords.z + coords.chairOffsetZ,
         halfW: stacked ? 92 : 76,
         halfH: stacked ? 28 : 14,
       }
@@ -321,7 +379,7 @@ function RoomWorld({
       anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
     }
     return anchors
-  }, [seats, zones, rug, width, height])
+  }, [seats, zones, rug, width, height, loungeSlots, whereaboutsByMember])
 
   return (
     <group>
@@ -458,29 +516,168 @@ function RoomWorld({
       })()}
 
       {/* Instanced static desk, monitor, and office chair geometry */}
-      <InstancedDeskFurniture seats={seats} roomWidth={width} roomHeight={height} palette={palette} />
+      <InstancedDeskFurniture
+        seats={seats}
+        roomWidth={width}
+        roomHeight={height}
+        palette={palette}
+        lampsOn={lighting.deskLamps}
+      />
+
+      <LoungeSet3D layout={lounge} palette={palette} />
+
+      {Array.from(new Set(moments.filter((moment) => moment.kind === "alarm").map((moment) => moment.agentId))).map(
+        (agentId) => {
+          const chair = chairOf(agentId)
+          if (!chair) return null
+          const zone = zoneWorldOf(zones, width, height, chair) ?? {
+            id: "director",
+            x: 0,
+            z: 0,
+            w: 3,
+            d: 2,
+          }
+          if (rug && zone.id === "director") {
+            const rWorld = toWorld(rug, width, height)
+            return (
+              <ZoneAlarm3D
+                key={`alarm-${agentId}`}
+                zone={rWorld}
+                roomWidth={width}
+                roomHeight={height}
+                palette={palette}
+                reducedMotion={reducedMotion}
+              />
+            )
+          }
+          return (
+            <ZoneAlarm3D
+              key={`alarm-${agentId}`}
+              zone={zone}
+              roomWidth={width}
+              roomHeight={height}
+              palette={palette}
+              reducedMotion={reducedMotion}
+            />
+          )
+        },
+      )}
+
+      {moments
+        .filter((moment) => moment.kind === "celebrate")
+        .map((moment, _, list) => {
+          const chair = chairOf(moment.agentId)
+          const zone = chair ? zoneWorldOf(zones, width, height, chair) : null
+          const origin: [number, number, number] = zone
+            ? [zone.x, 1.35, zone.z]
+            : chair
+              ? [chair.x, 1.35, chair.z]
+              : [0, 1.35, 0]
+          return (
+            <ConfettiBurst3D
+              key={moment.runId}
+              origin={origin}
+              startedAt={moment.at}
+              now={now}
+              reducedMotion={reducedMotion}
+              bursts={list.length}
+            />
+          )
+        })}
+
+      {links.map((link) => {
+        const from = chairOf(link.fromId)
+        const to = chairOf(link.toId)
+        if (!from || !to) return null
+        return (
+          <AgentLinkArc3D
+            key={link.runId}
+            from={[from.x, 0.25, from.z]}
+            to={[to.x, 0.25, to.z]}
+            palette={palette}
+            active={link.active}
+          />
+        )
+      })}
+
+      {courierList.map((parcel) => {
+        const from = chairOf(parcel.fromId)
+        const to = chairOf(parcel.toId)
+        if (!from || !to) return null
+        return (
+          <CourierParcel3D
+            key={parcel.runId}
+            from={[from.x, 0.25, from.z]}
+            to={[to.x, 0.25, to.z]}
+            progress={parcel.progress}
+            ok={parcel.ok}
+            palette={palette}
+            reducedMotion={reducedMotion}
+          />
+        )
+      })}
 
       {/* Characters seated at desks */}
-      {seats.map((seat) => (
-        <CharacterSeatGroup
-          key={seat.desk.member.id}
-          seat={seat}
-          roomWidth={width}
-          roomHeight={height}
-          palette={palette}
-          theme={theme}
-          selected={selectedId === seat.desk.member.id}
-          focused={focusedId === seat.desk.member.id}
-          mentioned={mentionIds.has(seat.desk.member.id)}
-          placementsRef={placementsRef}
-          reducedMotion={reducedMotion}
-          walkingOut={walkingIds.has(seat.desk.member.id)}
-          mergeAnim={mergesByMember.get(seat.desk.member.id) ?? null}
-          now={now}
-          onSelect={onSelect}
-          onOpenApproval={onOpenApproval}
-        />
-      ))}
+      {seats.map((seat) => {
+        const memberId = seat.desk.member.id
+        const stage = waitByMember.get(memberId)
+        const loc = whereaboutsByMember.get(memberId) ?? "desk"
+        return (
+          <CharacterSeatGroup
+            key={memberId}
+            seat={seat}
+            roomWidth={width}
+            roomHeight={height}
+            palette={palette}
+            theme={theme}
+            selected={selectedId === memberId}
+            focused={focusedId === memberId}
+            mentioned={mentionIds.has(memberId)}
+            placementsRef={placementsRef}
+            reducedMotion={reducedMotion}
+            walkingOut={walkingIds.has(memberId)}
+            mergeAnim={mergesByMember.get(memberId) ?? null}
+            now={now}
+            onSelect={onSelect}
+            onOpenApproval={onOpenApproval}
+            away={loc === "lounge" || returning.has(memberId)}
+            waitStage={stage}
+            wait={waitVisual(stage, reducedMotion)}
+            hopY={hopByMember.get(memberId) ?? 0}
+            monitorsLit={lighting.monitorsLit}
+            whereabouts={loc}
+          />
+        )
+      })}
+
+      {seats.map((seat) => {
+        const memberId = seat.desk.member.id
+        const loc = whereaboutsByMember.get(memberId) ?? "desk"
+        const heading = loc === "lounge" ? "lounge" : returning.has(memberId) ? "desk" : null
+        if (!heading) return null
+        const slot = loungeSlots.get(memberId) ?? lounge.slots[0]
+        if (!slot) return null
+        const coords = seatWorldCoords(seat, width, height)
+        return (
+          <RoamingAgent3D
+            key={`lounge-${memberId}`}
+            identity={deriveCharacterIdentity(seat.desk, theme)}
+            slot={slot}
+            from={{ x: coords.x, z: coords.z + coords.chairOffsetZ }}
+            desks={deskRects}
+            reducedMotion={reducedMotion}
+            now={now}
+            label={seat.desk.member.display_name.trim() || seat.desk.member.handle}
+            memberId={memberId}
+            stateLabel={seat.desk.stateLabel}
+            placementsRef={placementsRef}
+            onSelect={onSelect}
+            desk={seat.desk}
+            hopY={hopByMember.get(memberId) ?? 0}
+            heading={heading}
+          />
+        )
+      })}
 
       {/* Active handoff walkers carrying paper to target desk and back */}
       {handoffs.map((anim) => {
@@ -523,11 +720,20 @@ export interface Office3DSceneProps {
   runs?: readonly Run[] | undefined
   departments?: readonly Department[]
   events?: readonly StreamEvent[] | undefined
+  messages?: readonly Message[] | undefined
+  authors?: ReadonlyMap<string, string> | undefined
+  lastMessageAtByMember?: ReadonlyMap<string, number> | undefined
   now: number
   theme?: ThemeChoice
   reducedMotion?: boolean
   webglAvailable?: boolean
   initialSelectedId?: string
+  // A desk the page asks to open (feed, shortcuts); the nonce repeats a request.
+  selectRequest?: { id: string | null; nonce: number } | undefined
+  onSelectedChange?: ((id: string | null) => void) | undefined
+  // Bumped by the page to show the whole room, for the F shortcut.
+  fitRequest?: number | undefined
+  renderDeskExtra?: ((desk: DeskInfo) => ReactNode) | undefined
   onOpenApproval?: (desk: DeskInfo) => void
   onResolveApproval?: (approval: Approval, option: string, commitMessage?: string) => void | Promise<unknown>
   onMessage?: (member: Member) => void
@@ -540,16 +746,27 @@ export function Office3DScene({
   runs: runsProp,
   departments,
   events: eventsProp,
+  messages: messagesProp,
+  authors: authorsProp,
+  lastMessageAtByMember: lastMessageAtProp,
   now,
   theme = "light",
   reducedMotion = false,
   webglAvailable: webglProp,
   initialSelectedId,
+  selectRequest,
+  onSelectedChange,
+  fitRequest,
+  renderDeskExtra,
   onOpenApproval,
   onResolveApproval,
   onMessage,
 }: Office3DSceneProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
+  const [selectedId, setOwnSelectedId] = useState<string | null>(initialSelectedId ?? null)
+  const setSelectedId = (id: string | null) => {
+    setOwnSelectedId(id)
+    onSelectedChange?.(id)
+  }
   const [focusedId, setFocusedId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraTargetId, setCameraTargetId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraArea, setCameraArea] = useState<RoomArea | null>(null)
@@ -681,13 +898,109 @@ export function Office3DScene({
     return ids
   }, [propMentions, liveMentions, now])
 
+  const authors = useMemo(
+    () => authorsProp ?? authorMap(messagesProp ?? []),
+    [authorsProp, messagesProp],
+  )
+  const lastMessageAtByMember = useMemo(
+    () => lastMessageAtProp ?? lastMessageTimes(messagesProp ?? []),
+    [lastMessageAtProp, messagesProp],
+  )
+  const whereaboutsByMember = useMemo(() => {
+    const map = new Map<string, "desk" | "lounge">()
+    for (const desk of desks) {
+      map.set(desk.member.id, whereabouts(desk, now, lastMessageAtByMember.get(desk.member.id)))
+    }
+    return map
+  }, [desks, now, lastMessageAtByMember])
+  const waitByMember = useMemo(() => {
+    const map = new Map<string, WaitStage>()
+    for (const desk of desks) {
+      const stage = deskWaitStage(desk, now)
+      if (stage) map.set(desk.member.id, stage)
+    }
+    return map
+  }, [desks, now])
+  const moments = useMemo(() => officeMoments(runs, now), [runs, now])
+  const links = useMemo(() => agentLinks(runs, authors, now), [runs, authors, now])
+  const courierList = useMemo(() => couriers(runs, authors, now), [runs, authors, now])
+  const deskRects = useMemo<WorldRect[]>(
+    () =>
+      room.seats.map((seat) =>
+        toWorld(
+          { x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale },
+          room.width,
+          room.height,
+        ),
+      ),
+    [room],
+  )
+  const lounge = useMemo(
+    () => placeLounge(room.width * SCALE_3D, room.height * SCALE_3D, deskRects),
+    [room.width, room.height, deskRects],
+  )
+  const loungeIds = useMemo(
+    () => desks.filter((desk) => whereaboutsByMember.get(desk.member.id) === "lounge").map((desk) => desk.member.id),
+    [desks, whereaboutsByMember],
+  )
+  const loungeSlots = useMemo(() => assignLoungeSlots(loungeIds, lounge), [loungeIds, lounge])
+  const slotCacheRef = useRef(loungeSlots)
+  if (loungeSlots.size > 0) {
+    slotCacheRef.current = new Map([...slotCacheRef.current, ...loungeSlots])
+  }
+  const hopByMember = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const moment of moments) {
+      if (moment.kind !== "celebrate") continue
+      map.set(moment.agentId, celebrateHopY(now - moment.at, reducedMotion))
+    }
+    return map
+  }, [moments, now, reducedMotion])
+  const whereaboutsKey = useMemo(
+    () => [...whereaboutsByMember.entries()].map(([id, loc]) => `${id}:${loc}`).join("|"),
+    [whereaboutsByMember],
+  )
+  // Who is walking back to the desk, until when. Adjusted during render when whereabouts
+  // change, and read against the scene clock, so a finished walk ends by itself.
+  const [seenWhere, setSeenWhere] = useState({ key: whereaboutsKey, map: whereaboutsByMember })
+  const [returnUntil, setReturnUntil] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [walkUntil, setWalkUntil] = useState(0)
+  if (seenWhere.key !== whereaboutsKey) {
+    const prev = seenWhere.map
+    setSeenWhere({ key: whereaboutsKey, map: whereaboutsByMember })
+    if (reducedMotion) {
+      setReturnUntil(new Map())
+    } else {
+      const next = new Map<string, number>()
+      let moved = false
+      for (const [id, loc] of whereaboutsByMember) {
+        const was = prev.get(id)
+        if (was && was !== loc) moved = true
+        if (was === "lounge" && loc === "desk") next.set(id, now + LOUNGE_WALK_MS)
+      }
+      if (moved) setWalkUntil(now + LOUNGE_WALK_MS)
+      setReturnUntil(next)
+    }
+  }
+  const returning = useMemo(
+    () => new Set([...returnUntil].filter(([, until]) => until > now).map(([id]) => id)),
+    [returnUntil, now],
+  )
+
   const hasWorkingScreens = desks.some((desk) => desk.state === "working")
   const hasMotion = desks.some((desk) => {
     const pose = deriveCharacterPose(desk, { reducedMotion })
     return pose.animated && pose.pose !== "idle"
   })
   const hasLife =
-    !reducedMotion && (hasMotion || activeQueue.items.length > 0 || mentionIds.size > 0 || cameraMoving)
+    !reducedMotion &&
+    (hasMotion ||
+      activeQueue.items.length > 0 ||
+      mentionIds.size > 0 ||
+      cameraMoving ||
+      moments.length > 0 ||
+      courierList.length > 0 ||
+      now < walkUntil)
   const frameloop = !pageVisible ? "never" : hasLife ? "always" : "demand"
   const visibleSeats = useMemo(
     () => room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)),
@@ -797,6 +1110,23 @@ export function Office3DScene({
     focusDesk(desk.member.id)
   }
 
+  // Requests from the page move the camera, an outside system, so they run as effects.
+  const requestSeen = useRef(selectRequest?.nonce)
+  useEffect(() => {
+    if (!selectRequest || selectRequest.nonce === requestSeen.current) return
+    requestSeen.current = selectRequest.nonce
+    const desk = selectRequest.id ? desks.find((item) => item.member.id === selectRequest.id) : undefined
+    const apply = desk ? () => handleSelect(desk) : closePanel
+    apply()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectRequest])
+  const fitSeen = useRef(fitRequest)
+  useEffect(() => {
+    if (fitRequest === undefined || fitRequest === fitSeen.current) return
+    fitSeen.current = fitRequest
+    showOverview()
+  }, [fitRequest])
+
   function handleApproval(desk: DeskInfo) {
     setSelectedId(desk.member.id)
     focusDesk(desk.member.id)
@@ -839,7 +1169,14 @@ export function Office3DScene({
         </div>
 
         {/* Wall summary strip for task board notes, lane meter bars, and active event animations */}
-        {(taskNotes.length > 0 || laneBars.length > 0 || handoffs.length > 0) && (
+        {(taskNotes.length > 0 ||
+          laneBars.length > 0 ||
+          handoffs.length > 0 ||
+          loungeIds.length > 0 ||
+          waitByMember.size > 0 ||
+          moments.length > 0 ||
+          links.length > 0 ||
+          courierList.length > 0) && (
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             {taskNotes.length > 0 && (
               <div
@@ -897,6 +1234,71 @@ export function Office3DScene({
                 @{anim.fromHandle} -&gt; @{anim.toHandle}
               </span>
             ))}
+            {(loungeIds.length > 0 || waitByMember.size > 0 || moments.length > 0 || links.length > 0 || courierList.length > 0) && (
+              <div data-testid="office3d-life" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {loungeIds.length > 0 && (
+                  <div
+                    data-testid="office3d-lounge"
+                    aria-label="Lounge"
+                    className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1"
+                  >
+                    <span className="text-[11px] font-medium text-faint">Lounge</span>
+                    {loungeIds.map((id) => {
+                      const desk = desks.find((item) => item.member.id === id)
+                      if (!desk) return null
+                      return (
+                        <span key={id} data-testid={`lounge3d-${id}`} data-whereabouts="lounge" className="text-ink">
+                          {desk.member.display_name.trim() || desk.member.handle}
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
+                {[...waitByMember.entries()].map(([id, stage]) => (
+                  <span
+                    key={id}
+                    data-testid={`wait-stage3d-${id}`}
+                    data-stage={stage}
+                    className="rounded-md bg-warn-soft px-2 py-1 text-[12px] text-warn"
+                  >
+                    {WAIT_STAGE_LABEL[stage]}
+                  </span>
+                ))}
+                {moments.map((moment) => (
+                  <span
+                    key={moment.runId}
+                    data-testid={`moment3d-${moment.runId}`}
+                    data-kind={moment.kind}
+                    className={
+                      moment.kind === "alarm"
+                        ? "rounded-md bg-danger-soft px-2 py-1 text-[12px] text-danger"
+                        : "rounded-md bg-ok-soft px-2 py-1 text-[12px] text-ok"
+                    }
+                  >
+                    {moment.label}
+                  </span>
+                ))}
+                {links.map((link) => (
+                  <span
+                    key={link.runId}
+                    data-testid={`link3d-${link.runId}`}
+                    className="rounded-md bg-accent-soft px-2 py-1 text-[12px] text-accent"
+                  >
+                    @{memberHandle(members, link.fromId)} -&gt; @{memberHandle(members, link.toId)}
+                  </span>
+                ))}
+                {courierList.map((parcel) => (
+                  <span
+                    key={parcel.runId}
+                    data-testid={`courier3d-${parcel.runId}`}
+                    data-ok={parcel.ok ? "true" : "false"}
+                    className="rounded-md bg-sidebar px-2 py-1 text-[12px] text-muted"
+                  >
+                    parcel
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -937,6 +1339,8 @@ export function Office3DScene({
                       data-cli={identity.cli}
                       data-role-pin={identity.rolePin ?? undefined}
                       data-quota-note={pose.quotaNote ?? undefined}
+                      data-whereabouts={whereaboutsByMember.get(seat.desk.member.id) ?? "desk"}
+                      data-wait-stage={waitByMember.get(seat.desk.member.id)}
                       onClick={() => handleSelect(seat.desk)}
                       className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-[12px] text-ink hover:bg-sidebar"
                     >
@@ -1028,6 +1432,16 @@ export function Office3DScene({
                   onSelect={handleSelect}
                   onOpenApproval={handleApproval}
                   onFocusArea={focusArea}
+                  lounge={lounge}
+                  loungeSlots={slotCacheRef.current.size > 0 ? slotCacheRef.current : loungeSlots}
+                  deskRects={deskRects}
+                  moments={moments}
+                  links={links}
+                  courierList={courierList}
+                  waitByMember={waitByMember}
+                  whereaboutsByMember={whereaboutsByMember}
+                  hopByMember={hopByMember}
+                  returning={returning}
                 />
               </CodeScreenDriver>
             </Canvas>
@@ -1059,6 +1473,7 @@ export function Office3DScene({
           onOpenApproval={onOpenApproval}
           onResolveApproval={onResolveApproval}
           onMessage={onMessage}
+          extra={renderDeskExtra?.(selectedDesk)}
         />
       )}
     </div>
@@ -1066,10 +1481,30 @@ export function Office3DScene({
 }
 
 export function Office3DPage() {
-  const { desks, channels, lanes, runs, departments, isPending, now, theme } = useOfficeDesks()
+  const qc = useQueryClient()
+  const { desks: liveDesks, channels, lanes, runs: liveRuns, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
+    useOfficeDesks()
+  const [selectRequest, setSelectRequest] = useState<{ id: string | null; nonce: number }>()
+  const requestSelect = (id: string | null) => setSelectRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }))
+  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now: liveNow, theme, onSelect: requestSelect })
+  const { desks, runs, now } = hud
+  const lastMessageAtByMember = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const ch of channels) {
+      const msgs = qc.getQueryData<Message[]>(qk.messages(ch.id))
+      if (!Array.isArray(msgs)) continue
+      for (const msg of msgs) {
+        const at = Date.parse(msg.created_at)
+        if (Number.isNaN(at) || at > now) continue
+        if (at > (map.get(msg.author_id) ?? -Infinity)) map.set(msg.author_id, at)
+      }
+    }
+    return map
+    // The clock re-reads the cache, as the 2D page does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channels, now])
   const reducedMotion = useReducedMotion()
   const openDirect = useOpenDirect()
-  const qc = useQueryClient()
   const [navOpen, setNavOpen] = useState(false)
 
   async function handleResolveApproval(approval: Approval, option: string, commitMessage?: string) {
@@ -1084,7 +1519,7 @@ export function Office3DPage() {
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-3 py-2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
         <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
           <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
             Channels
@@ -1099,23 +1534,36 @@ export function Office3DPage() {
         </Dialog.Root>
         <h1 className="text-[15px] font-semibold">Office</h1>
         <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <OfficeViewToggle mode="3d" />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <OfficeHudControls hud={hud} />
+          <OfficeViewToggle mode="3d" />
+        </div>
       </header>
       {isPending ? (
         <p className="p-4 text-[13px] text-muted">Loading office</p>
       ) : (
-        <Office3DScene
-          desks={desks}
-          channels={channels}
-          lanes={lanes}
-          runs={runs}
-          departments={departments}
-          now={now}
-          theme={theme}
-          reducedMotion={reducedMotion}
-          onResolveApproval={handleResolveApproval}
-          onMessage={handleMessage}
-        />
+        <>
+          <OfficeReplayBar hud={hud} />
+          <Office3DScene
+            desks={desks}
+            channels={channels}
+            lanes={lanes}
+            runs={runs}
+            authors={messageAuthors}
+            lastMessageAtByMember={lastMessageAtByMember}
+            departments={departments}
+            now={now}
+            theme={theme}
+            reducedMotion={reducedMotion}
+            selectRequest={selectRequest}
+            onSelectedChange={hud.setSelectedId}
+            fitRequest={hud.fitRequest}
+            renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox desk={desk} channels={channels} />}
+            onResolveApproval={handleResolveApproval}
+            onMessage={handleMessage}
+          />
+          <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={requestSelect} />
+        </>
       )}
     </section>
   )

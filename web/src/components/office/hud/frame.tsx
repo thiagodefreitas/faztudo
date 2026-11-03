@@ -19,9 +19,11 @@ export interface OfficeHudInput {
   triggerMessages?: ReadonlyMap<ID, string>
   now: number
   theme: ThemeChoice
+  // Called with every selection the shortcuts make, for a scene that is told, not controlled.
+  onSelect?: (id: ID | null) => void
 }
 
-export function useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now, theme }: OfficeHudInput) {
+export function useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now, theme, onSelect }: OfficeHudInput) {
   const replay = useReplay(liveRuns, now)
   const [selectedId, setSelectedId] = useState<ID | null>(null)
   const [fitRequest, setFitRequest] = useState(0)
@@ -39,7 +41,10 @@ export function useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes,
   useOfficeShortcuts({
     desks,
     selectedId,
-    onSelect: setSelectedId,
+    onSelect: (id) => {
+      setSelectedId(id)
+      onSelect?.(id)
+    },
     onFit: () => setFitRequest((n) => n + 1),
     onReplay: () => (replay.active ? replay.backToLive() : replay.start()),
     onHelp: () => setHelpOpen(true),

@@ -1,10 +1,11 @@
 import { Billboard, Edges, Html } from "@react-three/drei"
-import { useFrame } from "@react-three/fiber"
-import { useContext, useLayoutEffect, useMemo, useRef, type RefObject } from "react"
+import { useFrame, useThree } from "@react-three/fiber"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { Color, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, Object3D } from "three"
 import { cx } from "../../../lib/cx"
 import type { Seat } from "../layout"
 import type { DeskInfo, DeskState } from "../state"
+import { WAIT_STAGE_LABEL, type WaitStage, type Whereabouts } from "../life"
 import {
   type HandoffAnimation,
   type MergeAnimation,
@@ -14,6 +15,7 @@ import {
 import { CodeScreenContext } from "./code-screen"
 import { monitorScreenYaw, seatWorldCoords } from "./coords"
 import type { NameLabelPlacement } from "./labels"
+import { type LoungeSlot, type WaitVisual, sampleLoungeWalk, loungePath } from "./life"
 import {
   type CharacterIdentity,
   type CharacterPose,
@@ -52,11 +54,13 @@ export function InstancedDeskFurniture({
   roomWidth,
   roomHeight,
   palette,
+  lampsOn = false,
 }: {
   seats: Seat[]
   roomWidth: number
   roomHeight: number
   palette: ScenePalette
+  lampsOn?: boolean
 }) {
   const count = seats.length
   const deskBaseRef = useRef<InstancedMesh>(null)
@@ -66,6 +70,7 @@ export function InstancedDeskFurniture({
   const chairSeatRef = useRef<InstancedMesh>(null)
   const chairBackRef = useRef<InstancedMesh>(null)
   const chairStemRef = useRef<InstancedMesh>(null)
+  const lampRef = useRef<InstancedMesh>(null)
 
   const dummy = useMemo(() => new Object3D(), [])
   const colors = useMemo(
@@ -149,15 +154,23 @@ export function InstancedDeskFurniture({
         chairBackRef.current.setMatrixAt(i, dummy.matrix)
         chairBackRef.current.setColorAt(i, seat.desk.isDirector ? colors.director : colors.chair)
       }
+
+      if (lampRef.current) {
+        dummy.position.set(x + 0.58 * scale, deskH + 0.1 * scale, z + deskOffsetZ - 0.28 * scale * zSign)
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.set(0.07 * scale, 0.18 * scale, 0.07 * scale)
+        dummy.updateMatrix()
+        lampRef.current.setMatrixAt(i, dummy.matrix)
+      }
     })
 
-    for (const ref of [deskBaseRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef]) {
+    for (const ref of [deskBaseRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lampRef]) {
       if (ref.current) {
         ref.current.instanceMatrix.needsUpdate = true
         if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
       }
     }
-  }, [seats, count, roomWidth, roomHeight, dummy, colors])
+  }, [seats, count, roomWidth, roomHeight, dummy, colors, lampsOn])
 
   if (count === 0) return null
 
@@ -191,6 +204,68 @@ export function InstancedDeskFurniture({
         <boxGeometry args={[1, 1, 1]} />
         <meshStandardMaterial color="#ffffff" roughness={0.78} />
       </instancedMesh>
+      {lampsOn && (
+        <instancedMesh ref={lampRef} args={[undefined, undefined, count]} castShadow>
+          <cylinderGeometry args={[0.55, 0.7, 1, 8]} />
+          <meshStandardMaterial
+            color={palette.warn}
+            emissive={palette.warn}
+            emissiveIntensity={1.15}
+            roughness={0.4}
+          />
+        </instancedMesh>
+      )}
+    </group>
+  )
+}
+
+function HourglassMesh({ scale }: { scale: number }) {
+  return (
+    <group>
+      <mesh position={[0, 0.04 * scale, 0]} rotation={[Math.PI, 0, 0]}>
+        <coneGeometry args={[0.05 * scale, 0.08 * scale, 6]} />
+        <meshBasicMaterial color="#8a4b08" />
+      </mesh>
+      <mesh position={[0, -0.04 * scale, 0]}>
+        <coneGeometry args={[0.05 * scale, 0.08 * scale, 6]} />
+        <meshBasicMaterial color="#8a4b08" />
+      </mesh>
+    </group>
+  )
+}
+
+function CobwebMesh({ scale, zSign }: { scale: number; zSign: number }) {
+  return (
+    <group position={[0.12 * scale, 0.62 * scale, -0.08 * scale * zSign]}>
+      {[0, 0.5, 1, 1.5].map((turn) => (
+        <mesh key={turn} rotation={[0.4, turn, 0.2 * turn]}>
+          <boxGeometry args={[0.28 * scale, 0.008 * scale, 0.008 * scale]} />
+          <meshBasicMaterial color="#9aa7b0" transparent opacity={0.7} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function ZSprite({ reducedMotion }: { reducedMotion: boolean }) {
+  const ref = useRef<Group>(null)
+  useFrame((state) => {
+    if (!ref.current || reducedMotion) return
+    const t = state.clock.elapsedTime
+    ref.current.position.y = 0.22 + Math.sin(t * 1.1) * 0.04
+    ref.current.position.x = 0.12 + Math.sin(t * 0.7) * 0.02
+    state.invalidate()
+  })
+  return (
+    <group ref={ref} position={[0.12, 0.22, 0]}>
+      <mesh>
+        <boxGeometry args={[0.08, 0.018, 0.018]} />
+        <meshBasicMaterial color="#576670" />
+      </mesh>
+      <mesh position={[0, -0.05, 0]} rotation={[0, 0, -0.7]}>
+        <boxGeometry args={[0.07, 0.016, 0.016]} />
+        <meshBasicMaterial color="#576670" />
+      </mesh>
     </group>
   )
 }
@@ -600,6 +675,12 @@ export function CharacterSeatGroup({
   now,
   onSelect,
   onOpenApproval,
+  away = false,
+  waitStage,
+  wait,
+  hopY = 0,
+  monitorsLit = false,
+  whereabouts = "desk",
 }: {
   seat: Seat
   roomWidth: number
@@ -616,6 +697,12 @@ export function CharacterSeatGroup({
   now: number
   onSelect: (desk: DeskInfo) => void
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
+  away?: boolean
+  waitStage?: WaitStage | undefined
+  wait?: WaitVisual | null
+  hopY?: number
+  monitorsLit?: boolean
+  whereabouts?: Whereabouts
 }) {
   const { desk, scale, facing } = seat
   const { member, palette: hue } = desk
@@ -639,21 +726,25 @@ export function CharacterSeatGroup({
   const stackRef = useRef<HTMLDivElement>(null)
 
   useFrame(({ clock }) => {
-    if (!pose.animated || reducedMotion || !pose.seated || walkingOut) {
+    if (wait?.dozing && headGroupRef.current) {
+      headGroupRef.current.rotation.x = 0.46
+      headGroupRef.current.rotation.y = 0
+    }
+    if (!pose.animated || reducedMotion || !pose.seated || walkingOut || away) {
       if (torsoGroupRef.current) torsoGroupRef.current.scale.y = 1
       return
     }
     const t = clock.getElapsedTime()
     const sample = sampleCharacterFrame(pose, t, seed)
     if (torsoGroupRef.current) {
-      torsoGroupRef.current.rotation.x = sample.torsoLean
+      torsoGroupRef.current.rotation.x = wait?.dozing ? 0.2 : sample.torsoLean
       torsoGroupRef.current.scale.y = 1 + sample.breath
     }
-    if (headGroupRef.current) {
+    if (headGroupRef.current && !wait?.dozing) {
       headGroupRef.current.rotation.x = sample.headPitch
       headGroupRef.current.rotation.y = sample.headYaw
     }
-    if (leftArmRef.current && pose.leftArm === "typing") {
+    if (leftArmRef.current && (pose.leftArm === "typing" || wait?.tapping)) {
       leftArmRef.current.position.y = sample.leftHandOffsetY
     }
     if (rightArmRef.current && (pose.rightArm === "typing" || pose.rightArm === "raised")) {
@@ -693,7 +784,9 @@ export function CharacterSeatGroup({
         ? 0.55
         : pose.monitorMode === "persona_badge"
           ? 0.45
-          : 0.1
+          : monitorsLit && pose.monitorMode !== "off"
+            ? 0.55
+            : 0.1
 
   const mergeSample = mergeAnim ? sampleMergePop(mergeAnim, now, reducedMotion) : null
 
@@ -826,9 +919,11 @@ export function CharacterSeatGroup({
         </Billboard>
       )}
 
-      {/* Seated 3D character figure (hidden when out of quota or currently walking a handoff) */}
-      {pose.seated && !walkingOut && (
-        <group position={[0, 0.34 * scale, chairOffsetZ]} rotation={[0, facingYaw, 0]} scale={[scale, scale, scale]}>
+      {wait?.cobweb && <CobwebMesh scale={scale} zSign={zSign} />}
+
+      {/* Seated 3D character figure (hidden when out of quota, walking a handoff, or in the lounge) */}
+      {pose.seated && !walkingOut && !away && (
+        <group position={[0, (0.34 + hopY) * scale, chairOffsetZ]} rotation={[0, facingYaw, 0]} scale={[scale, scale, scale]}>
           {/* Seated thighs/legs. Local +z is the face; facingYaw turns the Director into the room. */}
           <mesh position={[-0.08, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <capsuleGeometry args={[0.042, 0.14, 5, 8]} />
@@ -858,7 +953,7 @@ export function CharacterSeatGroup({
 
             <ArmMesh
               side="left"
-              armPose={pose.leftArm}
+              armPose={wait?.tapping ? "typing" : pose.leftArm}
               color={identity.mainColor}
               zSign={1}
               handRef={leftArmRef}
@@ -874,16 +969,23 @@ export function CharacterSeatGroup({
             <group
               ref={headGroupRef}
               position={[0, 0.36, 0]}
-              rotation={[pose.headPitch, pose.headYaw, 0]}
+              rotation={[wait?.dozing ? 0.46 : pose.headPitch, pose.headYaw, 0]}
             >
-              <CharacterHeadMesh identity={identity} zSign={1} dozing={false} />
+              <CharacterHeadMesh identity={identity} zSign={1} dozing={Boolean(wait?.dozing)} />
+              {wait?.hourglass && (
+                <group position={[0, 0.42, 0]}>
+                  <HourglassMesh scale={1} />
+                </group>
+              )}
+              {wait?.zSprite && <ZSprite reducedMotion={reducedMotion} />}
             </group>
           </group>
         </group>
       )}
 
       {/* One label per desk: name, status badge, approval, and quota note move and hide together. */}
-      <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />
+      {!away && <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />}
+      {!away && (
       <Billboard position={[0, 1.38 * scale, chairOffsetZ]}>
         <Html center transform={false} zIndexRange={[12, 0]}>
             <div ref={stackRef} className="flex flex-col items-center gap-1">
@@ -894,7 +996,9 @@ export function CharacterSeatGroup({
                 data-cli={identity.cli}
                 data-role-pin={identity.rolePin ?? undefined}
                 data-focused={focused ? "true" : "false"}
-                aria-label={`${label}, ${desk.stateLabel}`}
+                data-whereabouts={whereabouts}
+                data-wait-stage={waitStage}
+                aria-label={`${label}, ${desk.stateLabel}${waitStage ? `, ${WAIT_STAGE_LABEL[waitStage]}` : ""}`}
                 onClick={(event) => {
                   event.stopPropagation()
                   onSelect(desk)
@@ -946,9 +1050,162 @@ export function CharacterSeatGroup({
             </div>
         </Html>
       </Billboard>
+      )}
     </group>
   )
 }
+
+export function RoamingAgent3D({
+  identity,
+  slot,
+  from,
+  desks,
+  reducedMotion,
+  now: _now,
+  label,
+  memberId,
+  stateLabel,
+  placementsRef,
+  onSelect,
+  desk,
+  hopY = 0,
+  heading = "lounge",
+}: {
+  identity: CharacterIdentity
+  slot: LoungeSlot
+  from: { x: number; z: number }
+  desks: readonly WorldRectLike[]
+  reducedMotion: boolean
+  now: number
+  label: string
+  memberId: string
+  stateLabel: string
+  placementsRef: RefObject<Map<string, NameLabelPlacement>>
+  onSelect: (desk: DeskInfo) => void
+  desk: DeskInfo
+  hopY?: number
+  heading?: "lounge" | "desk"
+}) {
+  const groupRef = useRef<Group>(null)
+  const destKey = `${heading}:${slot.id}:${slot.x}:${slot.z}`
+  const path = useMemo(
+    () =>
+      heading === "desk"
+        ? loungePath({ x: slot.x, z: slot.z }, { x: from.x, z: from.z }, desks)
+        : loungePath({ x: from.x, z: from.z }, { x: slot.x, z: slot.z }, desks),
+    [from.x, from.z, slot.x, slot.z, desks, heading],
+  )
+  const stackRef = useRef<HTMLDivElement>(null)
+  const invalidate = useThree((state) => state.invalidate)
+  // A figure that mounts in the lounge is already there; a new destination starts a walk.
+  // The walk itself runs in the frame loop; render only knows whether it has arrived.
+  const [walkKey, setWalkKey] = useState(destKey)
+  const [arrived, setArrived] = useState(reducedMotion || heading === "lounge")
+  if (walkKey !== destKey) {
+    setWalkKey(destKey)
+    setArrived(reducedMotion)
+  }
+  const startRef = useRef<number | null>(null)
+  useEffect(() => {
+    startRef.current = null
+    if (!arrived) invalidate()
+  }, [walkKey, arrived, invalidate])
+
+  const seated = arrived && heading === "lounge" && slot.seated
+  const end = path[path.length - 1] ?? slot
+  const first = path[0] ?? end
+  const yaw = arrived && heading === "lounge" ? slot.yaw : 0
+  const x = arrived ? end.x : first.x
+  const y = (arrived && heading === "lounge" ? slot.y : 0) + hopY
+  const z = arrived ? end.z : first.z
+
+  useFrame((state) => {
+    if (arrived || reducedMotion) return
+    const t = performance.now()
+    if (startRef.current === null) startRef.current = t
+    const live = sampleLoungeWalk(path, startRef.current, t, false)
+    if (groupRef.current) {
+      groupRef.current.position.set(live.arrived ? end.x : live.x, (live.arrived ? 0 : live.y) + hopY, live.arrived ? end.z : live.z)
+      groupRef.current.rotation.y = live.arrived ? 0 : live.yaw
+    }
+    if (live.arrived) setArrived(true)
+    else state.invalidate()
+  })
+
+  return (
+    <group ref={groupRef} position={[x, y, z]} rotation={[0, yaw, 0]}>
+      {seated ? (
+        <>
+          <mesh position={[-0.08, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <capsuleGeometry args={[0.042, 0.14, 5, 8]} />
+            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
+          </mesh>
+          <mesh position={[0.08, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <capsuleGeometry args={[0.042, 0.14, 5, 8]} />
+            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
+          </mesh>
+          <group position={[0, 0.18, 0]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.32, 0.34, 0.24]} />
+              <meshStandardMaterial color={identity.mainColor} roughness={0.46} />
+            </mesh>
+            <group position={[0, 0.36, 0]}>
+              <CharacterHeadMesh identity={identity} zSign={1} dozing={false} />
+            </group>
+          </group>
+        </>
+      ) : (
+        <>
+          <mesh position={[-0.08, 0.18, 0]} castShadow>
+            <capsuleGeometry args={[0.04, 0.18, 5, 8]} />
+            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
+          </mesh>
+          <mesh position={[0.08, 0.18, 0]} castShadow>
+            <capsuleGeometry args={[0.04, 0.18, 5, 8]} />
+            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
+          </mesh>
+          <group position={[0, 0.48, 0]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.32, 0.34, 0.24]} />
+              <meshStandardMaterial color={identity.mainColor} roughness={0.46} />
+            </mesh>
+            <group position={[0, 0.36, 0]}>
+              <CharacterHeadMesh identity={identity} zSign={1} dozing={false} />
+            </group>
+          </group>
+        </>
+      )}
+      <LabelPlacement id={memberId} placementsRef={placementsRef} targetRef={stackRef} />
+      <Billboard position={[0, seated ? 1.05 : 1.28, 0]}>
+        <Html center transform={false} zIndexRange={[12, 0]}>
+          <div ref={stackRef} className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              data-testid={`desk3d-${memberId}`}
+              data-whereabouts="lounge"
+              aria-label={`${label}, ${stateLabel}, in the lounge`}
+              onClick={(event) => {
+                event.stopPropagation()
+                onSelect(desk)
+              }}
+              className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <span
+                data-testid={`desk3d-label-${memberId}`}
+                className="inline-flex max-w-36 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-line" aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </span>
+            </button>
+          </div>
+        </Html>
+      </Billboard>
+    </group>
+  )
+}
+
+type WorldRectLike = { x: number; z: number; w: number; d: number }
 
 export function WalkingHandoffActor3D({
   anim,
