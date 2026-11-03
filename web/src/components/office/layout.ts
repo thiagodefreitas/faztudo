@@ -119,9 +119,18 @@ export interface RoomLayout {
   // then the Director at the front of the room.
   seats: Seat[]
   rug: Rect | null
+  // The lounge strip where agents with nothing to do wait. Only the 2D room asks for it.
+  lounge: Rect | null
 }
 
+export const LOUNGE_H = 76
+export const LOUNGE_MIN_W = 300
+const LOUNGE_LABEL_W = 84
+export const LOUNGE_SLOT_W = 58
+
 export interface LayoutRoomOptions {
+  // Reserve the lounge strip under the Director's rug (the 2D room; 3D has its own).
+  lounge?: boolean | undefined
   departments?: readonly Department[] | undefined
   compact?: boolean | undefined
   // Width over height of the box the room is drawn in. Without it the room is ROOM_W wide.
@@ -259,7 +268,45 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     y += rug.h
   }
 
-  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug }, compact)
+  let lounge: Rect | null = null
+  if (options?.lounge && desks.some((desk) => !desk.isDirector)) {
+    const boxes: Rect[] = rug ? [...zones, rug] : [...zones]
+    const minX = boxes.length > 0 ? Math.min(...boxes.map((box) => box.x)) : margin
+    const maxX = boxes.length > 0 ? Math.max(...boxes.map((box) => box.x + box.w)) : roomWidth - margin
+    const w = Math.min(roomWidth - 2 * margin, Math.max(LOUNGE_MIN_W, maxX - minX))
+    const x = Math.max(margin, Math.min(roomWidth - margin - w, (minX + maxX) / 2 - w / 2))
+    if (rug) y += ZONE_GAP
+    lounge = { x, y, w, h: LOUNGE_H }
+    y += LOUNGE_H
+  }
+
+  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug, lounge }, compact)
+}
+
+export interface LoungeSlot {
+  id: string
+  x: number
+  y: number
+}
+
+export interface LoungeSlots {
+  slots: LoungeSlot[]
+  // Agents that did not fit in the strip; they stay reachable at their desks.
+  hidden: number
+}
+
+// Where each lounging agent stands: one row after the label, left to right. `y` is the
+// feet line of a figure. When the row overflows the last slot becomes the "+N" marker.
+export function loungeSlots(lounge: Rect, ids: readonly string[]): LoungeSlots {
+  const room = Math.max(0, lounge.w - LOUNGE_LABEL_W - 8)
+  const fit = Math.max(0, Math.floor(room / LOUNGE_SLOT_W))
+  const shown = ids.length > fit ? Math.max(0, fit - 1) : ids.length
+  const slots = ids.slice(0, shown).map((id, i) => ({
+    id,
+    x: lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2 + i * LOUNGE_SLOT_W,
+    y: lounge.y + 52,
+  }))
+  return { slots, hidden: ids.length - shown }
 }
 
 // Drops the empty side margins of a wide room so the desks fill the viewBox.
@@ -268,6 +315,7 @@ function cropToContent(layout: RoomLayout, compact: boolean): RoomLayout {
   if (compact) return layout
   const boxes: Rect[] = [...layout.zones]
   if (layout.rug) boxes.push(layout.rug)
+  if (layout.lounge) boxes.push(layout.lounge)
   if (boxes.length === 0) return layout
   const pad = 16
   const minX = Math.min(...boxes.map((box) => box.x))
@@ -284,6 +332,7 @@ function cropToContent(layout: RoomLayout, compact: boolean): RoomLayout {
     zones: layout.zones.map((zone) => ({ ...move(zone), pods: zone.pods.map(move) })),
     seats: layout.seats.map((seat) => ({ ...seat, x: seat.x + shift })),
     rug: layout.rug ? move(layout.rug) : null,
+    lounge: layout.lounge ? move(layout.lounge) : null,
   }
 }
 
@@ -450,8 +499,9 @@ export interface RoomArea extends Rect {
 }
 
 // The named areas a person can jump to: each zone, then the Director's rug.
-export function roomAreas(room: Pick<RoomLayout, "zones" | "rug">): RoomArea[] {
+export function roomAreas(room: Pick<RoomLayout, "zones" | "rug"> & { lounge?: Rect | null }): RoomArea[] {
   const areas: RoomArea[] = room.zones.map((zone) => ({ id: zone.id, label: zone.label, x: zone.x, y: zone.y, w: zone.w, h: zone.h }))
   if (room.rug) areas.push({ id: "director", label: "Director", ...room.rug })
+  if (room.lounge) areas.push({ id: "lounge", label: "Lounge", ...room.lounge })
   return areas
 }

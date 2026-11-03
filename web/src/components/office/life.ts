@@ -99,8 +99,7 @@ export function officeMoments(runs: readonly Run[], now: number): OfficeMoment[]
     if (run.state === "done" && run.verification?.ok !== false && age < CELEBRATE_MS) {
       moments.push({ kind: "celebrate", runId: run.id, agentId: run.agent_id, at: ended, label: celebrateLabel(run) })
     }
-    const checkFailed = run.state === "failed" && (run.verification?.ok === false || run.failure_class !== undefined)
-    if (checkFailed && age < ALARM_MS && (lastVerifiedAt.get(run.agent_id) ?? -Infinity) < ended) {
+    if (run.state === "failed" && age < ALARM_MS && (lastVerifiedAt.get(run.agent_id) ?? -Infinity) < ended) {
       moments.push({ kind: "alarm", runId: run.id, agentId: run.agent_id, at: ended, label: alarmLabel(run) })
     }
   }

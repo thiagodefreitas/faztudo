@@ -9,6 +9,7 @@ import {
   type PinMotif,
 } from "./avatar"
 import { DESK_H, DESK_W } from "./layout"
+import { type DayPhase, deskWaitStage, type WaitStage, WAIT_STAGE_LABEL } from "./life"
 import type { DeskInfo, DeskState } from "./state"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
@@ -116,7 +117,7 @@ export function DeskStateBadge({
 
 // The accent and soft tint of a desk, as CSS variables so light and dark work.
 // A human Director has no hue of its own and uses the brand accent.
-function hueVars(desk: DeskInfo): { accent: string; soft: string } {
+export function hueVars(desk: DeskInfo): { accent: string; soft: string } {
   if (desk.isDirector) return { accent: "var(--color-accent)", soft: "var(--color-accent-soft)" }
   const slot = (identityOf(desk.member).slot % 6) + 1
   return { accent: `var(--color-agent-${slot})`, soft: `var(--color-agent-${slot}-soft)` }
@@ -373,18 +374,33 @@ function DeskChair2D({
   )
 }
 
+// A thin cobweb in the top left corner of the chair: someone has waited a long time.
+function ChairCobweb({ faceUp, memberId }: { faceUp: boolean; memberId: string }) {
+  const top = faceUp ? 54 : 3
+  const sign = faceUp ? -1 : 1
+  return (
+    <g data-testid={`cobweb-${memberId}`} fill="none" stroke="var(--color-muted)" strokeWidth="0.9" strokeOpacity="0.8" strokeLinecap="round">
+      <title>Cobweb: waiting a long time</title>
+      <path d={`M39 ${top}L55 ${top}M39 ${top}L39 ${top + 16 * sign}M39 ${top}L51 ${top + 12 * sign}`} />
+      <path d={`M45 ${top}Q45 ${top + 6 * sign} 39 ${top + 6 * sign}M50 ${top}Q49 ${top + 10 * sign} 39 ${top + 11 * sign}`} />
+    </g>
+  )
+}
+
 function SeatedCharacter2D({
   view,
   memberId,
   hue,
   busyForHandle,
   glanceDelay,
+  waitStage,
 }: {
   view: Character2DView
   memberId: string
   hue: { accent: string; soft: string }
   busyForHandle: string | undefined
   glanceDelay: number
+  waitStage?: WaitStage | undefined
 }) {
   const {
     figure,
@@ -401,6 +417,10 @@ function SeatedCharacter2D({
   } = view
   const animate = pose.animated
   const isHuman = figure === "human"
+  // Past the first minutes of a wait the raised hand gives way to crossed arms, and a
+  // long wait ends with the head down. The Approve badge stays either way.
+  const impatient = pose.pose === "waiting_approval" && waitStage !== undefined && waitStage !== "fresh"
+  const dozing = pose.pose === "waiting_approval" && waitStage === "dozing"
 
   return (
     <g data-testid={`character-${memberId}`} data-figure={figure} data-pose={pose.pose}>
@@ -484,7 +504,15 @@ function SeatedCharacter2D({
       )}
 
       {/* Non-typing arm poses (rest, raised, stretch, slumped) */}
-      {pose.pose !== "working" && (
+      {impatient && (
+        <g data-testid={`crossed-arms-${memberId}`} stroke={hue.accent} strokeWidth="3.6" strokeLinecap="round">
+          <title>Arms crossed, waiting</title>
+          <path d={`M${leftShoulder.x + 3} ${leftShoulder.y + 1}L${rightShoulder.x - 3} ${rightShoulder.y + 9}`} />
+          <path d={`M${rightShoulder.x - 3} ${rightShoulder.y + 1}L${leftShoulder.x + 3} ${leftShoulder.y + 9}`} />
+        </g>
+      )}
+
+      {pose.pose !== "working" && !impatient && (
         <g
           data-testid={
             pose.pose === "done_recently"
@@ -537,7 +565,10 @@ function SeatedCharacter2D({
       )}
 
       {/* Character head derived from AgentAvatar silhouettes (or friendly human head for the Director) */}
-      <g transform={`translate(${headCenter.x} ${headCenter.y})`}>
+      <g
+        data-testid={dozing ? `drooped-head-${memberId}` : undefined}
+        transform={`translate(${headCenter.x} ${headCenter.y + (dozing ? 3 : 0)}) rotate(${dozing ? 10 : 0})`}
+      >
         <motion.g
           data-testid={`desk-avatar-${memberId}`}
           data-glance={idleGlance ? "true" : "false"}
@@ -559,7 +590,7 @@ function SeatedCharacter2D({
             silhouette={identity.headSilhouette}
             accent={hue.accent}
             soft={hue.soft}
-            closed={eyesClosed}
+            closed={eyesClosed || dozing}
           />
         </motion.g>
       </g>
@@ -582,6 +613,8 @@ export function RoomDesk({
   reducedMotion,
   onSelect,
   onOpenApproval,
+  inLounge = false,
+  phase = "day",
 }: OfficeDeskProps & {
   x: number
   y: number
@@ -589,6 +622,9 @@ export function RoomDesk({
   facing?: "up" | "down"
   lastMessageAt?: number | string | undefined
   now?: number | undefined
+  // The agent is in the lounge: the chair is empty and a mug stays on the desk.
+  inLounge?: boolean
+  phase?: DayPhase
 }) {
   const { member, state: deskState, outOfQuota, elapsedText, runTitle } = desk
   const hue = hueVars(desk)
@@ -612,6 +648,12 @@ export function RoomDesk({
     pose.monitorMode === "persona_badge"
   const faceUp = facing === "up"
   const glanceDelay = (seedFromId(member.id) % 7) * 0.45
+  // Waiting on a person escalates with time; only a desk that shows the approval card does.
+  const waitStage = pose.showApprovalCard && now !== undefined ? deskWaitStage(desk, now) : undefined
+  const waitLabel = waitStage ? WAIT_STAGE_LABEL[waitStage] : undefined
+  const seated = view.seated && !inLounge
+  const lampLit = phase === "night" && !pose.showRedLamp && !dimmed
+  const describe = [inLounge ? "in the lounge, free" : undefined, waitLabel].filter(Boolean).join(", ")
 
   const ariaParts = [member.display_name, stateLabel]
   if (state === "working" && elapsedText) ariaParts.push(`elapsed ${elapsedText}`)
@@ -657,6 +699,7 @@ export function RoomDesk({
         hue={hue}
         busyForHandle={busyFor?.handle}
         glanceDelay={glanceDelay}
+        waitStage={waitStage}
       />
     </g>
   )
@@ -758,6 +801,25 @@ export function RoomDesk({
         </g>
       )}
 
+      {/* A mug left behind: the agent is in the lounge. */}
+      {inLounge && (
+        <g data-testid={`mug-${member.id}`}>
+          <title>Mug left on the desk</title>
+          <rect x="80" y={faceUp ? "20" : "44"} width="8" height="9" rx="2" fill="var(--color-surface)" stroke="var(--color-muted)" strokeWidth="1.2" />
+          <path d={faceUp ? "M88 22.5H91V26.5H88" : "M88 46.5H91V50.5H88"} fill="none" stroke="var(--color-muted)" strokeWidth="1.2" />
+          <path d={faceUp ? "M82 18Q83 16 82 14M85 18Q86 16 85 14" : "M82 42Q83 40 82 38M85 42Q86 40 85 38"} fill="none" stroke="var(--color-faint)" strokeWidth="1" strokeLinecap="round" />
+        </g>
+      )}
+
+      {/* At night the desk lamp is on: a warm pool on the desk. */}
+      {lampLit && (
+        <g data-testid={`desk-lamp-${member.id}`} aria-hidden="true">
+          <ellipse cx="94" cy={faceUp ? "26" : "49"} rx="15" ry="8" fill="#ffd27a" fillOpacity="0.42" />
+          <rect x="92" y={faceUp ? "27" : "50"} width="7" height="2.5" rx="1" fill="var(--color-line)" />
+          <circle cx="97" cy={faceUp ? "22" : "45"} r="2.4" fill="#ffd27a" />
+        </g>
+      )}
+
       <rect x="56" y={faceUp ? "32" : "54"} width="8" height="3" fill="var(--color-line)" />
       <rect
         x="44"
@@ -842,7 +904,10 @@ export function RoomDesk({
         data-cli={identity.cli}
         data-head={identity.headSilhouette}
         data-role-pin={identity.rolePin ?? undefined}
-        data-seated={view.seated ? "true" : "false"}
+        aria-description={describe || undefined}
+        data-whereabouts={inLounge ? "lounge" : "desk"}
+        data-wait-stage={waitStage}
+        data-seated={seated ? "true" : "false"}
         data-monitor-mode={pose.monitorMode}
         data-busy-for={busyFor?.handle}
         data-director={desk.isDirector ? "true" : "false"}
@@ -888,16 +953,18 @@ export function RoomDesk({
           {faceUp ? (
             <>
               {deskElement}
-              <DeskChair2D faceUp={faceUp} empty={!view.seated} memberId={member.id} />
-              {view.seated && character}
+              <DeskChair2D faceUp={faceUp} empty={!seated} memberId={member.id} />
+              {seated && character}
             </>
           ) : (
             <>
-              <DeskChair2D faceUp={faceUp} empty={!view.seated} memberId={member.id} />
-              {view.seated && character}
+              <DeskChair2D faceUp={faceUp} empty={!seated} memberId={member.id} />
+              {seated && character}
+              {waitStage && waitStage !== "fresh" && waitStage !== "restless" && <ChairCobweb faceUp={faceUp} memberId={member.id} />}
               {deskElement}
             </>
           )}
+          {faceUp && waitStage && waitStage !== "fresh" && waitStage !== "restless" && <ChairCobweb faceUp={faceUp} memberId={member.id} />}
 
           {state === "working" && (
             <g data-testid={`typing-hands-${member.id}`} data-animated={animate ? "true" : "false"}>
@@ -962,12 +1029,27 @@ export function RoomDesk({
               onClick={handleApprovalClick}
               className="cursor-pointer"
             >
-              <g data-testid={`raised-hand-badge-${member.id}`}>
+              <g data-testid={`raised-hand-badge-${member.id}`} data-wait-stage={waitStage}>
+                {waitLabel && <title>{`Approve: ${waitLabel}`}</title>}
                 <rect x="90" y="1" width="40" height="18" rx="9" fill="var(--color-warn-soft)" />
                 <text x="110" y="13" textAnchor="middle" fontSize="10" fontFamily={SANS} fontWeight="600" fill="var(--color-warn)">
                   Approve
                 </text>
               </g>
+              {waitStage && waitStage !== "fresh" && (
+                <g data-testid={`wait-hourglass-${member.id}`} transform="translate(86 32)">
+                  <title>{`Waiting: ${waitLabel}`}</title>
+                  <path d="M-4 -6H4M-4 6H4M-3.2 -6C-3.2 -1 3.2 -1 3.2 -6M-3.2 6C-3.2 1 3.2 1 3.2 6" fill="none" stroke="var(--color-warn)" strokeWidth="1.3" strokeLinecap="round" />
+                  <path d="M-1.6 5H1.6L0 2.6Z" fill="var(--color-warn)" />
+                </g>
+              )}
+              {waitStage === "dozing" && (
+                <g data-testid={`dozing-z-${member.id}`}>
+                  <title>Fell asleep waiting</title>
+                  <text x="80" y="9" fontSize="11" fontFamily={SANS} fontWeight="700" fill="var(--color-muted)">z</text>
+                  <text x="86" y="2" fontSize="8" fontFamily={SANS} fontWeight="700" fill="var(--color-faint)">z</text>
+                </g>
+              )}
             </g>
           )}
 

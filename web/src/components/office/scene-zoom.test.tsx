@@ -144,7 +144,7 @@ describe("OfficeScene zoom", () => {
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
     const options = within(screen.getByRole("listbox", { name: "Areas" })).getAllByRole("option").map((o) => o.textContent)
-    expect(options).toEqual(["Engineering", "Docs", "Director"])
+    expect(options).toEqual(["Engineering", "Docs", "Director", "Lounge"])
 
     fireEvent.mouseDown(screen.getByRole("option", { name: "Docs" }))
     expect(zoom()).toBeGreaterThan(1)

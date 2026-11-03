@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Department, Member } from "../../types"
-import { COMPACT_ROOM_W, DESK_H, DESK_W, layoutRoom, zonesOf } from "./layout"
+import { COMPACT_ROOM_W, DESK_H, DESK_W, LOUNGE_SLOT_W, layoutRoom, loungeSlots, roomAreas, zonesOf } from "./layout"
 import { deriveOfficeDesks } from "./state"
 
 const now = Date.parse("2026-10-18T12:00:00.000Z")
@@ -132,5 +132,52 @@ describe("layoutRoom", () => {
     const empty = layoutRoom([])
     expect(empty.seats).toHaveLength(0)
     expect(empty.rug).toBeNull()
+  })
+})
+
+describe("lounge layout", () => {
+  it("is opt-in, so the 3D room keeps its own height", () => {
+    const desks = desksFor([...personas, ...clis])
+    expect(layoutRoom(desks).lounge).toBeNull()
+    expect(layoutRoom(desks, { lounge: true }).lounge).not.toBeNull()
+  })
+
+  it("sits under the Director rug and inside the room, and needs an agent to exist", () => {
+    for (const options of [{ lounge: true }, { lounge: true, aspect: 2.6 }, { lounge: true, compact: true }]) {
+      const room = layoutRoom(desksFor([...personas, ...clis]), options)
+      const { lounge, rug } = room
+      expect(lounge).not.toBeNull()
+      expect(rug).not.toBeNull()
+      if (!lounge || !rug) continue
+      expect(lounge.y).toBeGreaterThanOrEqual(rug.y + rug.h)
+      expect(lounge.x).toBeGreaterThanOrEqual(0)
+      expect(lounge.x + lounge.w).toBeLessThanOrEqual(room.width)
+      expect(lounge.y + lounge.h).toBeLessThanOrEqual(room.height)
+    }
+    // Only a Director and no agents: nobody to wait in a lounge.
+    expect(layoutRoom(desksFor([]), { lounge: true }).lounge).toBeNull()
+  })
+
+  it("adds the lounge to the jump list after the zones and the rug", () => {
+    const room = layoutRoom(desksFor(clis), { lounge: true })
+    expect(roomAreas(room).map((area) => area.id)).toEqual(["agents", "director", "lounge"])
+  })
+
+  it("puts lounging agents in a row and turns the last slot into +N when it overflows", () => {
+    const lounge = { x: 10, y: 400, w: 300, h: 76 }
+    const few = loungeSlots(lounge, ["a", "b"])
+    expect(few.hidden).toBe(0)
+    expect(few.slots.map((slot) => slot.id)).toEqual(["a", "b"])
+    expect((few.slots[1]?.x ?? 0) - (few.slots[0]?.x ?? 0)).toBe(LOUNGE_SLOT_W)
+    for (const slot of few.slots) {
+      expect(slot.x).toBeGreaterThan(lounge.x)
+      expect(slot.x).toBeLessThan(lounge.x + lounge.w)
+      expect(slot.y).toBeGreaterThan(lounge.y)
+      expect(slot.y).toBeLessThan(lounge.y + lounge.h)
+    }
+    const many = loungeSlots(lounge, ["a", "b", "c", "d", "e", "f", "g"])
+    expect(many.slots.length + many.hidden).toBe(7)
+    expect(many.hidden).toBeGreaterThan(0)
+    expect(loungeSlots(lounge, []).slots).toEqual([])
   })
 })

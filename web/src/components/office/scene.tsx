@@ -1,8 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog"
-import { useQueryClient } from "@tanstack/react-query"
+import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { motion } from "motion/react"
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { api } from "../../api/client"
 import { cx } from "../../lib/cx"
 import { displayPct } from "../../lib/lane-format"
@@ -12,13 +12,27 @@ import { formatAge, formatElapsed } from "../../lib/time"
 import { useOpenDirect } from "../../state/direct"
 import { qk } from "../../state/keys"
 import { replaceById } from "../../state/merge"
-import type { Approval, Channel, Department, Lane, Member, RunState } from "../../types"
+import { useAllMessages, useRuns } from "../../state/queries"
+import type { Approval, Channel, Department, ID, Lane, Member, Run, RunState } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 import { HealthBadge } from "../lanes"
 import { WorkspaceNav } from "../sidebar"
 import { avatarState, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { DeskStateBadge, RoomDesk } from "./desk"
-import { layoutRoom, roomAreas } from "./layout"
+import { layoutRoom, loungeSlots, roomAreas } from "./layout"
+import { agentLinks, COURIER_MS, couriers as courierList, dayPhase, officeMoments, whereabouts } from "./life"
+import {
+  ActivityBubbles,
+  activityDesks,
+  Couriers,
+  HandoffLinks,
+  LoungeFigures,
+  MomentBanners,
+  MomentEffects,
+  momentsByZone,
+  useWalks,
+  Walkers,
+} from "./life-layers"
 import { AreaLabelTargets, RoomBackdrop } from "./room"
 import { type DeskInfo, useOfficeDesks, useReducedMotion } from "./state"
 import { handleRoomKey, useRoomGestures, useRoomView } from "./use-room-view"
@@ -138,6 +152,13 @@ export interface OfficeSceneProps {
   departments?: readonly Department[]
   messages?: readonly { author_id: string; created_at: string }[] | undefined
   compact?: boolean
+  // The runs behind handoffs and zone moments. Without them (and without a query client)
+  // the room has no moments or handoffs; with a client the scene reads them itself.
+  runs?: readonly Run[] | undefined
+  // Message id -> author id, to tell who asked for a delegated run.
+  messageAuthors?: ReadonlyMap<ID, ID> | undefined
+  // Output lines by run id for the activity bubble, for callers without a query client.
+  outputLines?: ReadonlyMap<ID, readonly string[]> | undefined
   now: number
   theme?: ThemeChoice
   reducedMotion?: boolean
@@ -147,13 +168,35 @@ export interface OfficeSceneProps {
   onMessage?: (member: Member) => void
 }
 
-export function OfficeScene({
+const NO_RUNS: readonly Run[] = []
+const EMPTY_AUTHORS: ReadonlyMap<ID, ID> = new Map()
+
+// Reads the runs and message authors itself when the app provides a query client, so the
+// page that mounts the scene needs no wiring. Props win when given (tests, previews).
+export function OfficeScene(props: OfficeSceneProps) {
+  const client = useContext(QueryClientContext)
+  if (props.runs === undefined && client) return <LiveOfficeScene {...props} />
+  return <OfficeSceneBody {...props} />
+}
+
+function LiveOfficeScene(props: OfficeSceneProps) {
+  const runs = useRuns().data
+  const channelIds = useMemo(() => props.channels.map((channel) => channel.id), [props.channels])
+  const all = useAllMessages(channelIds)
+  const authors = useMemo(() => new Map(all.map((message) => [message.id, message.author_id] as const)), [all])
+  return <OfficeSceneBody {...props} runs={runs ?? NO_RUNS} messageAuthors={props.messageAuthors ?? authors} />
+}
+
+function OfficeSceneBody({
   desks,
   channels,
   lanes: lanesProp,
   departments,
   messages,
   compact: compactProp,
+  runs = NO_RUNS,
+  messageAuthors,
+  outputLines,
   now,
   theme = "light",
   reducedMotion = false,
@@ -212,7 +255,7 @@ export function OfficeScene({
   const [measured, setMeasured] = useState<number | null>(null)
   const layoutAspect = measured === null ? undefined : Math.max(0.2, Math.round(measured * 10) / 10)
   const room = useMemo(
-    () => layoutRoom(desks, { departments, compact, aspect: layoutAspect }),
+    () => layoutRoom(desks, { departments, compact, aspect: layoutAspect, lounge: true }),
     [desks, departments, compact, layoutAspect],
   )
   const areas = useMemo(() => roomAreas(room), [room])
@@ -274,6 +317,31 @@ export function OfficeScene({
     failed: desks.filter((desk) => desk.state === "failed").length,
     outOfQuota: desks.filter((desk) => desk.outOfQuota || desk.state === "out_of_quota").length,
   }
+
+  // Life in the room: who is in the lounge, what just happened, who handed work to whom.
+  const phase = dayPhase(now)
+  const seatById = useMemo(() => new Map(room.seats.map((seat) => [seat.desk.member.id, seat] as const)), [room.seats])
+  const seatOf = (id: ID) => seatById.get(id)
+  const nameOf = (id: ID) => seatById.get(id)?.desk.member.display_name ?? "an agent"
+  const loungeKey = room.seats
+    .filter((seat) => whereabouts(seat.desk, now, lastMessageAtByAuthor.get(seat.desk.member.id)) === "lounge")
+    .map((seat) => seat.desk.member.id)
+    .join("|")
+  const loungeIds = useMemo(() => (loungeKey ? loungeKey.split("|") : []), [loungeKey])
+  const loungeSet = useMemo(() => new Set(loungeIds), [loungeIds])
+  const loungeDesks = useMemo(
+    () => loungeIds.map((id) => seatById.get(id)?.desk).filter((d): d is DeskInfo => d !== undefined),
+    [loungeIds, seatById],
+  )
+  const slotsOf = (ids: readonly ID[]) => (room.lounge ? loungeSlots(room.lounge, ids).slots : [])
+  const lounged = room.lounge ? loungeSlots(room.lounge, legendOn.length > 0 ? [] : loungeIds) : { slots: [], hidden: 0 }
+  const { walks, done: walkDone } = useWalks(loungeIds, slotsOf, seatOf, !reducedMotion && room.lounge !== null)
+  const moments = momentsByZone(officeMoments(runs, now), seatOf, room.zones, room.rug)
+  const alarmZoneIds = new Set(moments.filter((m) => m.kind === "alarm").map((m) => m.zone.id))
+  const authors = messageAuthors ?? EMPTY_AUTHORS
+  const links = agentLinks(runs, authors, now)
+  const parcels = courierList(runs, authors, now)
+  const bubbleDesks = activityDesks(desks, selectedId)
 
   function handleSelect(desk: DeskInfo) {
     setSelectedId((prev) => (prev === desk.member.id ? prev : desk.member.id))
@@ -369,8 +437,13 @@ export function OfficeScene({
                   rug={room.rug}
                   taskNotes={taskNotes}
                   laneBars={laneBars}
+                  lounge={room.lounge}
+                  loungeFree={loungeIds.length}
+                  phase={phase}
+                  alarmZoneIds={alarmZoneIds}
                   onAreaClick={view.focusRect}
                 />
+                <HandoffLinks links={links} seatOf={seatOf} nameOf={nameOf} />
                 {room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)).map((seat) => (
                   <RoomDesk
                     key={seat.desk.member.id}
@@ -383,10 +456,33 @@ export function OfficeScene({
                     now={now}
                     selected={selectedDesk?.member.id === seat.desk.member.id}
                     reducedMotion={reducedMotion}
+                    inLounge={loungeSet.has(seat.desk.member.id)}
+                    phase={phase}
                     onSelect={handleSelect}
                     onOpenApproval={handleApproval}
                   />
                 ))}
+                {room.lounge && (
+                  <LoungeFigures
+                    desks={loungeDesks}
+                    slots={lounged.slots}
+                    hidden={lounged.hidden}
+                    lounge={room.lounge}
+                    selectedId={selectedDesk?.member.id ?? null}
+                    onSelect={handleSelect}
+                  />
+                )}
+                <Walkers walks={walks} onDone={walkDone} />
+                <MomentEffects moments={moments} reducedMotion={reducedMotion} />
+                <Couriers
+                  couriers={parcels}
+                  seatOf={seatOf}
+                  nameOf={nameOf}
+                  reducedMotion={reducedMotion}
+                  remainingMs={(courier) => Math.max(0, (1 - courier.progress) * COURIER_MS)}
+                />
+                <ActivityBubbles desks={bubbleDesks} seatOf={seatOf} outputLines={outputLines} />
+                <MomentBanners moments={moments} />
                 <AreaLabelTargets zones={room.zones} rug={room.rug} onSelect={view.focusRect} />
               </svg>
             </div>
