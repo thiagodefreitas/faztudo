@@ -237,7 +237,7 @@ function HeadEyes({
   )
 }
 
-function CharacterHead2D({
+export function CharacterHead2D({
   silhouette,
   accent,
   soft,
@@ -366,8 +366,15 @@ function DeskChair2D({
     <g data-testid={empty ? `empty-chair-${memberId}` : `chair-${memberId}`}>
       {/* Chair stem & base */}
       <rect x="57" y={faceUp ? "68" : "26"} width="6" height="6" rx="2" fill="var(--color-agent-2-soft)" />
-      {/* Chair backrest */}
-      <rect x="42" y={backY} width="36" height="18" rx="7" fill="var(--color-agent-2-soft)" />
+      {/* Chair backrest. An empty chair is turned a little and outlined, so it reads as furniture. */}
+      {empty ? (
+        <g transform={`rotate(${faceUp ? 9 : -9} 60 ${backY + 9})`}>
+          <rect x="45" y={backY} width="30" height="18" rx="5" fill="var(--color-agent-2-soft)" stroke="var(--color-muted)" strokeOpacity="0.7" strokeWidth="1.3" />
+          <path d={`M50 ${backY + 6}H70M50 ${backY + 12}H70`} stroke="var(--color-muted)" strokeOpacity="0.55" strokeWidth="1.1" strokeLinecap="round" />
+        </g>
+      ) : (
+        <rect x="42" y={backY} width="36" height="18" rx="7" fill="var(--color-agent-2-soft)" />
+      )}
       {/* Chair seat cushion & armrests */}
       <rect x="39" y={seatY} width="42" height="9" rx="4" fill="var(--color-agent-2)" fillOpacity="0.55" />
     </g>
@@ -1067,6 +1074,8 @@ export function RoomDesk({
           data-status={state}
           transform={`translate(${view.headCenter.x} ${view.headCenter.y})`}
         >
+          {/* No ring around an empty chair: with the backrest it would read as a faceless head. */}
+          {!inLounge && (
           <motion.circle
             r="18"
             fill="none"
@@ -1078,6 +1087,7 @@ export function RoomDesk({
               state === "working" && animate ? { duration: 1.8, repeat: Infinity, ease: "easeInOut" } : undefined
             }
           />
+          )}
         </g>
         <g
           data-testid={`desk-hover-${member.id}`}

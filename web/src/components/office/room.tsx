@@ -1,6 +1,6 @@
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
 import type { PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
-import { layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
+import { LOUNGE_LABEL_W, layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
 import type { DayPhase } from "./life"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
@@ -215,6 +215,9 @@ export function AreaLabelTargets({
 // The strip where agents with nothing to do wait. It says how many are free, so the number
 // reads at a glance; the figures themselves are drawn by LoungeFigures after the desks.
 function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number; onClick: ((area: Rect) => void) | undefined }) {
+  const base = lounge.y + lounge.h - 28
+  const sx = lounge.x + LOUNGE_LABEL_W + 2
+  const sw = Math.max(0, lounge.w - LOUNGE_LABEL_W - 16)
   return (
     <g data-testid="lounge" role="group" aria-label={`Lounge, ${free} free`}>
       <rect
@@ -228,26 +231,31 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
         stroke="var(--color-line)"
         {...(onClick ? { onClick: () => onClick(lounge), style: AREA_CLICK_STYLE } : {})}
       />
-      <text x={lounge.x + 14} y={lounge.y + 20} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
+      <text x={lounge.x + 14} y={lounge.y + 20} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
         Lounge
       </text>
-      <text data-testid="lounge-free" x={lounge.x + 14} y={lounge.y + 38} fontSize="12" fontFamily={SANS} fill="var(--color-muted)">
+      <text data-testid="lounge-free" x={lounge.x + 14} y={lounge.y + 37} fontSize="12" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
         Free: {free}
       </text>
-      {/* A low sofa, so the strip reads as a place to sit. */}
+      {/* A warm corner: a long sofa for the figures to sit on, and a cushion. */}
       <g aria-hidden="true">
-        <rect x={lounge.x + 14} y={lounge.y + 52} width="52" height="14" rx="6" fill="var(--color-agent-2-soft)" stroke="var(--color-line)" />
-        <rect x={lounge.x + 18} y={lounge.y + 46} width="44" height="9" rx="4" fill="var(--color-agent-2)" fillOpacity="0.5" />
+        <ellipse cx={sx + sw / 2} cy={base + 6} rx={sw / 2 + 6} ry="22" fill="#ffd9a0" fillOpacity="0.25" />
+        <rect x={sx} y={base - 50} width={sw} height="42" rx="13" fill="var(--color-agent-2-soft)" stroke="var(--color-line)" />
+        <rect x={sx - 6} y={base - 32} width="14" height="40" rx="7" fill="var(--color-agent-2)" fillOpacity="0.6" stroke="var(--color-line)" />
+        <rect x={sx + sw - 8} y={base - 32} width="14" height="40" rx="7" fill="var(--color-agent-2)" fillOpacity="0.6" stroke="var(--color-line)" />
+        <rect x={sx + 6} y={base - 8} width={sw - 12} height="16" rx="8" fill="var(--color-agent-2)" fillOpacity="0.45" stroke="var(--color-line)" strokeOpacity="0.7" />
+        <rect x={sx + sw - 30} y={base - 44} width="16" height="16" rx="5" fill="var(--color-warn)" fillOpacity="0.55" transform={`rotate(10 ${sx + sw - 22} ${base - 36})`} />
       </g>
     </g>
   )
 }
 
-const PHASE_TINT: Record<DayPhase, { fill: string; opacity: number } | null> = {
-  dawn: { fill: "#f6b26b", opacity: 0.1 },
+// Faint washes: the hour should be felt, never muddy the floor. Dark canvases take a bit more.
+const PHASE_TINT: Record<DayPhase, { fill: string; light: number; dark: number } | null> = {
+  dawn: { fill: "#f6b26b", light: 0.04, dark: 0.07 },
   day: null,
-  dusk: { fill: "#e8845a", opacity: 0.12 },
-  night: { fill: "#0b1630", opacity: 0.16 },
+  dusk: { fill: "#e8845a", light: 0.05, dark: 0.08 },
+  night: { fill: "#2a3f7a", light: 0.06, dark: 0.12 },
 }
 
 // A soft wash over the floor for the hour of the day. The desks are drawn after it, so
@@ -256,7 +264,12 @@ function DayTint({ width, height, phase }: { width: number; height: number; phas
   const tint = PHASE_TINT[phase]
   return (
     <g data-testid="day-tint" data-phase={phase} aria-hidden="true">
-      {tint && <rect width={width} height={height} fill={tint.fill} fillOpacity={tint.opacity} pointerEvents="none" />}
+      {tint && (
+        <>
+          <rect className="dark:hidden" width={width} height={height} fill={tint.fill} fillOpacity={tint.light} pointerEvents="none" />
+          <rect className="hidden dark:block" width={width} height={height} fill={tint.fill} fillOpacity={tint.dark} pointerEvents="none" />
+        </>
+      )}
     </g>
   )
 }
@@ -374,8 +387,9 @@ export function RoomBackdrop({
       {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} onClick={onAreaClick} />}
       <DayTint width={width} height={height} phase={phase} />
 
-      <Plant x={width - (compact ? 26 : 40)} y={height - 22} size={1.2} />
-      <Plant x={compact ? 26 : 40} y={height - 22} size={1.2} />
+      {/* With a lounge the floor keeps a clear band; one plant stands in it, away from the legend. */}
+      <Plant x={width - (compact ? 26 : 40)} y={lounge ? height - 8 : height - 22} size={lounge ? 0.95 : 1.2} />
+      {!lounge && <Plant x={compact ? 26 : 40} y={height - 22} size={1.2} />}
     </g>
   )
 }

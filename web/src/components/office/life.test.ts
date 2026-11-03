@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import type { Run } from "../../types"
+import { ulid } from "../../lib/id"
+import type { Approval, Run } from "../../types"
 import {
   activityOf,
   agentLinks,
@@ -11,6 +12,7 @@ import {
   replayBounds,
   replayDensity,
   replayStateAt,
+  runsAt,
   waitStage,
   whereabouts,
 } from "./life"
@@ -55,6 +57,12 @@ describe("waitStage", () => {
   it("only applies to desks waiting on a person", () => {
     expect(deskWaitStage(desk({ state: "working", currentRun: run({ started_at: iso(-30 * MIN) }) }), NOW)).toBeUndefined()
     expect(deskWaitStage(desk({ state: "waiting_approval", currentRun: run({ started_at: iso(-12 * MIN) }) }), NOW)).toBe("cobweb")
+  })
+
+  it("counts from when the approval was asked, not from the run start", () => {
+    const approval = { id: ulid(NOW - 2 * MIN), state: "pending" } as Approval
+    const waiting = desk({ state: "waiting_approval", pendingApproval: approval, currentRun: run({ started_at: iso(-40 * MIN) }) })
+    expect(deskWaitStage(waiting, NOW)).toBe("fresh")
   })
 })
 
@@ -170,5 +178,21 @@ describe("dayPhase and nextNeedsYou", () => {
     expect(nextNeedsYou([a, b, c], "a")?.member.id).toBe("b")
     expect(nextNeedsYou([a, b, c], "b")?.member.id).toBe("a")
     expect(nextNeedsYou([c], null)).toBeUndefined()
+  })
+})
+
+describe("runsAt", () => {
+  it("drops later runs and reopens runs that had not ended yet", () => {
+    const runs = [
+      run({ id: "a", started_at: iso(-60 * MIN), ended_at: iso(-50 * MIN), state: "done" }),
+      run({ id: "b", started_at: iso(-20 * MIN), ended_at: iso(-15 * MIN), state: "failed", failure_reason: "x" }),
+      run({ id: "c", started_at: iso(-5 * MIN) }),
+    ]
+    const past = runsAt(runs, NOW - 18 * MIN)
+    expect(past.map((r) => r.id)).toEqual(["a", "b"])
+    expect(past[1]).toMatchObject({ state: "running" })
+    expect(past[1]?.ended_at).toBeUndefined()
+    expect(past[1]?.failure_reason).toBeUndefined()
+    expect(past[0]?.state).toBe("done")
   })
 })

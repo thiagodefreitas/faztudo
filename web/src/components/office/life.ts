@@ -1,5 +1,6 @@
 // Office life: the pure rules both the 2D and the 3D office follow, so the two views
 // never disagree about where an agent is, how long it has waited or what just happened.
+import { ulidTime } from "../../lib/all-work"
 import type { ID, Run, RunState } from "../../types"
 import type { DeskInfo } from "./state"
 
@@ -39,11 +40,12 @@ export function waitStage(elapsedMs: number): WaitStage {
   return "fresh"
 }
 
-// When the desk started waiting on a person. Approvals carry no time of their own, so the
-// run's start stands in for it; the label says "about" for that reason.
+// When the desk started waiting on a person: the approval's id is a ULID, so it carries
+// the moment it was asked. Without one, the run's start stands in, which reads longer.
 export function waitingSince(desk: DeskInfo): number | undefined {
   if (desk.state !== "waiting_approval") return undefined
-  return at(desk.currentRun?.started_at)
+  const asked = desk.pendingApproval ? ulidTime(desk.pendingApproval.id) : undefined
+  return asked ?? at(desk.currentRun?.started_at)
 }
 
 export function deskWaitStage(desk: DeskInfo, now: number): WaitStage | undefined {
@@ -287,4 +289,24 @@ export function nextNeedsYou(desks: readonly DeskInfo[], currentId: ID | null): 
   if (waiting.length === 0) return undefined
   const index = currentId ? waiting.findIndex((desk) => desk.member.id === currentId) : -1
   return waiting[(index + 1) % waiting.length]
+}
+
+// The runs as they stood at a past moment: later runs are gone and a run that had not ended
+// yet is still live. Feeding these to the desk derivation replays the whole office, lounge,
+// moments and handoffs included, with the same rules as live.
+export function runsAt(runs: readonly Run[], t: number): Run[] {
+  const list: Run[] = []
+  for (const run of runs) {
+    const start = at(run.started_at)
+    if (start === undefined || start > t) continue
+    const end = at(run.ended_at)
+    if (end !== undefined && end <= t) {
+      list.push(run)
+      continue
+    }
+    const live = run.state === "waiting_approval" ? "waiting_approval" : "running"
+    const { ended_at: _end, verification: _check, exit_code: _exit, failure_class: _class, failure_reason: _reason, diff_stat: _stat, ...rest } = run
+    list.push({ ...rest, state: live })
+  }
+  return list
 }

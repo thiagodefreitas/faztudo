@@ -24,6 +24,9 @@ const DESK_GAP_Y = 6
 const POD_COLS = 2
 const POD_SIZE = 4
 const BOTTOM = 12
+// With a lounge the floor keeps a clear band at the bottom, so the legend and the zoom
+// controls that float over the room never cover the lounge or the rug.
+const BOTTOM_CLEAR = 52
 
 export const POD_W = POD_COLS * DESK_W + DESK_GAP_X + 2 * POD_PAD
 
@@ -125,7 +128,10 @@ export interface RoomLayout {
 
 export const LOUNGE_H = 76
 export const LOUNGE_MIN_W = 300
-const LOUNGE_LABEL_W = 84
+export const LOUNGE_LABEL_W = 84
+const LOUNGE_GAP = 16
+const LOUNGE_MAX_W = 460
+const LOUNGE_BESIDE_H = 104
 export const LOUNGE_SLOT_W = 58
 
 export interface LayoutRoomOptions {
@@ -273,14 +279,28 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     const boxes: Rect[] = rug ? [...zones, rug] : [...zones]
     const minX = boxes.length > 0 ? Math.min(...boxes.map((box) => box.x)) : margin
     const maxX = boxes.length > 0 ? Math.max(...boxes.map((box) => box.x + box.w)) : roomWidth - margin
-    const w = Math.min(roomWidth - 2 * margin, Math.max(LOUNGE_MIN_W, maxX - minX))
-    const x = Math.max(margin, Math.min(roomWidth - margin - w, (minX + maxX) / 2 - w / 2))
-    if (rug) y += ZONE_GAP
-    lounge = { x, y, w, h: LOUNGE_H }
-    y += LOUNGE_H
+    const span = Math.min(roomWidth - 2 * margin, maxX - minX)
+    // Beside the rug when there is room: the pair shares one row, so the room grows less and
+    // the lounge stays clear of the corner controls. Otherwise it goes under the rug.
+    const beside = rug !== null && span - rug.w - LOUNGE_GAP >= LOUNGE_MIN_W
+    if (rug && beside) {
+      const w = Math.min(LOUNGE_MAX_W, span - rug.w - LOUNGE_GAP)
+      const left = Math.max(margin, Math.min(roomWidth - margin - (rug.w + LOUNGE_GAP + w), (minX + maxX) / 2 - (rug.w + LOUNGE_GAP + w) / 2))
+      const dx = left - rug.x
+      rug = { ...rug, x: rug.x + dx }
+      for (const seat of seats) if (seat.desk.isDirector) seat.x += dx
+      const h = Math.min(rug.h, LOUNGE_BESIDE_H)
+      lounge = { x: rug.x + rug.w + LOUNGE_GAP, y: rug.y + rug.h - h, w, h }
+    } else {
+      const w = Math.min(roomWidth - 2 * margin, Math.max(LOUNGE_MIN_W, maxX - minX))
+      const x = Math.max(margin, Math.min(roomWidth - margin - w, (minX + maxX) / 2 - w / 2))
+      if (rug) y += ZONE_GAP
+      lounge = { x, y, w, h: LOUNGE_H }
+      y += LOUNGE_H
+    }
   }
 
-  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug, lounge }, compact)
+  return cropToContent({ width: roomWidth, height: y + (lounge ? BOTTOM_CLEAR : BOTTOM), zones, seats, rug, lounge }, compact)
 }
 
 export interface LoungeSlot {
@@ -304,7 +324,7 @@ export function loungeSlots(lounge: Rect, ids: readonly string[]): LoungeSlots {
   const slots = ids.slice(0, shown).map((id, i) => ({
     id,
     x: lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2 + i * LOUNGE_SLOT_W,
-    y: lounge.y + 52,
+    y: lounge.y + lounge.h - 28,
   }))
   return { slots, hidden: ids.length - shown }
 }

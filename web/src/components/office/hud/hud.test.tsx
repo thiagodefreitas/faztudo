@@ -1,0 +1,138 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { api } from "../../../api/client"
+import { qk } from "../../../state/keys"
+import type { Approval, Channel, Member, Run } from "../../../types"
+import type { DeskInfo } from "../state"
+import { ActivityFeed } from "./activity-feed"
+import { feedEvents, myDayRows, replayDeskStates } from "./model"
+import { MyDay } from "./my-day"
+import { Replay, useReplay } from "./replay"
+import { handleOfficeShortcut, OfficeShortcutHelp, useOfficeShortcuts } from "./shortcuts"
+import { SteerBox, steerMessageBody } from "./steer-box"
+
+const NOW = Date.parse("2026-11-03T15:00:00Z")
+const iso = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
+const coder: Member = { id: "coder", kind: "agent", handle: "coder", display_name: "Coder", presence: "busy" }
+const architect: Member = { id: "architect", kind: "agent", handle: "architect", display_name: "Architect", presence: "online" }
+const channel: Channel = { id: "c1", kind: "team", visibility: "public", name: "General", member_ids: ["coder", "architect"], unread: 0 }
+const run: Run = { id: "r1", channel_id: "c1", trigger_message_id: "m1", thread_id: "thread1", agent_id: "coder", lane_id: "codex/default", mode: "write", state: "running", started_at: iso(-10) }
+const desk = (member: Member, state: DeskInfo["state"] = "idle", currentRun: Run | null = null) => ({ member, state, currentRun, isDirector: false, busyFor: null }) as DeskInfo
+function client() { return new QueryClient({ defaultOptions: { queries: { retry: false } } }) }
+function provider(qc: QueryClient) { return ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> }
+
+beforeEach(() => { localStorage.clear(); vi.restoreAllMocks() })
+
+describe("office HUD data", () => {
+  it("sorts and limits feed events, including handoff, approval and verification", () => {
+    const approval: Approval = { id: "a1", run_id: "r1", channel_id: "c1", requested_by: "coder", title: "Approve merge", detail: "", options: [], state: "pending" }
+    const events = feedEvents([
+      { ...run, handoff: true, state: "waiting_approval" },
+      { ...run, id: "r2", state: "done", started_at: iso(-8), ended_at: iso(-2), diff_stat: { files: 3, insertions: 1, deletions: 1 } },
+      { ...run, id: "r3", state: "failed", started_at: iso(-7), ended_at: iso(-1), failure_reason: "checks failed" },
+    ], [approval], [coder, architect], { titles: new Map([["m1", "Make the run card"]]), authors: new Map([["m1", "architect"]]) })
+    expect(events[0]?.text).toBe("failed: checks failed")
+    expect(events.map((event) => event.text)).toContain("verified, 3 files")
+    expect(events.map((event) => event.text)).toContain("is waiting for you: Approve merge")
+    expect(events.map((event) => event.text)).toContain("handed work to Coder")
+    expect(events.map((event) => event.text)).toContain("started: Make the run card")
+    const many = Array.from({ length: 30 }, (_, index) => ({ ...run, id: `run${index}` }))
+    expect(feedEvents(many, [], [coder])).toHaveLength(20)
+  })
+
+  it("rebuilds desk states from life.ts and sorts today's summary by approximate wait", () => {
+    const waiting = { ...run, state: "waiting_approval" as const }
+    expect(replayDeskStates([waiting], [desk(coder)], NOW).get("coder")).toBe("waiting")
+    const rows = myDayRows([waiting, { ...run, id: "r2", agent_id: "architect", state: "failed", started_at: iso(-30), ended_at: iso(-20) }], [architect, coder], NOW)
+    expect(rows[0]).toMatchObject({ agentId: "coder", runs: 1, waitingMs: 600_000 })
+    expect(rows[1]).toMatchObject({ agentId: "architect", failures: 1, workingMs: 600_000 })
+  })
+
+  it("formats a steer message with one agent mention", () => {
+    expect(steerMessageBody("coder", "  check CI  ")).toBe("@coder check CI")
+  })
+})
+
+describe("office HUD components", () => {
+  it("renders feed events, selects an agent and persists collapse", () => {
+    const qc = client()
+    qc.setQueryData(qk.runs, [run])
+    qc.setQueryData(qk.approvals, [])
+    const onSelect = vi.fn()
+    render(<ActivityFeed members={[coder]} onSelect={onSelect} />, { wrapper: provider(qc) })
+    fireEvent.click(screen.getByTestId("office-activity-event"))
+    expect(onSelect).toHaveBeenCalledWith("coder")
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }))
+    expect(screen.queryByTestId("office-activity-items")).toBeNull()
+    expect(localStorage.getItem("faztudo.office.feed.collapsed")).toBe("true")
+  })
+
+  it("opens replay, pauses, scrubs, changes speed and returns live", () => {
+    function Harness() { const replay = useReplay([run], NOW); return <Replay runs={[run]} replay={replay} /> }
+    render(<Harness />)
+    fireEvent.click(screen.getByRole("button", { name: "Replay today" }))
+    expect(screen.getByTestId("office-replay-badge")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }))
+    fireEvent.change(screen.getByRole("combobox", { name: "Replay speed" }), { target: { value: "600" } })
+    fireEvent.change(screen.getByRole("slider", { name: "Replay time" }), { target: { value: String(NOW) } })
+    expect(screen.getByTestId("office-replay-density").children.length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole("button", { name: "Back to live" }))
+    expect(screen.getByRole("button", { name: "Replay today" })).toBeInTheDocument()
+  })
+
+  it("handles office shortcuts and ignores typing", () => {
+    const onSelect = vi.fn(), onFit = vi.fn(), onReplay = vi.fn(), onHelp = vi.fn()
+    const options = { desks: [desk(coder, "waiting_approval"), desk(architect, "failed")], selectedId: "coder", onSelect, onFit, onReplay, onHelp }
+    const key = (value: string) => new KeyboardEvent("keydown", { key: value, bubbles: true })
+    handleOfficeShortcut(key("p"), options)
+    expect(onSelect).toHaveBeenCalledWith("architect")
+    for (const value of ["f", "r", "?", "Escape"]) handleOfficeShortcut(key(value), options)
+    expect(onFit).toHaveBeenCalledTimes(1)
+    expect(onReplay).toHaveBeenCalledTimes(1)
+    expect(onHelp).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith(null)
+    const input = document.createElement("input")
+    input.addEventListener("keydown", (event) => expect(handleOfficeShortcut(event, options)).toBe(false))
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true }))
+  })
+
+  it("installs the shortcut listener while mounted", () => {
+    const onFit = vi.fn()
+    function Harness() { useOfficeShortcuts({ desks: [], selectedId: null, onSelect: vi.fn(), onFit, onReplay: vi.fn(), onHelp: vi.fn() }); return <input aria-label="Typing" /> }
+    const { unmount } = render(<Harness />)
+    fireEvent.keyDown(window, { key: "f" })
+    expect(onFit).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Typing" }), { key: "f" })
+    expect(onFit).toHaveBeenCalledTimes(1)
+    unmount()
+    fireEvent.keyDown(window, { key: "f" })
+    expect(onFit).toHaveBeenCalledTimes(1)
+  })
+
+  it("renders shortcut help", () => {
+    render(<OfficeShortcutHelp open onOpenChange={vi.fn()} />)
+    expect(within(screen.getByTestId("office-shortcut-help")).getByText("Next desk that needs you")).toBeInTheDocument()
+  })
+
+  it("posts a threaded steer message, clears input and reports success", async () => {
+    const qc = client()
+    qc.setQueryData(qk.output(run.id), [{ seq: 1, stream: "stdout", text: "Running vitest tests" }])
+    const post = vi.spyOn(api, "postMessage").mockResolvedValue({ id: "reply", channel_id: "c1", author_id: "coder", body: "", mentions: [], created_at: iso(0) })
+    render(<SteerBox desk={desk(coder, "working", run)} channels={[channel]} />, { wrapper: provider(qc) })
+    expect(screen.getByTestId("office-steer-activity")).toHaveTextContent("Testing")
+    const input = screen.getByRole("textbox", { name: "Tell Coder" })
+    fireEvent.change(input, { target: { value: "check CI" } })
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(await screen.findByText("Sent")).toBeInTheDocument()
+    expect(post).toHaveBeenCalledWith("c1", expect.objectContaining({ body: "@coder check CI", thread_id: "thread1" }))
+    expect(input).toHaveValue("")
+  })
+
+  it("shows why steering is disabled and renders My day", () => {
+    render(<><SteerBox desk={desk(coder)} channels={[channel]} /><MyDay runs={[run]} members={[coder]} now={NOW} /></>, { wrapper: provider(client()) })
+    expect(screen.getByTestId("office-steer-status")).toHaveTextContent("No current run")
+    expect(screen.getByRole("textbox", { name: "Tell Coder" })).toBeDisabled()
+    expect(within(screen.getByTestId("office-my-day-row")).getByText("Coder")).toBeInTheDocument()
+  })
+})

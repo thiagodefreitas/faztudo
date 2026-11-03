@@ -1,10 +1,11 @@
 import { QueryClientContext } from "@tanstack/react-query"
-import { motion } from "motion/react"
+import { motion, useReducedMotion } from "motion/react"
 import { useContext, useEffect, useMemo, useState } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
-import { hueVars } from "./desk"
-import type { LoungeSlot, PlacedZone, Rect, Seat } from "./layout"
+import { deriveCharacterIdentity } from "./avatar"
+import { CharacterHead2D, hueVars } from "./desk"
+import { LOUNGE_LABEL_W, LOUNGE_SLOT_W, type LoungeSlot, type PlacedZone, type Rect, type Seat } from "./layout"
 import {
   ACTIVITY_LABEL,
   type Activity,
@@ -59,6 +60,9 @@ function LoungeFigure({
 }) {
   const hue = hueVars(desk)
   const name = desk.member.display_name
+  const silhouette = deriveCharacterIdentity(desk, "light").headSilhouette
+  const still = useReducedMotion()
+  const bob = hash(desk.member.id)
   return (
     <g
       role="button"
@@ -76,23 +80,30 @@ function LoungeFigure({
       }}
     >
       <title>{`${name} - free, nothing to do`}</title>
-      <rect x="-26" y="-34" width="52" height="50" rx="10" fill="transparent" />
+      <rect x="-27" y="-44" width="54" height="68" rx="10" fill="transparent" />
       <rect
-        x="-27"
-        y="-35"
-        width="54"
-        height="52"
+        x="-28"
+        y="-45"
+        width="56"
+        height="68"
         rx="11"
         fill="none"
         stroke="var(--color-accent)"
         strokeWidth="2"
         className="opacity-0 group-focus-visible:opacity-100"
       />
-      {selected && <rect x="-27" y="-35" width="54" height="52" rx="11" fill="var(--color-accent-soft)" fillOpacity="0.6" />}
-      <rect x="-9" y="-14" width="18" height="14" rx="6" fill={hue.accent} />
-      <circle cx="0" cy="-20" r="8" fill={hue.accent} />
-      <circle cx="0" cy="-20" r="3.2" fill={hue.soft} />
-      <text x="0" y="13" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
+      {selected && <rect x="-28" y="-45" width="56" height="68" rx="11" fill="var(--color-accent-soft)" fillOpacity="0.6" />}
+      {/* Settled on the sofa: a small torso in the agent's hue and its own head. */}
+      <rect x="-11" y="-17" width="22" height="16" rx="7" fill={hue.accent} />
+      <path d="M-5 -15.5H5" stroke={hue.soft} strokeWidth="1.6" strokeLinecap="round" />
+      <g transform="translate(0 -29) scale(1.2)">
+        <motion.g
+          {...(still ? {} : { animate: { y: [0, -0.8, 0] }, transition: { duration: 3.4 + (bob % 5) * 0.3, repeat: Infinity, ease: "easeInOut", delay: (bob % 7) * 0.25 } })}
+        >
+          <CharacterHead2D silhouette={silhouette} accent={hue.accent} soft={hue.soft} closed={false} />
+        </motion.g>
+      </g>
+      <text x="0" y="19" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
         {clip(name, 9)}
       </text>
     </g>
@@ -115,6 +126,10 @@ export function LoungeFigures({
   onSelect: (desk: DeskInfo) => void
 }) {
   const byId = new Map(desks.map((desk) => [desk.member.id, desk]))
+  // The "+N" marker takes the slot after the last figure.
+  const last = slots.at(-1)
+  const moreX = last ? last.x + LOUNGE_SLOT_W : lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2
+  const moreY = lounge.y + lounge.h - 38
   return (
     <g data-testid="lounge-figures">
       {slots.map((slot) => {
@@ -126,7 +141,8 @@ export function LoungeFigures({
       {hidden > 0 && (
         <g data-testid="lounge-more">
           <title>{`${hidden} more free, at their desks`}</title>
-          <text x={lounge.x + lounge.w - 14} y={lounge.y + 38} textAnchor="end" fontSize="12" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
+          <circle cx={moreX} cy={moreY} r="15" fill="var(--color-surface)" stroke="var(--color-muted)" strokeWidth="1.3" />
+          <text x={moreX} y={moreY + 4.5} textAnchor="middle" fontSize="13" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
             {`+${hidden}`}
           </text>
         </g>

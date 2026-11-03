@@ -142,20 +142,34 @@ describe("lounge layout", () => {
     expect(layoutRoom(desks, { lounge: true }).lounge).not.toBeNull()
   })
 
-  it("sits under the Director rug and inside the room, and needs an agent to exist", () => {
+  it("sits beside the Director rug (or under it when narrow), clear of it and inside the room, and needs an agent to exist", () => {
     for (const options of [{ lounge: true }, { lounge: true, aspect: 2.6 }, { lounge: true, compact: true }]) {
       const room = layoutRoom(desksFor([...personas, ...clis]), options)
       const { lounge, rug } = room
       expect(lounge).not.toBeNull()
       expect(rug).not.toBeNull()
       if (!lounge || !rug) continue
-      expect(lounge.y).toBeGreaterThanOrEqual(rug.y + rug.h)
+      const clear = lounge.y >= rug.y + rug.h || lounge.x >= rug.x + rug.w || lounge.x + lounge.w <= rug.x
+      expect(clear).toBe(true)
       expect(lounge.x).toBeGreaterThanOrEqual(0)
       expect(lounge.x + lounge.w).toBeLessThanOrEqual(room.width)
       expect(lounge.y + lounge.h).toBeLessThanOrEqual(room.height)
     }
     // Only a Director and no agents: nobody to wait in a lounge.
     expect(layoutRoom(desksFor([]), { lounge: true }).lounge).toBeNull()
+  })
+
+  it("puts the lounge in the Director row on a wide room, so the room does not grow", () => {
+    const desks = desksFor([...personas, ...clis])
+    const room = layoutRoom(desks, { lounge: true })
+    const { lounge, rug } = room
+    expect(lounge && rug).toBeTruthy()
+    if (!lounge || !rug) return
+    expect(lounge.x).toBeGreaterThanOrEqual(rug.x + rug.w)
+    expect(lounge.y + lounge.h).toBe(rug.y + rug.h)
+    const seat = room.seats.find((s) => s.desk.isDirector)
+    expect(seat && seat.x).toBeGreaterThanOrEqual(rug.x)
+    expect(seat && seat.x).toBeLessThan(rug.x + rug.w)
   })
 
   it("adds the lounge to the jump list after the zones and the rug", () => {
