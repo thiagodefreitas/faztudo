@@ -42,6 +42,9 @@ export function poseRadius(pose: CameraPose): number {
   return Math.hypot(dx, dy, dz)
 }
 
+const FIT_WALL_TOP = 1.8
+const FIT_FILL = 0.9
+
 // Computes a smooth starting camera position that frames the entire room.
 export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect = 1.6): CameraPose {
   const floorW = roomWidth * SCALE_3D
@@ -53,13 +56,45 @@ export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect 
   const baseRadius = Math.hypot(y - target[1], z - target[2])
   const halfV = Math.tan((38 * Math.PI) / 360)
   const safeAspect = aspect > 0 && Number.isFinite(aspect) ? aspect : 1.6
-  const neededRadius = Math.max(
-    (floorW * 1.3) / (2 * halfV * safeAspect),
-    (floorD * 0.85 * 1.3) / (2 * halfV),
-  )
-  const scale = Math.max(1, neededRadius / baseRadius)
+  // Fit the real projection: keep the overview direction and find the smallest radius at which
+  // every floor and wall-top corner lands inside the view with a small margin for labels.
+  const dir: [number, number, number] = [0, (y - target[1]) / baseRadius, (z - target[2]) / baseRadius]
+  const corners: [number, number, number][] = []
+  for (const cx of [-floorW / 2, floorW / 2]) {
+    for (const cz of [-floorD / 2, floorD / 2]) {
+      for (const cy of [0, FIT_WALL_TOP]) corners.push([cx, cy, cz])
+    }
+  }
+  // Camera basis: forward looks at the target, right is +x, up completes the frame.
+  const up: [number, number, number] = [0, dir[2], -dir[1]]
+  const fits = (radius: number) => {
+    const cam: [number, number, number] = [0, target[1] + dir[1] * radius, target[2] + dir[2] * radius]
+    for (const c of corners) {
+      const rx = c[0] - cam[0]
+      const ry = c[1] - cam[1]
+      const rz = c[2] - cam[2]
+      const depth = -(ry * dir[1] + rz * dir[2])
+      if (depth <= 0.1) return false
+      const sy = (ry * up[1] + rz * up[2]) / (depth * halfV)
+      const sx = rx / (depth * halfV * safeAspect)
+      if (Math.abs(sx) > FIT_FILL || Math.abs(sy) > FIT_FILL) return false
+    }
+    return true
+  }
+  let lo = 4
+  let hi = 240
+  for (let i = 0; i < 28; i += 1) {
+    const mid = (lo + hi) / 2
+    if (fits(mid)) hi = mid
+    else lo = mid
+  }
+  const radius = Math.min(hi, CAMERA_LIMITS.maxDistance)
   return {
-    position: [0, target[1] + (y - target[1]) * scale, target[2] + (z - target[2]) * scale],
+    position: [0, target[1] + dir[1] * radius, target[2] + dir[2] * radius].map((v) => Math.round(v * 100) / 100) as [
+      number,
+      number,
+      number,
+    ],
     target,
   }
 }

@@ -36,9 +36,36 @@ All notable changes are listed here. The format follows
   only when used.
 - Runs: the default sandbox_tasks_max is 4096. Threads count as tasks, and
   512 made go vet or a Node toolchain fail to fork on many-core machines.
+- Office: waits now count from when the approval was asked, not from when
+  the run started.
 
 ### Added
 
+- Office lounge: an agent with nothing running, nothing waiting and nothing
+  failed for five minutes leaves its desk for a sofa beside the Director (2D)
+  or a corner of the room (3D). The desk shows an empty chair and the room
+  counts who is free; anything that needs a person stays at the desk.
+- Office waits escalate while an agent waits on you: a raised hand, then
+  restless after three minutes, cobwebs after ten, asleep after twenty-five.
+- Office zone moments: a verified run sets off a short confetti burst and a
+  banner in its zone; a failed run tints the zone with a beacon until the
+  same agent verifies a later run or ten minutes pass.
+- Office handoffs: while a delegated run is live, a line (2D) or arc (3D)
+  joins the two desks, and when it ends a parcel carries the result back to
+  the agent who asked.
+- The selected working desk shows what it is doing -- testing, editing,
+  reading, searching, running a command or thinking -- guessed from the last
+  lines of its output.
+- The office follows the local day: faint warm light at dawn and dusk, lit
+  desk lamps at night.
+- Office header controls on both pages: Replay today rebuilds the room from
+  the day's runs at 60x, 180x or 600x (approvals are not replayed), My day
+  lists runs, time working, time waiting on you and failures per agent, and
+  ? opens a shortcuts sheet.
+- The desk panel has a steer box: type a line and it is posted in the run's
+  channel and thread, mentioning that agent.
+- An activity feed under the office lists the latest happenings; click one
+  to open that desk. It starts folded on phones.
 - Profiles: click an avatar in the sidebar, members panel, a message or the
   Organization page, or use ?profile=handle, to see what an agent is doing,
   its lane chain, today's runs and cost, lessons, routines and computer.

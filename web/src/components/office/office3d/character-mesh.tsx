@@ -1065,11 +1065,11 @@ export function RoamingAgent3D({
   label,
   memberId,
   stateLabel,
-  placementsRef,
   onSelect,
   desk,
   hopY = 0,
   heading = "lounge",
+  selected = false,
 }: {
   identity: CharacterIdentity
   slot: LoungeSlot
@@ -1080,11 +1080,11 @@ export function RoamingAgent3D({
   label: string
   memberId: string
   stateLabel: string
-  placementsRef: RefObject<Map<string, NameLabelPlacement>>
   onSelect: (desk: DeskInfo) => void
   desk: DeskInfo
   hopY?: number
   heading?: "lounge" | "desk"
+  selected?: boolean
 }) {
   const groupRef = useRef<Group>(null)
   const destKey = `${heading}:${slot.id}:${slot.x}:${slot.z}`
@@ -1095,7 +1095,6 @@ export function RoamingAgent3D({
         : loungePath({ x: from.x, z: from.z }, { x: slot.x, z: slot.z }, desks),
     [from.x, from.z, slot.x, slot.z, desks, heading],
   )
-  const stackRef = useRef<HTMLDivElement>(null)
   const invalidate = useThree((state) => state.invalidate)
   // A figure that mounts in the lounge is already there; a new destination starts a walk.
   // The walk itself runs in the frame loop; render only knows whether it has arrived.
@@ -1175,10 +1174,11 @@ export function RoamingAgent3D({
           </group>
         </>
       )}
-      <LabelPlacement id={memberId} placementsRef={placementsRef} targetRef={stackRef} />
-      <Billboard position={[0, seated ? 1.05 : 1.28, 0]}>
+      {/* A quiet head chip rides on the figure (no collision shift, so it never drifts); the full
+          name shows on hover, focus, and when selected. */}
+      <Billboard position={[0, seated ? 0.98 : 1.2, 0]}>
         <Html center transform={false} zIndexRange={[12, 0]}>
-          <div ref={stackRef} className="flex flex-col items-center gap-1">
+          <div className="group relative flex flex-col items-center">
             <button
               type="button"
               data-testid={`desk3d-${memberId}`}
@@ -1188,16 +1188,24 @@ export function RoamingAgent3D({
                 event.stopPropagation()
                 onSelect(desk)
               }}
-              className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <span
                 data-testid={`desk3d-label-${memberId}`}
-                className="inline-flex max-w-36 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs"
+                data-selected={selected ? "true" : undefined}
+                title={label}
+                className="flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 bg-surface font-sans text-[10px] font-bold leading-none text-ink shadow-xs"
+                style={{ borderColor: identity.mainColor }}
               >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-line" aria-hidden="true" />
-                <span className="truncate">{label}</span>
+                {label.trim().charAt(0).toUpperCase() || "?"}
               </span>
             </button>
+            <span
+              data-testid={`lounge-name-${memberId}`}
+              className={`pointer-events-none absolute bottom-full mb-1 max-w-36 truncate whitespace-nowrap rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs group-focus-within:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
+            >
+              {label}
+            </span>
           </div>
         </Html>
       </Billboard>

@@ -105,6 +105,49 @@ Personas and agent CLIs sit in separate pods, with the Director in front.
 The 3D view (the 3D toggle on the Office page) shows the same room with
 each agent as a character built from its avatar, acting out its state.
 
+The room also lives on its own. An agent with nothing running, nothing
+waiting and nothing failed for five minutes leaves its desk for the lounge:
+a sofa beside the Director in 2D, a corner of the room in 3D. The desk shows
+an empty chair and the room counts who is free. Anything that needs a person
+keeps its agent at the desk.
+
+While an agent waits on you, the wait escalates the way a person's patience
+does, counted from the moment the approval was asked: a raised hand, then
+restless after three minutes, cobwebs after ten, asleep after twenty-five.
+
+A verified run sets off a short confetti burst and a banner in its zone. A
+failed run tints the zone and raises a beacon until the same agent verifies
+a later run or ten minutes pass. While one agent's delegated run is live, a
+line (2D) or arc (3D) joins the two desks, and when it ends a parcel carries
+the result back to the agent who asked.
+
+| sign | meaning |
+| :--- | :--- |
+| empty chair, figure in the lounge | nothing to do for five minutes |
+| hand up, then restless, cobwebs, asleep | waiting on you, longer and longer |
+| confetti and a banner in a zone | a run verified |
+| red tint and a beacon in a zone | a run failed |
+| a line between two desks, then a parcel | a delegated run in flight, result on its way back |
+
+Click a working desk and a small bubble says what it is doing -- testing,
+editing, reading, searching, running a command or thinking -- guessed from
+the last lines of its output. The room follows your local day: faint warm
+light at dawn and dusk, lit desk lamps at night.
+
+Both office pages share the same header controls. **Replay today** rebuilds
+the whole office from the day's runs at 60x, 180x or 600x; approvals are not
+replayed. **My day** lists, per agent, the runs, time working, time waiting
+on you and failures. The **?** button lists the shortcuts: P jumps to the
+next desk that needs you, F fits the room, R starts the replay, Esc clears
+the selection. The desk panel has a steer box: type a line and it is posted
+in the run's channel and thread, mentioning that agent. Under the office, an
+activity feed lists the latest happenings; click one to open that desk. It
+starts folded on phones.
+
+The office ideas were inspired in part by habblaud, an MIT office for agent
+CLIs, and by how Grok Bots, OpenAI Dots and Claude Duet show agent activity.
+No code was taken.
+
 To look closely at one part of the room, zoom: scroll or pinch over the
 room, drag empty floor to move around, or click a department, pod or the
 Director area to zoom to it. The control in the bottom right corner has zoom

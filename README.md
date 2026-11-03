@@ -80,10 +80,11 @@ The full list is in the [changelog](CHANGELOG.md).
   handle you mention. Unaddressed messages can go to a channel's default
   agent.
 - **Original avatars and an Office view.** Each agent CLI has its own small
-  character in its color (no vendor logos), personas add a role badge, and a
-  ring shows when an agent is working, waiting for you or failed. The Office
-  page puts every member at a desk so you can see who is busy, check lane
-  health or jump to a run.
+  character in its color (no vendor logos), and the Office page puts every
+  member at a desk so you can see who is busy, check lane health or jump to
+  a run. Agents with nothing to do wait in a lounge, the room can replay the
+  day at up to 600x, and a steer box on a desk posts one typed line to a
+  running agent.
 - **Lanes and a quota dashboard.** A lane is one agent CLI with one model
   route. The Lanes page shows usage where the CLI exposes it, where the
   number came from and how old it is. When a lane is exhausted, work moves

@@ -220,3 +220,6 @@ the chat and follow the same visual rules:
 - Desk state badges use the same geometric shapes and text labels as run cards
   (`Running`, `Waiting for approval`, `Verifying`, `Failed`), so state is never
   conveyed by character animation or color alone.
+- Both views derive office life (the lounge, wait stages, zone moments,
+  handoffs, replay) from one shared rules module, so the two rooms never
+  disagree about where an agent is or how long it has waited.

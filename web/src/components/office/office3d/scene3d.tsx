@@ -165,9 +165,9 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     warn: "#f5b942",
     danger: "#f97066",
     code: "#0b0f12",
-    deskTop: "#3c342c",
-    deskBody: "#2a241e",
-    chair: "#5c4d40",
+    deskTop: "#6b5a49",
+    deskBody: "#4d4136",
+    chair: "#7a6350",
     directorTop: "#1d3d38",
     hemiSky: "#d7e6f0",
     hemiGround: "#2a241e",
@@ -356,16 +356,15 @@ function RoomWorld({
   }
 
   const labelAnchors = useMemo(() => {
-    const anchors: LabelAnchor[] = seats.map((seat) => {
+    // Lounge chips ride on their figures and never take part in label collision.
+    const anchors: LabelAnchor[] = seats.filter((seat) => whereaboutsByMember.get(seat.desk.member.id) !== "lounge").map((seat) => {
       const coords = seatWorldCoords(seat, width, height)
       const stacked = seat.desk.state === "waiting_approval" || seat.desk.state === "out_of_quota"
-      const slot = loungeSlots.get(seat.desk.member.id)
-      const inLounge = whereaboutsByMember.get(seat.desk.member.id) === "lounge" && slot
       return {
         id: seat.desk.member.id,
-        x: inLounge ? slot.x : coords.x,
-        y: inLounge ? 1.2 : 1.38 * coords.scale,
-        z: inLounge ? slot.z : coords.z + coords.chairOffsetZ,
+        x: coords.x,
+        y: 1.38 * coords.scale,
+        z: coords.z + coords.chairOffsetZ,
         halfW: stacked ? 92 : 76,
         halfH: stacked ? 28 : 14,
       }
@@ -379,7 +378,7 @@ function RoomWorld({
       anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
     }
     return anchors
-  }, [seats, zones, rug, width, height, loungeSlots, whereaboutsByMember])
+  }, [seats, zones, rug, width, height, whereaboutsByMember])
 
   return (
     <group>
@@ -388,6 +387,14 @@ function RoomWorld({
       <hemisphereLight
         args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity * 0.72]}
         position={[0, 18, 0]}
+      />
+      {/* A warm lamp over the lounge corner; always mounted so toggling day and night never recompiles. */}
+      <pointLight
+        color="#ffcf9a"
+        position={[lounge.x, 1.7, lounge.z]}
+        intensity={lighting.deskLamps ? 5 : 0}
+        distance={5}
+        decay={2}
       />
       <directionalLight
         color={lighting.keyLight}
@@ -407,7 +414,7 @@ function RoomWorld({
       {/* Lighter floor from the canvas token with a subtle grid */}
       <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[floorW, floorD]} />
-        <meshStandardMaterial color={palette.canvas} roughness={0.92} />
+        <meshStandardMaterial color={theme === "dark" ? "#33444f" : palette.canvas} roughness={0.92} />
       </mesh>
       <gridHelper
         ref={gridRef}
@@ -418,17 +425,17 @@ function RoomWorld({
       {/* Low back and side walls */}
       <mesh position={[0, wallH / 2, -floorD / 2 + wallT / 2]} receiveShadow>
         <boxGeometry args={[floorW, wallH, wallT]} />
-        <meshStandardMaterial color={palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       <mesh position={[-floorW / 2 + wallT / 2, wallH * 0.45, 0]} receiveShadow>
         <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       <mesh position={[floorW / 2 - wallT / 2, wallH * 0.45, 0]} receiveShadow>
         <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       {/* Two simple windows and a baseboard so the room is not an empty box. */}
@@ -670,11 +677,11 @@ function RoomWorld({
             label={seat.desk.member.display_name.trim() || seat.desk.member.handle}
             memberId={memberId}
             stateLabel={seat.desk.stateLabel}
-            placementsRef={placementsRef}
             onSelect={onSelect}
             desk={seat.desk}
             hopY={hopByMember.get(memberId) ?? 0}
             heading={heading}
+            selected={selectedId === memberId}
           />
         )
       })}

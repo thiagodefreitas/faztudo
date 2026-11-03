@@ -155,14 +155,30 @@ function minDeskClearance(rect: WorldRect, desks: readonly WorldRect[]): number 
   return best
 }
 
-function loungeSlots(x: number, z: number, yaw: number): LoungeSlot[] {
-  const side = Math.cos(yaw)
-  const along = Math.sin(yaw)
+// The sofa runs along world x; fz is the way the sitters face (+1 toward +z, -1 toward -z).
+// Six distinct spots: three on the sofa, three standing around the low table, so five or six
+// agents never share a place. Order matters: the first spots are the most spread out.
+function loungeSlots(sofa: LoungeBox, table: LoungeBox, yaw: number): LoungeSlot[] {
+  const fz = Math.cos(yaw) >= 0 ? 1 : -1
+  const gap = Math.min(0.5, sofa.w / 3)
+  const seat = (id: string, dx: number): LoungeSlot => ({
+    id,
+    x: sofa.x + dx,
+    y: 0.34,
+    z: sofa.z + fz * 0.04,
+    seated: true,
+    yaw,
+  })
+  const stand = (id: string, x: number, z: number): LoungeSlot => ({ id, x, y: 0, z, seated: false, yaw })
+  const end = table.w / 2 + 0.3
+  const front = table.z + fz * 0.6
   return [
-    { id: "sit-0", x: x - 0.38 * along, y: 0.34, z: z - 0.38 * side, seated: true, yaw },
-    { id: "sit-1", x: x + 0.38 * along, y: 0.34, z: z + 0.38 * side, seated: true, yaw },
-    { id: "stand-0", x: x - 0.95 * along + 0.35 * side, y: 0, z: z - 0.95 * side - 0.35 * along, seated: false, yaw },
-    { id: "stand-1", x: x + 0.95 * along + 0.35 * side, y: 0, z: z + 0.95 * side - 0.35 * along, seated: false, yaw },
+    seat("sit-0", -gap),
+    seat("sit-1", gap),
+    stand("stand-0", table.x - 0.42, front),
+    stand("stand-1", table.x + end, table.z + fz * 0.05),
+    seat("sit-2", 0),
+    stand("stand-2", table.x + 0.42, front),
   ]
 }
 
@@ -215,9 +231,9 @@ export function placeLounge(floorW: number, floorD: number, desks: readonly Worl
     d: 0.46,
   }
   const plant = {
-    x: chosen.x + w * 0.38,
+    x: chosen.x + w / 2 - 0.14,
     y: 0.28,
-    z: chosen.z + (chosen.yaw === 0 ? -d * 0.32 : d * 0.32),
+    z: chosen.z + (chosen.yaw === 0 ? -d * 0.36 : d * 0.36),
   }
 
   return {
@@ -228,7 +244,7 @@ export function placeLounge(floorW: number, floorD: number, desks: readonly Worl
     sofa,
     table,
     plant,
-    slots: loungeSlots(sofa.x, sofa.z, chosen.yaw),
+    slots: loungeSlots(sofa, table, chosen.yaw),
   }
 }
 

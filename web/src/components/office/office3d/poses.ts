@@ -622,11 +622,11 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
       ? {
           period,
           hour,
-          hemiSky: "#6d8aaa",
-          hemiGround: "#12181e",
-          keyLight: "#b8c4d0",
-          hemiIntensity: 0.72,
-          keyIntensity: 0.42,
+          hemiSky: "#8aa6c6",
+          hemiGround: "#1d2730",
+          keyLight: "#c4d0dc",
+          hemiIntensity: 1.9,
+          keyIntensity: 0.85,
           sunPosition: [-5, 13, -7],
           windowGlow: "#1e3a8a",
         }

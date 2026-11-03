@@ -42,6 +42,20 @@ export function LoungeSet3D({
         <boxGeometry args={[layout.table.w, layout.table.h, layout.table.d]} />
         <meshStandardMaterial color={palette.deskTop} roughness={0.7} />
       </mesh>
+      {[-1, 1].map((side) => (
+        <mesh
+          key={`arm-${side}`}
+          position={[layout.sofa.x + side * (layout.sofa.w / 2 + 0.04), layout.sofa.y + 0.08, layout.sofa.z]}
+          castShadow
+        >
+          <boxGeometry args={[0.1, layout.sofa.h + 0.16, layout.sofa.d]} />
+          <meshStandardMaterial color={palette.deskBody} roughness={0.8} />
+        </mesh>
+      ))}
+      <mesh position={[layout.table.x, layout.table.y + layout.table.h / 2 + 0.03, layout.table.z]} castShadow>
+        <cylinderGeometry args={[0.05, 0.04, 0.07, 10]} />
+        <meshStandardMaterial color={palette.accent} roughness={0.6} />
+      </mesh>
       <mesh position={[layout.plant.x, 0.08, layout.plant.z]} castShadow>
         <cylinderGeometry args={[0.07, 0.09, 0.16, 8]} />
         <meshStandardMaterial color={palette.deskBody} roughness={0.74} />

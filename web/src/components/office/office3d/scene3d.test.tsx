@@ -150,8 +150,8 @@ describe("Office3DScene", () => {
     const pose = defaultCameraPose(room.width, room.height)
 
     expect(pose.position[0]).toBe(0)
-    expect(pose.position[1]).toBeGreaterThanOrEqual(8)
-    expect(pose.position[2]).toBeGreaterThan(10)
+    expect(pose.position[1]).toBeGreaterThanOrEqual(5)
+    expect(pose.position[2]).toBeGreaterThan(6)
     expect(pose.target).toEqual([0, 0.2, 0.3])
 
     const centered = toWorld({ x: room.width / 2 - 50, y: room.height / 2 - 50, w: 100, h: 100 }, room.width, room.height)
