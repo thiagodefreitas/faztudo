@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog"
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { motion } from "motion/react"
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { api } from "../../api/client"
 import { cx } from "../../lib/cx"
 import { displayPct } from "../../lib/lane-format"
@@ -38,6 +38,7 @@ import { type DeskInfo, useOfficeDesks, useReducedMotion } from "./state"
 import { handleRoomKey, useRoomGestures, useRoomView } from "./use-room-view"
 import { layoutSignature, viewGeometry, ZOOM_STEP } from "./zoom"
 import { ZoomControls } from "./zoom-controls"
+import { ActivityFeed, OfficeHudControls, OfficeReplayBar, SteerBox, useOfficeHud } from "./hud"
 
 const RUN_STATE_LABEL: Record<RunState, string> = {
   queued: "Queued",
@@ -163,6 +164,13 @@ export interface OfficeSceneProps {
   theme?: ThemeChoice
   reducedMotion?: boolean
   initialSelectedId?: string
+  // Controlled selection, for a page that selects desks from outside (feed, shortcuts).
+  selectedId?: string | null | undefined
+  onSelectedChange?: ((id: string | null) => void) | undefined
+  // Bumped by the page to fit the room, for the F shortcut.
+  fitRequest?: number | undefined
+  // Extra content for the desk panel, such as the steer box.
+  renderDeskExtra?: ((desk: DeskInfo) => ReactNode) | undefined
   onOpenApproval?: (desk: DeskInfo) => void
   onResolveApproval?: (approval: Approval, option: string, commitMessage?: string) => void | Promise<unknown>
   onMessage?: (member: Member) => void
@@ -175,16 +183,17 @@ const EMPTY_AUTHORS: ReadonlyMap<ID, ID> = new Map()
 // page that mounts the scene needs no wiring. Props win when given (tests, previews).
 export function OfficeScene(props: OfficeSceneProps) {
   const client = useContext(QueryClientContext)
-  if (props.runs === undefined && client) return <LiveOfficeScene {...props} />
+  if (client && (props.runs === undefined || props.messageAuthors === undefined)) return <LiveOfficeScene {...props} />
   return <OfficeSceneBody {...props} />
 }
 
 function LiveOfficeScene(props: OfficeSceneProps) {
   const runs = useRuns().data
+  const given = props.runs
   const channelIds = useMemo(() => props.channels.map((channel) => channel.id), [props.channels])
   const all = useAllMessages(channelIds)
   const authors = useMemo(() => new Map(all.map((message) => [message.id, message.author_id] as const)), [all])
-  return <OfficeSceneBody {...props} runs={runs ?? NO_RUNS} messageAuthors={props.messageAuthors ?? authors} />
+  return <OfficeSceneBody {...props} runs={given ?? runs ?? NO_RUNS} messageAuthors={props.messageAuthors ?? authors} />
 }
 
 function OfficeSceneBody({
@@ -201,13 +210,27 @@ function OfficeSceneBody({
   theme = "light",
   reducedMotion = false,
   initialSelectedId,
+  selectedId: selectedProp,
+  onSelectedChange,
+  fitRequest,
+  renderDeskExtra,
   onOpenApproval,
   onResolveApproval,
   onMessage,
 }: OfficeSceneProps) {
   const compactMedia = useCompactRoom()
   const compact = compactProp ?? compactMedia
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
+  const [ownSelectedId, setOwnSelectedId] = useState<string | null>(initialSelectedId ?? null)
+  const controlled = selectedProp !== undefined
+  const selectedId = controlled ? selectedProp : ownSelectedId
+  const setSelectedId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      const value = typeof next === "function" ? next(selectedId) : next
+      if (!controlled) setOwnSelectedId(value)
+      onSelectedChange?.(value)
+    },
+    [controlled, onSelectedChange, selectedId],
+  )
   const [legendOn, setLegendOn] = useState<LegendKey[]>([])
   const legendActive = useMemo(() => new Set(legendOn), [legendOn])
   const selectedDesk = desks.find((desk) => desk.member.id === selectedId) ?? null
@@ -234,7 +257,7 @@ function OfficeSceneBody({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [selectedDesk])
+  }, [selectedDesk, setSelectedId])
 
   const lanes = useMemo(() => {
     if (lanesProp && lanesProp.length > 0) return [...lanesProp]
@@ -283,6 +306,13 @@ function OfficeSceneBody({
     [room.width, room.height, room.seats],
   )
   const view = useRoomView({ geometry, sig, reducedMotion })
+  const fitView = view.fit
+  const fitSeen = useRef(fitRequest)
+  useEffect(() => {
+    if (fitRequest === undefined || fitRequest === fitSeen.current) return
+    fitSeen.current = fitRequest
+    fitView()
+  }, [fitRequest, fitView])
   useRoomGestures(roomRef, view, compact, !empty)
 
   // Escape goes back to fit-all, unless a desk panel or a dialog is open and uses it first.
@@ -517,6 +547,7 @@ function OfficeSceneBody({
           onOpenApproval={onOpenApproval}
           onResolveApproval={onResolveApproval}
           onMessage={onMessage}
+          extra={renderDeskExtra?.(selectedDesk)}
         />
       )}
     </div>
@@ -532,6 +563,7 @@ export function DeskDetailPanel({
   onOpenApproval,
   onResolveApproval,
   onMessage,
+  extra,
 }: {
   desk: DeskInfo
   channels: Channel[]
@@ -541,6 +573,7 @@ export function DeskDetailPanel({
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
   onResolveApproval?: ((approval: Approval, option: string, commitMessage?: string) => void | Promise<unknown>) | undefined
   onMessage?: ((member: Member) => void) | undefined
+  extra?: ReactNode
 }) {
   const { member, lane, laneId, outOfQuota, currentRun, runTitle, pendingApproval, approvalChannelId } = desk
   const [resolving, setResolving] = useState(false)
@@ -614,6 +647,7 @@ export function DeskDetailPanel({
             Message
           </button>
         </div>
+        {extra}
 
         {/* Mini approval card */}
         {(pendingApproval || (desk.state === "waiting_approval" && approvalChannelId)) && (
@@ -814,7 +848,10 @@ export function OfficeViewToggle({ mode }: { mode: "2d" | "3d" }) {
 }
 
 export function OfficePage() {
-  const { desks, channels, lanes, departments, isPending, now, theme } = useOfficeDesks()
+  const { desks: liveDesks, channels, lanes, runs: liveRuns, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
+    useOfficeDesks()
+  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now: liveNow, theme })
+  const { desks, runs, now } = hud
   const reducedMotion = useReducedMotion()
   const openDirect = useOpenDirect()
   const qc = useQueryClient()
@@ -824,7 +861,9 @@ export function OfficePage() {
   const cachedMessages: { author_id: string; created_at: string }[] = []
   for (const ch of channels) {
     const msgs = qc.getQueryData<{ author_id: string; created_at: string }[]>(qk.messages(ch.id))
-    if (Array.isArray(msgs)) cachedMessages.push(...msgs)
+    if (!Array.isArray(msgs)) continue
+    // In a replay only what had been said by then counts.
+    cachedMessages.push(...(hud.replay.active ? msgs.filter((msg) => Date.parse(msg.created_at) <= now) : msgs))
   }
 
   async function handleResolveApproval(approval: Approval, option: string, commitMessage?: string) {
@@ -839,7 +878,7 @@ export function OfficePage() {
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-3 py-2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
         <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
           <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
             Channels
@@ -854,23 +893,36 @@ export function OfficePage() {
         </Dialog.Root>
         <h1 className="text-[15px] font-semibold">Office</h1>
         <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <OfficeViewToggle mode="2d" />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <OfficeHudControls hud={hud} />
+          <OfficeViewToggle mode="2d" />
+        </div>
       </header>
       {isPending ? (
         <p className="p-4 text-[13px] text-muted">Loading office</p>
       ) : (
-        <OfficeScene
-          desks={desks}
-          channels={channels}
-          lanes={lanes}
-          departments={departments}
-          messages={cachedMessages}
-          now={now}
-          theme={theme}
-          reducedMotion={reducedMotion}
-          onResolveApproval={handleResolveApproval}
-          onMessage={handleMessage}
-        />
+        <>
+          <OfficeReplayBar hud={hud} />
+          <OfficeScene
+            desks={desks}
+            channels={channels}
+            lanes={lanes}
+            departments={departments}
+            messages={cachedMessages}
+            runs={runs}
+            messageAuthors={messageAuthors}
+            now={now}
+            theme={theme}
+            reducedMotion={reducedMotion}
+            selectedId={hud.selectedId}
+            onSelectedChange={hud.setSelectedId}
+            fitRequest={hud.fitRequest}
+            renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox desk={desk} channels={channels} />}
+            onResolveApproval={handleResolveApproval}
+            onMessage={handleMessage}
+          />
+          <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.setSelectedId} />
+        </>
       )}
     </section>
   )

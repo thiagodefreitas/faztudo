@@ -8,7 +8,14 @@ const EMPTY_RUNS: NonNullable<ReturnType<typeof useRuns>["data"]> = []
 const EMPTY_APPROVALS: NonNullable<ReturnType<typeof useApprovals>["data"]> = []
 
 function savedCollapsed(): boolean {
-  try { return localStorage.getItem(STORAGE_KEY) === "true" } catch { return false }
+  // Phones start with the feed folded, so the room keeps the screen.
+  const narrow = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return saved === null ? narrow : saved === "true"
+  } catch {
+    return narrow
+  }
 }
 
 export function ActivityFeed({ members, onSelect, titles, authors }: {
@@ -33,10 +40,10 @@ export function ActivityFeed({ members, onSelect, titles, authors }: {
         <h2 className="font-semibold text-ink">Activity <span className="font-normal text-muted">{events.length}</span></h2>
         <button type="button" onClick={toggle} aria-expanded={!collapsed} aria-controls="office-activity-items" className="min-h-8 rounded px-2 text-muted hover:bg-sidebar focus-visible:outline-2 focus-visible:outline-accent">{collapsed ? "Show" : "Hide"}</button>
       </div>
-      {!collapsed && <div id="office-activity-items" className="max-h-36 overflow-y-auto border-t border-line" data-testid="office-activity-items">
+      {!collapsed && <div id="office-activity-items" className="max-h-28 overflow-y-auto border-t border-line" data-testid="office-activity-items">
         {events.length === 0 && <p className="px-3 py-2 text-muted">No activity yet</p>}
         {events.map((event) => <button key={event.id} type="button" onClick={() => onSelect(event.agentId)} className="flex min-h-9 w-full items-center gap-2 border-b border-line/50 px-3 text-left hover:bg-sidebar focus-visible:outline-2 focus-visible:outline-accent" data-testid="office-activity-event" aria-label={`${event.name} ${event.text}`}>
-          <time className="w-11 shrink-0 tabular-nums text-muted" dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+          <time className="w-[4.5rem] shrink-0 whitespace-nowrap tabular-nums text-muted" dateTime={new Date(event.at).toISOString()}>{new Date(event.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
           <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[10px] font-semibold text-accent">{event.initial}</span>
           <span className="min-w-0 truncate"><span className="font-medium text-ink">{event.name}</span> <span className="text-muted">{event.text}</span></span>
         </button>)}

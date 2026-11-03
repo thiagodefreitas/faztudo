@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query"
 import { motion, useReducedMotion } from "motion/react"
-import { useContext, useEffect, useMemo, useState } from "react"
+import { useContext, useMemo, useState } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
 import { deriveCharacterIdentity } from "./avatar"
@@ -189,30 +189,27 @@ export function useWalks(
 ): { walks: Walk[]; done: (id: ID) => void } {
   const [walks, setWalks] = useState<Walk[]>([])
   const [prev, setPrev] = useState<readonly ID[]>(loungeIds)
-  const key = loungeIds.join("|")
-  const prevKey = prev.join("|")
-  useEffect(() => {
-    if (key === prevKey) return
+  // Compared during render, React's way to adjust state when an input changes.
+  if (loungeIds.join("|") !== prev.join("|")) {
     const left = prev.filter((id) => !loungeIds.includes(id))
     setPrev(loungeIds)
-    if (!enabled || left.length === 0) return
-    const slots = slotsOf(prev)
-    const next: Walk[] = []
-    for (const id of left) {
-      const slot = slots.find((item) => item.id === id)
-      const seat = seatOf(id)
-      if (!slot || !seat) continue
-      next.push({
-        id,
-        from: { x: slot.x, y: slot.y - 10 },
-        to: { x: seat.x + 60 * seat.scale, y: seat.y + 40 * seat.scale },
-        hue: hueVars(seat.desk),
-      })
+    if (enabled && left.length > 0) {
+      const slots = slotsOf(prev)
+      const next: Walk[] = []
+      for (const id of left) {
+        const slot = slots.find((item) => item.id === id)
+        const seat = seatOf(id)
+        if (!slot || !seat) continue
+        next.push({
+          id,
+          from: { x: slot.x, y: slot.y - 10 },
+          to: { x: seat.x + 60 * seat.scale, y: seat.y + 40 * seat.scale },
+          hue: hueVars(seat.desk),
+        })
+      }
+      if (next.length > 0) setWalks((current) => [...current.filter((w) => !next.some((n) => n.id === w.id)), ...next])
     }
-    if (next.length > 0) setWalks((current) => [...current.filter((w) => !next.some((n) => n.id === w.id)), ...next])
-    // slotsOf and seatOf close over the layout; the key is what says the lounge changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }
   return { walks, done: (id) => setWalks((current) => current.filter((walk) => walk.id !== id)) }
 }
 
