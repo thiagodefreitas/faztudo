@@ -118,6 +118,20 @@ describe("OfficeScene zoom", () => {
     expect(zoom()).toBe(1)
   })
 
+  it("keeps the desk panel open when Escape is used by a dialog", async () => {
+    await renderScene()
+    fireEvent.click(screen.getByTestId("desk-m-coder"))
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    document.body.append(dialog)
+    try {
+      fireEvent.keyDown(window, { key: "Escape" })
+      expect(screen.getByRole("complementary")).toBeInTheDocument()
+    } finally {
+      dialog.remove()
+    }
+  })
+
   it("zooms the mouse wheel around the pointer and stays inside the room", async () => {
     await renderScene()
     fireEvent.wheel(room(), { deltaY: -100, clientX: 0, clientY: 0 })

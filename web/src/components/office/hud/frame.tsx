@@ -4,7 +4,8 @@
 import * as Dialog from "@radix-ui/react-dialog"
 import { useMemo, useState } from "react"
 import type { ThemeChoice } from "../../../lib/theme"
-import type { ID, Lane, Member, Run } from "../../../types"
+import type { Approval, ID, Lane, Member, Run } from "../../../types"
+import { useApprovals } from "../../../state/queries"
 import { runsAt } from "../life"
 import { type DeskInfo, deriveOfficeDesks } from "../state"
 import { MyDay } from "./my-day"
@@ -14,6 +15,7 @@ import { OfficeShortcutHelp, useOfficeShortcuts } from "./shortcuts"
 export interface OfficeHudInput {
   desks: DeskInfo[]
   runs: Run[]
+  approvals?: Approval[]
   members: Member[]
   lanes: Lane[]
   triggerMessages?: ReadonlyMap<ID, string>
@@ -23,7 +25,9 @@ export interface OfficeHudInput {
   onSelect?: (id: ID | null) => void
 }
 
-export function useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now, theme, onSelect }: OfficeHudInput) {
+export function useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now, theme, onSelect }: OfficeHudInput) {
+  const cachedApprovals = useApprovals().data
+  const liveApprovals = approvals ?? cachedApprovals ?? []
   const replay = useReplay(liveRuns, now)
   const [selectedId, setSelectedId] = useState<ID | null>(null)
   const [fitRequest, setFitRequest] = useState(0)
@@ -63,6 +67,7 @@ export function useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes,
     myDayOpen,
     setMyDayOpen,
     liveRuns,
+    liveApprovals,
     members,
     liveNow: now,
   }
@@ -96,7 +101,7 @@ export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
             <Dialog.Description className="mb-3 text-[12px] text-muted">
               Today per agent, from the runs. Waiting on you is sorted first.
             </Dialog.Description>
-            <MyDay runs={hud.liveRuns} members={hud.members} now={hud.liveNow} />
+            <MyDay runs={hud.liveRuns} approvals={hud.liveApprovals} members={hud.members} now={hud.liveNow} />
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

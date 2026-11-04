@@ -94,6 +94,14 @@ describe("the lounge", () => {
     expect(screen.queryByTestId("mug-m-work")).not.toBeInTheDocument()
   })
 
+  it("counts no lounge figures while a legend filter hides them", async () => {
+    await renderScene([])
+    expect(screen.getByTestId("lounge-free")).toHaveTextContent("Free: 1")
+    fireEvent.click(screen.getByRole("button", { name: "Working" }))
+    expect(screen.getByTestId("lounge-free")).toHaveTextContent("Free: 0")
+    expect(screen.queryByTestId("lounge-agent-m-idle")).not.toBeInTheDocument()
+  })
+
   it("opens the same desk panel when a lounge figure is clicked", async () => {
     await renderScene([])
     fireEvent.click(screen.getByTestId("lounge-agent-m-idle"))
@@ -152,6 +160,7 @@ describe("zone moments", () => {
       started_at: iso(noon - 120_000),
       ended_at: iso(noon - 3_000),
       diff_stat: { files: 2, insertions: 5, deletions: 1 },
+      verification: { ok: true, detail: "" },
     })
     const view = await renderScene([done])
     expect(screen.getByTestId("moment-banner-run-done")).toHaveTextContent("Verified, 2 files changed")
@@ -175,13 +184,17 @@ describe("zone moments", () => {
       ended_at: iso(noon - 60_000),
       verification: { ok: false, detail: "go test failed" },
     })
-    await renderScene([failed])
+    const view = await renderScene([failed])
     expect(screen.getByTestId("moment-banner-run-red")).toHaveTextContent("Checks failed")
     expect(screen.getByTestId("moment-banner-run-red")).toHaveAttribute("data-kind", "alarm")
     expect(screen.getByTestId("alarm-floor-personas")).toBeInTheDocument()
     expect(screen.getByTestId("beacon-run-red")).toBeInTheDocument()
+    expect(screen.getByTestId("beacon-run-red").querySelector("circle")?.style.animation).toBe("")
     // The failed desk is still the loud thing in the room.
     expect(screen.getByTestId("desk-m-work")).toHaveAttribute("data-state", "failed")
+    view.unmount()
+    await renderScene([failed], { reducedMotion: false })
+    expect(screen.getByTestId("beacon-run-red").querySelector("circle")?.style.animation).toContain("18.75")
   })
 
   it("clears the alarm when the same agent verifies a later run", async () => {
@@ -190,7 +203,7 @@ describe("zone moments", () => {
       ended_at: iso(noon - 500_000),
       verification: { ok: false, detail: "go test failed" },
     })
-    const fixed = run("run-fix", "m-work", "done", { started_at: iso(noon - 400_000), ended_at: iso(noon - 100_000) })
+    const fixed = run("run-fix", "m-work", "done", { started_at: iso(noon - 400_000), ended_at: iso(noon - 100_000), verification: { ok: true, detail: "" } })
     await renderScene([failed, fixed])
     expect(screen.queryByTestId("alarm-floor-personas")).not.toBeInTheDocument()
     expect(screen.queryByTestId("moment-banner-run-red")).not.toBeInTheDocument()
@@ -243,6 +256,7 @@ describe("the activity bubble", () => {
     const bubble = screen.getByTestId("activity-m-work")
     expect(bubble).toHaveAttribute("data-kind", "test")
     expect(bubble).toHaveAccessibleName("Testing: $ go test ./internal/...")
+    expect(bubble).toHaveAttribute("role", "img")
     expect(screen.getAllByTestId(/^activity-m-/)).toHaveLength(1)
   })
 

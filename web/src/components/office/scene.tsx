@@ -250,7 +250,8 @@ function OfficeSceneBody({
   useEffect(() => {
     if (!selectedDesk) return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      if (document.querySelector("[role='dialog']")) return
       const target = event.target
       if (target instanceof HTMLElement && target.closest("input, textarea, select")) return
       setSelectedId(null)
@@ -468,7 +469,7 @@ function OfficeSceneBody({
                   taskNotes={taskNotes}
                   laneBars={laneBars}
                   lounge={room.lounge}
-                  loungeFree={loungeIds.length}
+                  loungeFree={legendOn.length > 0 ? 0 : loungeIds.length}
                   phase={phase}
                   alarmZoneIds={alarmZoneIds}
                   onAreaClick={view.focusRect}
@@ -500,6 +501,7 @@ function OfficeSceneBody({
                     lounge={room.lounge}
                     selectedId={selectedDesk?.member.id ?? null}
                     onSelect={handleSelect}
+                    reducedMotion={reducedMotion}
                   />
                 )}
                 <Walkers walks={walks} onDone={walkDone} />
@@ -848,9 +850,9 @@ export function OfficeViewToggle({ mode }: { mode: "2d" | "3d" }) {
 }
 
 export function OfficePage() {
-  const { desks: liveDesks, channels, lanes, runs: liveRuns, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
+  const { desks: liveDesks, channels, lanes, runs: liveRuns, approvals, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
     useOfficeDesks()
-  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now: liveNow, theme })
+  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme })
   const { desks, runs, now } = hud
   const reducedMotion = useReducedMotion()
   const openDirect = useOpenDirect()
@@ -917,7 +919,7 @@ export function OfficePage() {
             selectedId={hud.selectedId}
             onSelectedChange={hud.setSelectedId}
             fitRequest={hud.fitRequest}
-            renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox desk={desk} channels={channels} />}
+            renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox key={desk.member.id} desk={desk} channels={channels} />}
             onResolveApproval={handleResolveApproval}
             onMessage={handleMessage}
           />

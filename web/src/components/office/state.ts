@@ -377,6 +377,7 @@ export function useOfficeDesks(): {
   channels: Channel[]
   lanes: Lane[]
   runs: Run[]
+  approvals: Approval[]
   members: Member[]
   // Message id -> body and -> author, from the messages already in the cache.
   triggerMessages: ReadonlyMap<ID, string>
@@ -440,6 +441,7 @@ export function useOfficeDesks(): {
     channels: channels.data ?? [],
     lanes: laneList,
     runs: runList,
+    approvals: approvals.data ?? [],
     members: memberList,
     triggerMessages,
     messageAuthors,

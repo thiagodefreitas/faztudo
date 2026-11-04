@@ -1,5 +1,5 @@
 import { QueryClientContext } from "@tanstack/react-query"
-import { motion, useReducedMotion } from "motion/react"
+import { motion } from "motion/react"
 import { useContext, useMemo, useState } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
@@ -52,16 +52,17 @@ function LoungeFigure({
   slot,
   selected,
   onSelect,
+  reducedMotion,
 }: {
   desk: DeskInfo
   slot: LoungeSlot
   selected: boolean
   onSelect: (desk: DeskInfo) => void
+  reducedMotion: boolean
 }) {
   const hue = hueVars(desk)
   const name = desk.member.display_name
   const silhouette = deriveCharacterIdentity(desk, "light").headSilhouette
-  const still = useReducedMotion()
   const bob = hash(desk.member.id)
   return (
     <g
@@ -98,7 +99,7 @@ function LoungeFigure({
       <path d="M-5 -15.5H5" stroke={hue.soft} strokeWidth="1.6" strokeLinecap="round" />
       <g transform="translate(0 -29) scale(1.2)">
         <motion.g
-          {...(still ? {} : { animate: { y: [0, -0.8, 0] }, transition: { duration: 3.4 + (bob % 5) * 0.3, repeat: Infinity, ease: "easeInOut", delay: (bob % 7) * 0.25 } })}
+          {...(reducedMotion ? {} : { animate: { y: [0, -0.8, 0] }, transition: { duration: 3.4 + (bob % 5) * 0.3, repeat: Infinity, ease: "easeInOut", delay: (bob % 7) * 0.25 } })}
         >
           <CharacterHead2D silhouette={silhouette} accent={hue.accent} soft={hue.soft} closed={false} />
         </motion.g>
@@ -117,6 +118,7 @@ export function LoungeFigures({
   lounge,
   selectedId,
   onSelect,
+  reducedMotion,
 }: {
   desks: readonly DeskInfo[]
   slots: readonly LoungeSlot[]
@@ -124,6 +126,7 @@ export function LoungeFigures({
   lounge: Rect
   selectedId: string | null
   onSelect: (desk: DeskInfo) => void
+  reducedMotion: boolean
 }) {
   const byId = new Map(desks.map((desk) => [desk.member.id, desk]))
   // The "+N" marker takes the slot after the last figure.
@@ -135,7 +138,7 @@ export function LoungeFigures({
       {slots.map((slot) => {
         const desk = byId.get(slot.id)
         return desk ? (
-          <LoungeFigure key={slot.id} desk={desk} slot={slot} selected={selectedId === slot.id} onSelect={onSelect} />
+          <LoungeFigure key={slot.id} desk={desk} slot={slot} selected={selectedId === slot.id} onSelect={onSelect} reducedMotion={reducedMotion} />
         ) : null
       })}
       {hidden > 0 && (
@@ -264,14 +267,13 @@ function Beacon({ moment, reducedMotion }: { moment: ZoneMoment; reducedMotion: 
   const cy = moment.zone.y + 12
   return (
     <g data-testid={`beacon-${moment.runId}`} pointerEvents="none" aria-hidden="true">
-      <motion.circle
+      <circle
         cx={cx}
         cy={cy}
         r="9"
         fill="var(--color-danger)"
         fillOpacity={0.25}
-        animate={reducedMotion ? undefined : { r: [6, 11, 6], fillOpacity: [0.4, 0.1, 0.4] }}
-        transition={reducedMotion ? undefined : { duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+        style={reducedMotion ? undefined : { animation: "office-beacon 1.6s ease-in-out 18.75" }}
       />
       <circle cx={cx} cy={cy} r="4.5" fill="var(--color-danger)" />
     </g>
@@ -283,6 +285,7 @@ function Beacon({ moment, reducedMotion }: { moment: ZoneMoment; reducedMotion: 
 export function MomentEffects({ moments, reducedMotion }: { moments: readonly ZoneMoment[]; reducedMotion: boolean }) {
   return (
     <g data-testid="moment-effects">
+      <style>{"@keyframes office-beacon { 0%, 100% { r: 9px; fill-opacity: .25; } 50% { r: 11px; fill-opacity: .1; } }"}</style>
       {moments.map((moment) =>
         moment.kind === "celebrate" ? (
           reducedMotion ? null : <Confetti key={moment.runId} moment={moment} />
@@ -495,7 +498,7 @@ export function ActivityBubble({ seat, activity }: { seat: Seat; activity: Activ
   const label = `${ACTIVITY_LABEL[activity.kind]}: ${activity.line}`
   return (
     <g
-      role="status"
+      role="img"
       aria-label={label}
       data-testid={`activity-${seat.desk.member.id}`}
       data-kind={activity.kind}
@@ -525,13 +528,9 @@ function LiveActivityBubble({ seat, runId }: { seat: Seat; runId: ID }) {
   return activity ? <ActivityBubble seat={seat} activity={activity} /> : null
 }
 
-// At most this many desks show a bubble at once, to keep the room calm.
-export const MAX_ACTIVITY_BUBBLES = 3
-
-// The desks that get a bubble: the selected desk when it is working. The cap is a guard
-// for callers that select more than one.
+// The selected working desk gets an activity bubble.
 export function activityDesks(desks: readonly DeskInfo[], selectedId: string | null): DeskInfo[] {
-  return desks.filter((desk) => desk.member.id === selectedId && desk.state === "working" && desk.currentRun).slice(0, MAX_ACTIVITY_BUBBLES)
+  return desks.filter((desk) => desk.member.id === selectedId && desk.state === "working" && desk.currentRun)
 }
 
 export function ActivityBubbles({

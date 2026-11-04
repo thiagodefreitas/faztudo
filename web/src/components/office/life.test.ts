@@ -11,7 +11,6 @@ import {
   officeMoments,
   replayBounds,
   replayDensity,
-  replayStateAt,
   runsAt,
   waitStage,
   whereabouts,
@@ -90,6 +89,14 @@ describe("officeMoments", () => {
     expect(officeMoments([done], NOW + 20_000)).toEqual([])
   })
 
+  it("labels an unverified completed run as done and leaves an alarm until verification", () => {
+    const failed = run({ id: "f", state: "failed", ended_at: iso(-2 * MIN) })
+    const done = run({ id: "g", state: "done", ended_at: iso(-1000) })
+    const moments = officeMoments([failed, done], NOW)
+    expect(moments).toContainEqual(expect.objectContaining({ kind: "celebrate", label: "Done" }))
+    expect(moments).toContainEqual(expect.objectContaining({ kind: "alarm" }))
+  })
+
   it("holds an alarm until a later verified run by the same agent", () => {
     const failed = run({ id: "f", state: "failed", ended_at: iso(-2 * MIN), verification: { ok: false, detail: "tests" } })
     expect(officeMoments([failed], NOW)).toEqual([expect.objectContaining({ kind: "alarm", label: "Checks failed" })])
@@ -143,14 +150,6 @@ describe("replay", () => {
     run({ id: "a", started_at: iso(-60 * MIN), ended_at: iso(-50 * MIN), state: "done" }),
     run({ id: "b", started_at: iso(-20 * MIN), ended_at: iso(-15 * MIN), state: "failed" }),
   ]
-
-  it("rebuilds a desk state at a past moment", () => {
-    expect(replayStateAt(runs, "coder", NOW - 55 * MIN)).toBe("working")
-    expect(replayStateAt(runs, "coder", NOW - 45 * MIN)).toBe("done")
-    expect(replayStateAt(runs, "coder", NOW - 30 * MIN)).toBe("idle")
-    expect(replayStateAt(runs, "coder", NOW - 10 * MIN)).toBe("failed")
-    expect(replayStateAt(runs, "other", NOW - 10 * MIN)).toBe("idle")
-  })
 
   it("spans from the first run of the day and counts busy agents", () => {
     const bounds = replayBounds(runs, NOW)

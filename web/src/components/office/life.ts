@@ -71,7 +71,7 @@ export function whereabouts(desk: DeskInfo, now: number, lastMessageAt?: number)
   return now - last >= LOUNGE_AFTER_MS ? "lounge" : "desk"
 }
 
-// Moments a zone reacts to: a verified run is a small party, a failed check an alarm that
+// Moments a zone reacts to: a completed run is a small party, a failed check an alarm that
 // holds until the same agent verifies a later run or ten minutes pass.
 export type MomentKind = "celebrate" | "alarm"
 
@@ -90,7 +90,7 @@ export function officeMoments(runs: readonly Run[], now: number): OfficeMoment[]
   const lastVerifiedAt = new Map<ID, number>()
   for (const run of runs) {
     const ended = at(run.ended_at)
-    if (ended === undefined || run.state !== "done" || run.verification?.ok === false) continue
+    if (ended === undefined || run.state !== "done" || run.verification?.ok !== true) continue
     lastVerifiedAt.set(run.agent_id, Math.max(lastVerifiedAt.get(run.agent_id) ?? -Infinity, ended))
   }
   for (const run of runs) {
@@ -98,7 +98,7 @@ export function officeMoments(runs: readonly Run[], now: number): OfficeMoment[]
     const ended = at(run.ended_at)
     if (ended === undefined || ended > now) continue
     const age = now - ended
-    if (run.state === "done" && run.verification?.ok !== false && age < CELEBRATE_MS) {
+    if (run.state === "done" && age < CELEBRATE_MS) {
       moments.push({ kind: "celebrate", runId: run.id, agentId: run.agent_id, at: ended, label: celebrateLabel(run) })
     }
     if (run.state === "failed" && age < ALARM_MS && (lastVerifiedAt.get(run.agent_id) ?? -Infinity) < ended) {
@@ -110,8 +110,9 @@ export function officeMoments(runs: readonly Run[], now: number): OfficeMoment[]
 
 function celebrateLabel(run: Run): string {
   const stat = run.diff_stat
-  if (stat && stat.files > 0) return `Verified, ${stat.files} ${stat.files === 1 ? "file" : "files"} changed`
-  return "Verified"
+  const result = run.verification?.ok === true ? "Verified" : "Done"
+  if (stat && stat.files > 0) return `${result}, ${stat.files} ${stat.files === 1 ? "file" : "files"} changed`
+  return result
 }
 
 function alarmLabel(run: Run): string {
@@ -212,32 +213,6 @@ export function activityOf(lines: readonly string[] | undefined, maxChars = 48):
   }
   return undefined
 }
-
-// Replay: the state each agent's desk was in at a moment of the day, rebuilt from the runs
-// alone. Coarser than live (no approvals history), so the replay badge says so.
-export type ReplayState = "idle" | "working" | "waiting" | "failed" | "done"
-
-export function replayStateAt(runs: readonly Run[], agentId: ID, t: number): ReplayState {
-  let state: ReplayState = "idle"
-  let latestStart = -Infinity
-  for (const run of runs) {
-    if (run.agent_id !== agentId) continue
-    const start = at(run.started_at)
-    if (start === undefined || start > t || start < latestStart) continue
-    const end = at(run.ended_at)
-    latestStart = start
-    if (end === undefined || end > t) {
-      state = run.state === "waiting_approval" && end === undefined ? "waiting" : "working"
-    } else if (t - end < DONE_REPLAY_MS) {
-      state = run.state === "failed" ? "failed" : run.state === "done" ? "done" : "idle"
-    } else {
-      state = "idle"
-    }
-  }
-  return state
-}
-
-const DONE_REPLAY_MS = 10 * 60 * 1000
 
 export interface ReplayBounds {
   start: number

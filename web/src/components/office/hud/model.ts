@@ -1,7 +1,5 @@
 import { ulidTime } from "../../../lib/all-work"
 import type { Approval, ID, Member, Run } from "../../../types"
-import { replayStateAt, type ReplayState } from "../life"
-import type { DeskInfo } from "../state"
 
 export interface FeedEvent {
   id: string
@@ -53,15 +51,11 @@ export function feedEvents(
     }
     if (run.state === "done") {
       const files = run.diff_stat?.files
-      add(`${run.id}:done`, run.agent_id, end, `verified${files ? `, ${files} ${files === 1 ? "file" : "files"}` : ""}`)
+      add(`${run.id}:done`, run.agent_id, end, `${run.verification?.ok === true ? "verified" : "done"}${files ? `, ${files} ${files === 1 ? "file" : "files"}` : ""}`)
     }
     if (run.state === "failed") add(`${run.id}:failed`, run.agent_id, end, `failed${run.failure_reason ? `: ${short(run.failure_reason)}` : ""}`)
   }
   return events.sort((a, b) => b.at - a.at || a.id.localeCompare(b.id)).slice(0, 20)
-}
-
-export function replayDeskStates(runs: readonly Run[], desks: readonly DeskInfo[], t: number): Map<ID, ReplayState> {
-  return new Map(desks.map((desk) => [desk.member.id, replayStateAt(runs, desk.member.id, t)]))
 }
 
 export interface MyDayRow {
@@ -73,10 +67,11 @@ export interface MyDayRow {
   failures: number
 }
 
-export function myDayRows(runs: readonly Run[], members: readonly Member[], now: number): MyDayRow[] {
+export function myDayRows(runs: readonly Run[], approvals: readonly Approval[], members: readonly Member[], now: number): MyDayRow[] {
   const day = new Date(now)
   day.setHours(0, 0, 0, 0)
   const startOfDay = day.getTime()
+  const approvalsByRun = new Map(approvals.filter((approval) => approval.state === "pending" && approval.run_id).map((approval) => [approval.run_id, approval]))
   return members.filter((member) => member.kind === "agent").map((member) => {
     const own = runs.filter((run) => run.agent_id === member.id && (stamp(run.started_at) ?? -Infinity) >= startOfDay && (stamp(run.started_at) ?? Infinity) <= now)
     let workingMs = 0
@@ -85,8 +80,12 @@ export function myDayRows(runs: readonly Run[], members: readonly Member[], now:
       const start = stamp(run.started_at) ?? now
       const end = Math.min(now, stamp(run.ended_at) ?? now)
       const duration = Math.max(0, end - start)
-      if (run.state === "waiting_approval" && !run.ended_at) waitingMs += duration
-      else workingMs += duration
+      if (run.state === "waiting_approval" && !run.ended_at) {
+        const asked = approvalsByRun.get(run.id)
+        const waitStart = Math.min(end, Math.max(start, asked ? ulidTime(asked.id) ?? start : start))
+        workingMs += waitStart - start
+        waitingMs += end - waitStart
+      } else workingMs += duration
     }
     return { agentId: member.id, name: member.display_name, runs: own.length, workingMs, waitingMs, failures: own.filter((run) => run.state === "failed").length }
   }).sort((a, b) => b.waitingMs - a.waitingMs || b.workingMs - a.workingMs || a.name.localeCompare(b.name))
