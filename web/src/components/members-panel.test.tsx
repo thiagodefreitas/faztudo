@@ -65,7 +65,14 @@ async function mount(channel: Channel = dev) {
   client.setQueryData(qk.lanes, [{ id: "codex/default", cli: "codex", cost_class: "standard", capacity: 1, running: 1, health: "available", windows: [], runs_today: 1 }])
   const rootRoute = createRootRoute({ component: () => <MembersPanel channel={channel} open onOpenChange={() => undefined} /> })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([createRoute({ getParentRoute: () => rootRoute, path: "/p/$handle" })]),
+    routeTree: rootRoute.addChildren([
+      createRoute({ getParentRoute: () => rootRoute, path: "/p/$handle" }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/approvals",
+        validateSearch: (search: Record<string, unknown>) => ({ a: typeof search.a === "string" ? search.a : undefined }),
+      }),
+    ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   })
   await router.load()
@@ -85,8 +92,8 @@ describe("MembersPanel", () => {
     expect(rows.map((row) => row.getAttribute("data-member"))).toEqual([coder.id, reviewer.id, ada.id])
     expect(rows[0]).toHaveTextContent("Implements changes")
     expect(rows[0]).toHaveTextContent("Default")
-    expect(rows[0]).toHaveTextContent("working")
-    expect(rows[0]).toHaveTextContent("codex/default")
+    expect(rows[0]).toHaveTextContent("on a run")
+    expect(rows[0]).toHaveTextContent("Lane codex/default (Available)")
     expect(rows[0]).toHaveTextContent("Fix the login flow")
     expect(rows[0]).toHaveAttribute("data-assigned", "true")
     expect(rows[1]).toHaveTextContent("Not assigned")

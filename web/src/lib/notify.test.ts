@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { Channel, Member, StreamEvent } from "../types"
-import { notificationFor, type NotifyContext } from "./notify"
+import { agentNotify, notificationFor, reloadAgentNotify, setAgentNotify, type NotifyContext } from "./notify"
 
 const NOW = Date.parse("2026-10-18T10:00:00Z")
 const me: Member = { id: "me", kind: "human", handle: "user", display_name: "User", presence: "online" }
@@ -49,6 +49,20 @@ describe("notificationFor", () => {
     expect(notificationFor(event("run.updated", { id: "r1", channel_id: "c1", state: "running" }), ctx())).toBeNull()
   })
 
+  it("honours per-agent finish and wait switches", () => {
+    const prefs = new Map<string, { finishes: boolean; waits: boolean }>([["coder", { finishes: false, waits: true }]])
+    const agentPref = (id: string) => prefs.get(id) ?? { finishes: false, waits: true }
+    const withPref = ctx({ agentPref })
+    const done = event("run.updated", { id: "r1", channel_id: "c1", agent_id: "coder", state: "done" })
+    const ask = event("approval.requested", { id: "a1", channel_id: "c1", requested_by: "coder", title: "Merge the change?", state: "pending", options: [] })
+    expect(notificationFor(done, withPref)).toBeNull()
+    expect(notificationFor(ask, withPref)?.title).toBe("Approval waiting")
+    prefs.set("coder", { finishes: true, waits: false })
+    expect(notificationFor(done, withPref)).toEqual({ title: "Coder finished a run", body: "The run is done", channelId: "c1" })
+    expect(notificationFor(ask, withPref)).toBeNull()
+    expect(notificationFor(event("run.updated", { id: "r1", channel_id: "c1", agent_id: "coder", state: "failed" }), withPref)?.title).toBe("Coder could not finish a run")
+  })
+
   it("stays quiet for a muted channel", () => {
     const muted = ctx({ muted: new Set(["c1"]) })
     expect(notificationFor(posted({ mentions: ["me"] }), muted)).toBeNull()
@@ -69,5 +83,17 @@ describe("notificationFor", () => {
 
   it("says a file arrived when the message has no text", () => {
     expect(notificationFor(posted({ body: "", mentions: ["me"] }), ctx())?.body).toBe("Sent a file")
+  })
+
+  it("stores per-agent switches on this device, waits on and finishes off", () => {
+    localStorage.clear()
+    reloadAgentNotify()
+    expect(agentNotify("coder")).toEqual({ finishes: false, waits: true })
+    setAgentNotify("coder", { finishes: true })
+    expect(agentNotify("coder")).toEqual({ finishes: true, waits: true })
+    expect(JSON.parse(localStorage.getItem("faztudo.notify.agents") ?? "{}")).toMatchObject({ coder: { finishes: true, waits: true } })
+    setAgentNotify("coder", { waits: false })
+    reloadAgentNotify()
+    expect(agentNotify("coder")).toEqual({ finishes: true, waits: false })
   })
 })

@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { api } from "../api/client"
 import { cx } from "../lib/cx"
+import { HEALTH_META } from "../lib/lane-health"
 import { isAssigned, projectOfChannel } from "../lib/projects"
 import { qk } from "../state/keys"
 import { replaceById } from "../state/merge"
@@ -13,7 +14,8 @@ import type { ApprovalRule, Channel, Member } from "../types"
 import { AgentAvatar } from "./agent-avatar"
 import { buttonClass, errorText, inputClass } from "./channel-dialogs"
 import { avatarState } from "./office/avatar"
-import { deriveMemberDesk, type DeskState } from "./office/state"
+import { deriveMemberDesk, type DeskInfo, type DeskState } from "./office/state"
+import { liveActivityLine, useAgentOutputLines } from "./sidebar"
 import { LessonsButton } from "./lessons/lessons-dialog"
 import { TeamIcon } from "./team-icon"
 import { HumanAvatar } from "./chat/human-avatar"
@@ -29,6 +31,23 @@ const STATE_CLASS: Record<DeskState, string> = {
 }
 
 const SMALL = "min-h-8 rounded-md px-2 text-[12px] text-muted hover:bg-canvas hover:text-ink disabled:opacity-50 md:min-h-7"
+
+function MemberActivity({ desk }: { desk: DeskInfo }) {
+  const now = useNow()
+  const live = desk.state === "working" || desk.state === "queued"
+  const lines = useAgentOutputLines(live ? desk.currentRun?.id : undefined)
+  const activity = liveActivityLine(desk, lines, now)
+  return (
+    <span
+      className={cx("rounded-full px-2 py-0.5", STATE_CLASS[desk.state])}
+      data-activity={desk.state}
+      data-testid={`member-activity-${desk.member.id}`}
+      title={activity.title}
+    >
+      {activity.text}
+    </span>
+  )
+}
 
 // The people and agents in a channel, with what each agent is doing, which
 // lane it runs on and whether the project lets it act here. The Director
@@ -149,7 +168,17 @@ function Panel({ channel }: { channel: Channel }) {
               const you = member.id === meId
               const director = member.id === org.data?.director_id
               return (
-                <li key={member.id} className="flex items-start gap-2.5 px-3 py-2" data-member={member.id} data-assigned={assigned}>
+                <li
+                  key={member.id}
+                  className={cx(
+                    "flex items-start gap-2.5 px-3 py-2",
+                    desk?.state === "waiting_approval" && "bg-warn-soft",
+                    desk?.state === "failed" && "bg-danger-soft",
+                  )}
+                  data-member={member.id}
+                  data-assigned={assigned}
+                  data-state={desk?.state}
+                >
                   <button type="button" onClick={() => openProfile(member.handle)} aria-label={`Profile: @${member.handle}`} className="mt-0.5 flex shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{member.kind === "human" ? <HumanAvatar member={member} size={36} /> : <AgentAvatar member={member} size={36} state={desk ? avatarState(desk.state) : undefined} decorative />}</button>
                   <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]">
@@ -165,11 +194,34 @@ function Panel({ channel }: { channel: Channel }) {
                     {desk && (
                       <>
                         <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className={cx("rounded-full px-2 py-0.5", STATE_CLASS[desk.state])}>{desk.stateLabel}</span>
-                          {desk.laneId && <span className="font-mono text-faint">{desk.laneId}</span>}
+                          <MemberActivity desk={desk} />
+                          {desk.lane && (
+                            <span
+                              className="font-mono text-faint"
+                              data-testid={`member-lane-${member.id}`}
+                              data-lane-health={desk.lane.health}
+                              title={`${desk.lane.id}: ${HEALTH_META[desk.lane.health].label}`}
+                            >
+                              Lane {desk.lane.id} ({HEALTH_META[desk.lane.health].label})
+                            </span>
+                          )}
                           {desk.state === "out_of_quota" && desk.resetTimeText && <span className="text-faint">Back at {desk.resetTimeText}</span>}
+                          {desk.state === "waiting_approval" && desk.pendingApproval && (
+                            <Link
+                              to="/approvals"
+                              search={{ a: desk.pendingApproval.id }}
+                              data-testid={`member-wait-${member.id}`}
+                              className="font-medium text-warn underline"
+                            >
+                              Open request
+                            </Link>
+                          )}
                         </p>
-                        {(desk.runTitle || desk.currentRun) && <p className="mt-1 truncate text-[12px] text-muted" title={desk.runRequest ?? desk.runTitle}>{desk.runTitle ?? `Run ${desk.currentRun?.id}`}</p>}
+                        {(desk.runTitle || desk.currentRun) && (
+                          <p className="mt-1 truncate text-[12px] text-muted" title={desk.runRequest ?? desk.runTitle}>
+                            {desk.runTitle ?? `Run ${desk.currentRun?.id}`}
+                          </p>
+                        )}
                       </>
                     )}
                     {isHuman && (
