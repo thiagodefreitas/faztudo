@@ -66,7 +66,10 @@ describe("office camera", () => {
     const wide = defaultCameraPose(1200, 800, 1.6)
     const square = defaultCameraPose(1200, 800, 1)
     expect(poseRadius(square)).toBeGreaterThan(poseRadius(wide))
-    expect(square.target).toEqual(wide.target)
+    // Same pivot across the room and at desk height; how deep it sits follows the
+    // centered fit, which differs with the aspect.
+    expect(square.target[0]).toBe(wide.target[0])
+    expect(square.target[1]).toBe(wide.target[1])
     // Upright, the camera looks along the room's long side, from its right.
     const phone = defaultCameraPose(1200, 800, 0.55)
     expect(phone.position[0] - phone.target[0]).toBeGreaterThan(0)

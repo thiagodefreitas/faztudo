@@ -7,6 +7,8 @@ const ITEM =
 
 // Zoom buttons, Fit all, and a searchable jump list, drawn as one compact group.
 // The 2D room uses the zoom buttons. The 3D room omits them because its keys and wheel already zoom.
+// By default the group floats in the room's bottom-right corner. Docked, it takes its
+// place in the parent's flow (a toolbar outside the room), so it can never cover it.
 export function ZoomControls({
   areas,
   onFit,
@@ -15,6 +17,7 @@ export function ZoomControls({
   onZoomOut,
   canZoomIn = true,
   canZoomOut = true,
+  docked = false,
   className,
 }: {
   areas: readonly RoomArea[]
@@ -24,6 +27,7 @@ export function ZoomControls({
   onZoomOut?: () => void
   canZoomIn?: boolean
   canZoomOut?: boolean
+  docked?: boolean
   className?: string
 }) {
   return (
@@ -31,8 +35,10 @@ export function ZoomControls({
       role="group"
       aria-label="Zoom"
       data-testid="office-zoom-controls"
+      data-docked={docked ? "true" : undefined}
       className={cx(
-        "absolute bottom-2 right-2 z-10 inline-flex max-w-[calc(100%-1rem)] items-stretch overflow-visible rounded-lg border border-line bg-surface shadow-xs",
+        "inline-flex items-stretch overflow-visible rounded-lg border border-line bg-surface shadow-xs",
+        docked ? "relative shrink-0" : "absolute bottom-2 right-2 z-10 max-w-[calc(100%-1rem)]",
         className,
       )}
     >

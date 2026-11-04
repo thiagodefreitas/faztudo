@@ -170,7 +170,9 @@ describe("Office3DScene", () => {
     expect(pose.position[0]).toBe(0)
     expect(pose.position[1]).toBeGreaterThanOrEqual(5)
     expect(pose.position[2]).toBeGreaterThan(6)
-    expect(pose.target).toEqual([0, 0.2, 0.3])
+    // Centered on the room, orbiting round desk height.
+    expect(pose.target[0]).toBe(0)
+    expect(pose.target[1]).toBeCloseTo(0.4)
 
     const centered = toWorld({ x: room.width / 2 - 50, y: room.height / 2 - 50, w: 100, h: 100 }, room.width, room.height)
     expect(centered.x).toBeCloseTo(0)
@@ -605,6 +607,19 @@ describe("Office3DScene", () => {
       "Director",
     ])
     expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull()
+    // The zoom box and the legend sit in the bar under the canvas, never over the room.
+    const toolbar = screen.getByTestId("office3d-toolbar")
+    const zoomBox = screen.getByTestId("office-zoom-controls")
+    expect(toolbar).toContainElement(zoomBox)
+    expect(toolbar).toContainElement(screen.getByRole("group", { name: "Legend" }))
+    expect(screen.getByTestId("office3d-frame")).not.toContainElement(zoomBox)
+    expect(zoomBox).toHaveAttribute("data-docked", "true")
+    // What needs you and the Room toggle sit in a bar above the canvas, so no pill over
+    // the far row hides under them.
+    const bar = screen.getByTestId("office3d-overlay")
+    expect(bar).toHaveAttribute("data-placement", "bar")
+    expect(screen.getByTestId("office3d-frame")).not.toContainElement(bar)
+    expect(bar.compareDocumentPosition(screen.getByTestId("office3d-frame")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.mouseDown(screen.getByRole("option", { name: "Engineering" }))
     expect(menu).toHaveValue("")

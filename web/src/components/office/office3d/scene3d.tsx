@@ -1432,12 +1432,12 @@ export function Office3DScene({
     showOverview("home")
   }
 
-  // The text layer: over the canvas corner, or above the 2D fallback (open there, as it
-  // is the only view).
-  const roomOverlay = (floating: boolean) => (
+  // The text layer: a bar above the canvas, or a block above the 2D fallback (open there,
+  // as it is the only view).
+  const roomOverlay = (placement: "bar" | "block") => (
     <RoomOverlay
-      floating={floating}
-      defaultOpen={!floating}
+      placement={placement}
+      defaultOpen={placement === "block"}
       members={members}
       desks={desks}
       taskNotes={taskNotes}
@@ -1463,7 +1463,7 @@ export function Office3DScene({
           <p className="py-12 text-center text-[13px] text-muted">No workspace members yet.</p>
         ) : !webglAvailable ? (
           <>
-          <div className="px-2 pt-2 sm:p-0">{roomOverlay(false)}</div>
+          <div className="px-2 pt-2 sm:p-0">{roomOverlay("block")}</div>
           <div
             data-testid="office3d-fallback"
             role="status"
@@ -1552,8 +1552,12 @@ export function Office3DScene({
             aria-label="3D office. Tab cycles desks, Enter opens details."
             className="relative flex min-h-[60dvh] flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:min-h-[420px] sm:rounded-xl sm:border sm:shadow-xs"
           >
-            {/* The canvas takes all the height left under the page header. */}
-            <div ref={frameRef} className="relative min-h-0 flex-1">
+            {/* What needs you and the Room toggle sit in a bar above the canvas, never over
+                it, so no pill over the far row hides under them. */}
+            {roomOverlay("bar")}
+            {/* The canvas takes all the height left under the page header and the bar; on a
+                phone at least 40% of the screen, so the toolbar under it stays in view. */}
+            <div ref={frameRef} data-testid="office3d-frame" className="relative min-h-[40dvh] flex-1 sm:min-h-0">
             <Canvas
               dpr={[1, OFFICE_MAX_DPR]}
               frameloop={frameloop}
@@ -1613,19 +1617,27 @@ export function Office3DScene({
                 </CodeScreenDriver>
               </SceneClockContext.Provider>
             </Canvas>
-            {roomOverlay(true)}
             </div>
-            <div className="max-sm:flex max-sm:flex-col max-sm:gap-1.5 max-sm:border-t max-sm:border-line max-sm:bg-surface max-sm:p-2 sm:contents">
+            {/* The legend and the zoom box sit in a bar under the canvas, never over it: the
+                home view frames the room edge to edge, and a box floating in a corner hid
+                the lounge. The canvas aspect is measured on the frame above, so the
+                framing already leaves this bar out. */}
+            {/* On a phone the bar is one row (the legend scrolls sideways), so the canvas
+                keeps its height and stays taller than wide. */}
+            <div
+              data-testid="office3d-toolbar"
+              className="flex items-center justify-between gap-1.5 border-t border-line bg-surface p-2 sm:flex-wrap"
+            >
               <Legend
                 active={legendActive}
                 onToggle={(key) => setLegendOn((current) => toggleLegendKey(current, key))}
-                className="max-sm:static max-sm:max-w-none"
+                className="static! min-w-0 max-w-none! max-sm:flex-nowrap max-sm:overflow-x-auto"
               />
               <ZoomControls
+                docked
                 areas={areas}
                 onFit={() => showOverview("fit")}
                 onJump={focusArea}
-                className="max-sm:static max-sm:max-w-none max-sm:self-end"
               />
             </div>
           </div>

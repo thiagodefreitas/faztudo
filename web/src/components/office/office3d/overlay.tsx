@@ -20,12 +20,13 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-// The text layer of the 3D office, drawn over a corner of the canvas instead of in rows
-// above it. What needs a person (a wait, a failure) is always in view as buttons that
+// The text layer of the 3D office: one row in a bar above the canvas (never over the
+// room, where it hid the pills of the far row), or a block above the 2D fallback. What
+// needs a person (a wait, a failure) is always in view as buttons that
 // open the desk. Everything else (task board, lane meter, lounge, links, deliveries,
 // finished runs, the hour of the day) folds into one small Room panel.
 export function RoomOverlay({
-  floating,
+  placement,
   defaultOpen = false,
   members,
   desks,
@@ -42,8 +43,9 @@ export function RoomOverlay({
   onSelect,
   onResetView,
 }: {
-  // Over the canvas (true) or as a block above the 2D fallback (false).
-  floating: boolean
+  // A bar above the canvas, its Room panel dropping over the canvas when opened; or a
+  // block above the 2D fallback.
+  placement: "bar" | "block"
   defaultOpen?: boolean
   members: readonly Member[]
   desks: readonly DeskInfo[]
@@ -76,9 +78,12 @@ export function RoomOverlay({
   return (
     <div
       data-testid="office3d-overlay"
+      data-placement={placement}
       className={cx(
-        "flex flex-col items-start gap-1.5 text-[12px]",
-        floating && "pointer-events-none absolute left-2 top-2 z-10 max-h-[calc(100%-4.5rem)] max-w-[min(24rem,calc(100%-1rem))]",
+        "flex gap-1.5 text-[12px]",
+        placement === "bar"
+          ? "relative z-20 flex-row flex-wrap items-center border-b border-line bg-surface p-2"
+          : "flex-col items-start",
       )}
     >
       {(waitByMember.size > 0 || alarms.length > 0) && (
@@ -124,7 +129,13 @@ export function RoomOverlay({
         </ul>
       )}
 
-      <div className="pointer-events-auto flex min-h-0 max-w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-xs">
+      <div
+        className={cx(
+          "pointer-events-auto flex min-h-0 max-w-full flex-col rounded-lg border border-line bg-surface shadow-xs",
+          // On a phone the panel spans the bar, not the Room button near the right edge.
+          placement === "bar" ? "sm:relative" : "overflow-hidden",
+        )}
+      >
         <button
           type="button"
           data-testid="office3d-overlay-toggle"
@@ -134,7 +145,8 @@ export function RoomOverlay({
           className="inline-flex min-h-7 items-center gap-2 px-2 py-0.5 text-left text-ink hover:bg-sidebar focus-visible:outline-2 focus-visible:outline-accent"
         >
           <span className="font-medium">Room</span>
-          {summary && <span className="truncate text-muted">{summary}</span>}
+          {/* On a phone the bar keeps one row: the summary is in the panels sections anyway. */}
+          {summary && <span className="truncate text-muted max-sm:hidden">{summary}</span>}
           <span aria-hidden="true" className="text-faint">
             {open ? "-" : "+"}
           </span>
@@ -143,7 +155,12 @@ export function RoomOverlay({
           id={panelId}
           data-testid="office3d-life"
           hidden={!open}
-          className="flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-line px-2 py-1.5"
+          className={cx(
+            "flex min-h-0 flex-col gap-2 overflow-y-auto px-2 py-1.5",
+            placement === "bar"
+              ? "absolute top-full mt-1 max-h-[50dvh] rounded-lg border border-line bg-surface shadow-md max-sm:inset-x-2 sm:left-0 sm:w-[24rem]"
+              : "border-t border-line",
+          )}
         >
           <div className="flex flex-wrap items-center gap-2">
             <span

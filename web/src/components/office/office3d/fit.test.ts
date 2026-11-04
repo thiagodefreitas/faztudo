@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest"
 import type { CharacterPoseName } from "./poses"
-import { defaultCameraPose, homeCameraPose, isPortrait, overviewDir, poseRadius, projectPoint } from "./camera"
+import {
+  defaultCameraPose,
+  HOME_HEAD_TOP,
+  HOME_PAD_M,
+  HOME_PILL_TOP,
+  homeCameraPose,
+  isPortrait,
+  overviewDir,
+  poseRadius,
+  projectPoint,
+} from "./camera"
 import { DESK_GEOM, MONITOR_TOP_Y } from "./coords"
 import {
   chatTurn,
@@ -281,8 +291,8 @@ describe("office 3D framing", () => {
     }
   })
 
-  it("shows the whole room on Fit all, wide and on a phone", () => {
-    for (const aspect of [1.6, 0.55]) {
+  it("shows the whole room on Fit all, wide, on a small laptop and on a phone", () => {
+    for (const aspect of [1.6, 1.33, 0.9, 0.62, 0.55]) {
       const fit = defaultCameraPose(room.width, room.height, aspect)
       for (const p of inView(floorCorners(fw, fd, 1.35), fit, aspect)) {
         expect(p).not.toBeNull()
@@ -304,5 +314,55 @@ describe("office 3D framing", () => {
     expect((Math.max(...ys) - Math.min(...ys)) / 2).toBeGreaterThan(0.4)
     const home = homeCameraPose(deskBounds, fit, 0.55)
     expect(poseRadius(home)).toBeLessThan(poseRadius(fit))
+  })
+
+  // What the home view frames: the padded desk box up to the heads, and the pills.
+  const pad = HOME_PAD_M
+  const body = (): [number, number, number][] => {
+    const out: [number, number, number][] = []
+    for (const x of [deskBounds.minX - pad, deskBounds.maxX + pad]) {
+      for (const z of [deskBounds.minZ - pad, deskBounds.maxZ + pad]) out.push([x, 0, z], [x, HOME_HEAD_TOP, z])
+    }
+    return out
+  }
+  const pills = (): [number, number, number][] =>
+    body()
+      .filter((p) => p[1] === 0)
+      .map((p) => [p[0], HOME_PILL_TOP, p[2]])
+
+  it("centers the home view on the desks, so no band of the canvas is left empty", () => {
+    // Canvases on 1440x900, 1280x800 and 1024x768 desktops, a near-square one, and phones.
+    for (const aspect of [1.75, 1.6, 1.33, 0.95, 0.62, 0.5]) {
+      const fit = defaultCameraPose(room.width, room.height, aspect)
+      const home = homeCameraPose(deskBounds, fit, aspect)
+      const seen = inView(body(), home, aspect)
+      // The far row's pills are the highest thing on screen; the near floor the lowest.
+      const top = Math.max(...[...seen, ...inView(pills(), home, aspect)].map((p) => p!.y))
+      const low = Math.min(...seen.map((p) => p!.y))
+      expect(Math.abs(top + low)).toBeLessThan(0.03)
+      for (const p of seen) {
+        expect(Math.abs(p!.x)).toBeLessThanOrEqual(1.001)
+        expect(Math.abs(p!.y)).toBeLessThanOrEqual(1.001)
+      }
+      // As close as it can be: one axis reaches the canvas edge.
+      const wide = Math.max(...seen.map((p) => Math.abs(p!.x)))
+      expect(Math.max(wide, top)).toBeGreaterThan(0.95)
+    }
+  })
+
+  it("fills the height of an upright phone on the home view", () => {
+    for (const aspect of [0.62, 0.5]) {
+      const fit = defaultCameraPose(room.width, room.height, aspect)
+      const home = homeCameraPose(deskBounds, fit, aspect)
+      const ys = inView([...body(), ...pills()], home, aspect).map((p) => p!.y)
+      // The room is wider than an upright phone, so the width binds: the desks span about
+      // 70 percent of the height (measured 0.70 at 0.62), centered, where the off-center
+      // fit left the lower third empty.
+      expect((Math.max(...ys) - Math.min(...ys)) / 2).toBeGreaterThan(0.65)
+      // Still closer than Fit all.
+      expect(poseRadius(home)).toBeLessThan(poseRadius(fit))
+    }
+    expect(isPortrait(0.95)).toBe(true)
+    expect(isPortrait(1)).toBe(false)
   })
 })

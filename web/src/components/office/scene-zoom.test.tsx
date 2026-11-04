@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Channel, Department, Member } from "../../types"
 import { OfficeScene, type OfficeSceneProps } from "./scene"
 import { deriveOfficeDesks } from "./state"
+import { ZoomControls } from "./zoom-controls"
 
 const now = Date.parse("2026-10-18T12:00:00.000Z")
 
@@ -268,5 +269,23 @@ describe("OfficeScene zoom", () => {
     view.rerender(make(more))
     await act(async () => {})
     expect(zoom()).toBe(1)
+  })
+})
+
+describe("ZoomControls placement", () => {
+  const areas = [{ id: "zone-eng", label: "Engineering", x: 0, y: 0, w: 100, h: 100 }]
+  const noop = () => undefined
+
+  it("floats in the room's corner by default and sits in the parent's flow when docked", () => {
+    const { rerender } = render(<ZoomControls areas={areas} onFit={noop} onJump={noop} />)
+    const box = screen.getByTestId("office-zoom-controls")
+    expect(box.className).toContain("absolute")
+    expect(box).not.toHaveAttribute("data-docked")
+    rerender(<ZoomControls docked areas={areas} onFit={noop} onJump={noop} />)
+    expect(box.className).not.toContain("absolute")
+    expect(box).toHaveAttribute("data-docked", "true")
+    // Docked, Fit all and the jump menu stay one compact group.
+    expect(within(box).getByRole("button", { name: "Fit all" })).toBeInTheDocument()
+    expect(within(box).getByRole("combobox", { name: "Jump to area" })).toBeInTheDocument()
   })
 })
