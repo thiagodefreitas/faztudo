@@ -17,6 +17,7 @@ import { ApprovalCard } from "./approval-card"
 import { AgentAvatar, type AvatarState } from "./agent-avatar"
 import { FoldedText } from "./folded-text"
 import { LaneChip } from "./lane-chip"
+import { activityOf, type ActivityKind } from "./office/life"
 
 const RING: Partial<Record<RunState, AvatarState>> = {
   running: "working",
@@ -37,6 +38,16 @@ const EDGE: Record<RunState, string> = {
 
 const LIVE = new Set<RunState>(["queued", "running", "waiting_approval", "verifying"])
 const WORKING = new Set<RunState>(["queued", "running", "verifying"])
+
+// "Coder is running tests." from what the last output lines look like.
+const DOING: Record<ActivityKind, string> = {
+  test: "is running tests",
+  edit: "is editing files",
+  read: "is reading the code",
+  search: "is searching",
+  shell: "is running a command",
+  think: "is thinking it through",
+}
 
 const BUTTON = "min-h-10 rounded-md border border-line px-3 text-[12px] hover:bg-canvas md:min-h-8 md:px-2"
 const PRIMARY = "min-h-10 rounded-md border border-accent bg-accent px-3 text-[12px] font-medium text-canvas hover:opacity-90 md:min-h-8 md:px-2"
@@ -164,7 +175,10 @@ export function RunCardView({
   const ended = live ? undefined : run.ended_at
   const lanes = retryLanes ?? agent?.agent?.lanes ?? []
   const retryable = run.state === "failed" || run.state === "cancelled"
-  const peek = live ? lines.slice(-3) : []
+  const peek = live ? lines.slice(-2) : []
+  const activity = run.state === "running" ? activityOf(lines.map((line) => line.text)) : undefined
+  const sentence = activity ? `${name} ${DOING[activity.kind]}.` : runSentence(run, name, approval)
+  const loud = run.state === "waiting_approval" && (!approval || approval.state === "pending")
   const failedChecks = run.verification && !run.verification.ok ? run.verification : null
   const tail = lines.slice(-12)
   const detail = [run.mode, formatElapsed(run.started_at, ended, now), why].filter(Boolean).join(" | ")
@@ -173,36 +187,61 @@ export function RunCardView({
     <article
       aria-label={`${name} run on ${run.lane_id}`}
       data-state={run.state}
-      className="fz-rise mt-2 flex max-w-2xl overflow-hidden rounded-lg border border-line bg-surface"
+      data-testid="run-card"
+      className={cx(
+        "fz-rise mt-2 flex max-w-2xl overflow-hidden rounded-lg border max-sm:w-full max-sm:max-w-none max-sm:self-stretch",
+        loud ? "border-warn bg-warn-soft ring-1 ring-warn" : run.state === "failed" ? "border-danger bg-surface" : "border-line bg-surface",
+      )}
     >
       <div className={cx("w-1 shrink-0", hueFor(agent).edge)} aria-hidden="true" />
       <div className="min-w-0 flex-1 p-3">
         <div className="flex items-start gap-2">
-          <AgentAvatar member={agent} size={20} state={RING[run.state]} decorative className="mt-px shrink-0" />
+          <AgentAvatar member={agent} size={20} state={RING[run.state]} decorative className="mt-px shrink-0 max-sm:hidden" />
           <p data-testid="run-sentence" className="min-w-0 flex-1 text-[14px] font-medium leading-5">
-            {runSentence(run, name, approval)}
+            {sentence}
           </p>
           <span className={cx("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", EDGE[run.state], working && "motion-safe:animate-pulse")} aria-hidden="true" />
         </div>
-        <p className="mt-0.5 pl-7 text-[12px] text-muted">
-          <span className="font-mono">{run.lane_id}</span> | {detail}
+        <p className="mt-0.5 text-[12px] text-muted sm:pl-7">
+          <span className="font-mono">{run.lane_id}</span> |{" "}
+          <span data-testid="run-elapsed" aria-label={`Elapsed ${formatElapsed(run.started_at, ended, now)}`}>
+            {detail}
+          </span>
         </p>
+        {activity && (
+          <p data-testid="run-activity" title={activity.line} className="mt-1 truncate font-mono text-[12px] text-muted sm:pl-7">
+            {activity.line}
+          </p>
+        )}
+        {working && (
+          <div
+            role="progressbar"
+            aria-label={`${name} is working, no percentage available`}
+            data-testid="run-progress"
+            className="mt-2 h-1 overflow-hidden rounded-full bg-line sm:ml-7"
+          >
+            <div className="h-full w-2/5 rounded-full bg-accent motion-safe:animate-pulse" />
+          </div>
+        )}
         {peek.length > 0 && (
-          <pre className="mt-2 ml-7 max-h-16 overflow-hidden rounded-md bg-code px-2 py-1.5 font-mono text-[12px] leading-5">
-            {peek.map((line) => (
-              <span key={line.seq} className={line.stream === "stderr" ? "text-danger" : undefined}>
-                {line.text}
-              </span>
-            ))}
-          </pre>
+          <details data-testid="run-output" className="mt-1 sm:pl-7">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center text-[12px] text-muted hover:text-ink">Show output</summary>
+            <pre className="max-h-16 overflow-hidden rounded-md bg-code px-2 py-1.5 font-mono text-[12px] leading-5">
+              {peek.map((line) => (
+                <span key={line.seq} className={line.stream === "stderr" ? "text-danger" : undefined}>
+                  {line.text}
+                </span>
+              ))}
+            </pre>
+          </details>
         )}
         {failedChecks && (
-          <div className="mt-2 ml-7 rounded-md border-l-2 border-danger bg-danger-soft px-2.5 py-2">
+          <div className="mt-2 rounded-md border-l-2 sm:ml-7 border-danger bg-danger-soft px-2.5 py-2">
             <p className="text-[13px] font-medium">Failed</p>
             <FoldedText text={failedChecks.detail} className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[12px] leading-5" />
           </div>
         )}
-        <div className="mt-2 flex flex-wrap items-center gap-2 pl-7">
+        <div className="mt-2 flex flex-wrap items-center gap-2 sm:pl-7">
           {run.diff_stat && (
             <button type="button" onClick={onViewDiff} className={run.state === "done" ? PRIMARY : BUTTON}>
               View diff ({run.diff_stat.files} {run.diff_stat.files === 1 ? "file" : "files"},{" "}
@@ -240,8 +279,8 @@ export function RunCardView({
         {approval && (
           <ApprovalCard approval={approval} onResolve={onResolve} run={run} testCommand={testCommand} agentName={name} agentHandle={agent?.handle} diff={approvalDiff} decider={decider} />
         )}
-        {approval && resolveError && <p role="alert" className="mt-2 ml-7 rounded-md border border-danger bg-danger-soft p-2 text-[13px] text-danger">{resolveError}</p>}
-        <details className="mt-2 pl-7">
+        {approval && resolveError && <p role="alert" className="mt-2 rounded-md sm:ml-7 border border-danger bg-danger-soft p-2 text-[13px] text-danger">{resolveError}</p>}
+        <details className="mt-2 sm:pl-7">
           <summary className="inline-flex min-h-8 cursor-pointer items-center text-[12px] text-muted hover:text-ink">Details</summary>
           <div className="mt-1 flex flex-col gap-2">
             <LaneChip lane={lane} now={now} />

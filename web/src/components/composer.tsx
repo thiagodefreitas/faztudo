@@ -373,7 +373,7 @@ export function Composer({
           </ul>
         )}
         {taskMode && <span className="mb-1 ml-2 inline-flex rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">New task</span>}
-        <div className={`flex items-end gap-1 rounded-2xl border bg-surface p-1.5 pl-2 transition-colors duration-150 focus-within:border-accent max-[420px]:flex-wrap max-md:rounded-3xl max-md:shadow-sm md:bg-canvas ${taskMode ? "border-accent" : "border-line"}`}>
+        <div className={`flex items-end gap-1 rounded-2xl border bg-surface p-1.5 pl-2 transition-colors duration-150 focus-within:border-accent max-[340px]:flex-wrap max-md:rounded-3xl max-md:shadow-sm md:bg-canvas ${taskMode ? "border-accent" : "border-line"}`}>
         {attach && (
           <>
             <input
@@ -411,7 +411,7 @@ export function Composer({
             <svg viewBox="0 0 20 20" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2" /><path d="M7 10h6M10 7v6" /></svg>
           </button>
         )}
-        <label className="block min-w-0 flex-1 max-[420px]:order-first max-[420px]:basis-full">
+        <label className="block min-w-0 flex-1 max-[340px]:order-first max-[340px]:basis-full">
           <span className="sr-only">{label}</span>
           <textarea
             ref={boxRef}
@@ -453,7 +453,7 @@ export function Composer({
         </button>
         </div>
       </div>
-      <p className="mt-1 truncate px-2 text-[11px] text-faint">{taskMode ? "Enter to open the task builder" : text.trim() ? "Enter to send, Shift+Enter for a new line" : "Type @ to mention someone or /task to create a task"}</p>
+      <p className="mt-1 truncate px-2 text-[11px] text-faint">{taskMode ? "Enter to open the task builder" : text.trim() ? "Enter to send, Shift+Enter for a new line" : onTask ? "Type @ to mention someone or /task to create a task" : "Type @ to mention someone"}</p>
     </form>
   )
 }

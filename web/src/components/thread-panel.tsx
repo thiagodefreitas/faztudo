@@ -6,19 +6,22 @@ import { ulid } from "../lib/id"
 import { formatClock } from "../lib/time"
 import { qk } from "../state/keys"
 import { mergeById } from "../state/merge"
-import { useMembers, useThread } from "../state/queries"
-import type { Member, Message, ThreadPage } from "../types"
+import { useMembers, useRuns, useThread } from "../state/queries"
+import type { Member, Message, Run, ThreadPage } from "../types"
 import { AgentAvatar } from "./agent-avatar"
 import { Composer, readDraft, writeDraft } from "./composer"
 import { AttachmentList } from "./attachments"
 import { CollectCard, DelegationCard } from "./delegation-card"
 import { Markdown } from "./markdown"
+import { MessageChoices } from "./message-list"
+import { RunCard } from "./run-card"
 
 export function ThreadPanel({ channelId, rootId }: { channelId: string; rootId: string }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const members = useMembers()
   const thread = useThread(channelId, rootId)
+  const runs = useRuns()
   const [error, setError] = useState<string | null>(null)
   // Bumped after a failed reply so the composer remounts with the text back.
   const [attempt, setAttempt] = useState(0)
@@ -67,6 +70,7 @@ export function ThreadPanel({ channelId, rootId }: { channelId: string; rootId: 
     return memberOf(message)?.display_name ?? "Member"
   }
 
+  const runById = new Map((runs.data ?? []).map((run) => [run.id, run]))
   const count = thread.replies.length
   return (
     <aside
@@ -107,6 +111,10 @@ export function ThreadPanel({ channelId, rootId }: { channelId: string; rootId: 
                       <Markdown text={message.body} />
                       <AttachmentList attachments={message.attachments} />
                     </div>
+                  )}
+                  {message.options && message.options.length > 0 && <MessageChoices message={message} channelId={channelId} />}
+                  {message.run_id && runById.get(message.run_id) && (
+                    <RunCard run={runById.get(message.run_id) as Run} channelId={channelId} />
                   )}
                   {index === 0 && <DelegationCard channelId={channelId} rootId={rootId} replies={thread.replies} />}
                 </article>
