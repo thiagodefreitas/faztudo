@@ -4,12 +4,13 @@ import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { qk } from "../state/keys"
-import type { Approval } from "../types"
+import type { Approval, Channel, Member, Message, Run } from "../types"
 import { BottomTabs, showTabs, tabOf } from "./bottom-tabs"
 
 describe("tab helpers", () => {
   it("maps paths to tabs", () => {
-    expect(tabOf("/")).toBe("chats")
+    expect(tabOf("/")).toBe("needs")
+    expect(tabOf("/approvals")).toBe("needs")
     expect(tabOf("/c/abc")).toBe("chats")
     expect(tabOf("/p")).toBe("projects")
     expect(tabOf("/p/faztudo")).toBe("projects")
@@ -37,9 +38,13 @@ const ask = (id: string, state: Approval["state"]): Approval => ({
   state,
 })
 
-async function renderTabs(pathname: string, approvals: Approval[] = []) {
+async function renderTabs(pathname: string, approvals: Approval[] = [], extra: { channels?: Channel[]; members?: Member[]; messages?: Message[]; runs?: Run[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(qk.approvals, approvals)
+  client.setQueryData(qk.channels, extra.channels ?? [])
+  client.setQueryData(qk.members, extra.members ?? [])
+  client.setQueryData(qk.runs, extra.runs ?? [])
+  for (const channel of extra.channels ?? []) client.setQueryData(qk.messages(channel.id), extra.messages ?? [])
   const rootRoute = createRootRoute({ component: () => <BottomTabs pathname={pathname} /> })
   const router = createRouter({ routeTree: rootRoute.addChildren([]), history: createMemoryHistory({ initialEntries: ["/"] }) })
   await router.load()
@@ -51,10 +56,11 @@ async function renderTabs(pathname: string, approvals: Approval[] = []) {
 }
 
 describe("BottomTabs", () => {
-  it("offers Chats, Projects, Office and More, and marks the current tab", async () => {
+  it("offers Needs you first, then Chats, Projects, Office and More", async () => {
     await renderTabs("/p/faztudo")
     const nav = await screen.findByRole("navigation", { name: "Main" })
     expect(nav).toBeInTheDocument()
+    expect(within(nav).getAllByRole("link")[0]).toHaveTextContent("Needs you")
     expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("link", { name: "Office" })).toHaveAttribute("href", "/office")
     expect(screen.getByRole("button", { name: "More" })).toBeInTheDocument()
@@ -75,16 +81,22 @@ describe("BottomTabs", () => {
     expect(screen.queryByLabelText(/waiting/)).not.toBeInTheDocument()
   })
 
-  it("badges More and lists Needs you first with its count", async () => {
-    const user = userEvent.setup()
+  it("badges Needs you with its pending count", async () => {
     await renderTabs("/", [ask("a", "pending"), ask("b", "pending"), ask("c", "resolved")])
-    const more = await screen.findByRole("button", { name: /More/ })
-    expect(more).toHaveTextContent("2")
-    await user.click(more)
-    const items = await screen.findAllByRole("menuitem")
-    expect(items[0]).toHaveTextContent("Needs you")
-    expect(items[0]).toHaveAttribute("href", "/approvals")
-    expect(within(items[0]).getByLabelText("2 waiting")).toBeInTheDocument()
+    const needs = await screen.findByTestId("needs-tab")
+    expect(needs).toHaveTextContent("2")
+    expect(within(needs).getByLabelText("2 waiting for you")).toBeInTheDocument()
+  })
+
+  it("counts unanswered questions and failed runs that have not been retried", async () => {
+    const channel: Channel = { id: "c1", name: "team", kind: "team", visibility: "public", member_ids: [], unread: 0 }
+    const agent: Member = { id: "agent", kind: "agent", handle: "coder", display_name: "Coder", presence: "idle" }
+    const question: Message = { id: "q1", channel_id: "c1", author_id: agent.id, body: "Choose", options: ["A", "B"], mentions: [], created_at: new Date().toISOString() }
+    const failed: Run = { id: "f1", channel_id: "c1", trigger_message_id: "m1", agent_id: agent.id, lane_id: "codex/default", mode: "write", state: "failed" }
+    const retried: Run = { ...failed, id: "f2", retry_of: "f1", state: "queued" }
+    const stillFailed: Run = { ...failed, id: "f3" }
+    await renderTabs("/", [ask("a", "pending")], { channels: [channel], members: [agent], messages: [question], runs: [failed, retried, stillFailed] })
+    expect(await screen.findByTestId("needs-tab")).toHaveTextContent("3")
   })
 
   it("cycles the theme from More without closing the menu", async () => {

@@ -5,7 +5,8 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react"
 import { api } from "../api/client"
 import { cx } from "../lib/cx"
 import { qk } from "../state/keys"
-import { useMe, useMembers, useOutput, useRuns } from "../state/queries"
+import { useApprovals, useMe, useMembers, useOutput, useRuns } from "../state/queries"
+import { ConnectedApproval } from "./approvals/approvals-page"
 import { DiffView } from "./diff-view"
 import { RunContext } from "./run-context"
 import { RunTimeline } from "./run-timeline"
@@ -35,6 +36,7 @@ export function RunPanel({
   const navigate = useNavigate()
   const reduced = useReducedMotion()
   const runs = useRuns()
+  const approvals = useApprovals()
   const output = useOutput(runId)
   const diff = useQuery({
     queryKey: qk.diff(runId),
@@ -49,6 +51,7 @@ export function RunPanel({
     retry: false,
   })
   const run = runs.data?.find((item) => item.id === runId)
+  const waiting = approvals.data?.find((item) => item.run_id === runId && item.state === "pending")
   const me = useMe()
   const members = useMembers()
   // Lessons are the Director's; an agent viewer sees the plain text.
@@ -115,6 +118,11 @@ export function RunPanel({
           Timeline
         </Tab>
       </div>
+      {waiting && (
+        <section aria-label="Approval waiting for you" data-testid="run-panel-approval" className="max-h-[45vh] overflow-y-auto border-b border-line px-3 pb-3">
+          <ConnectedApproval approval={waiting} />
+        </section>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
         {view === "timeline" ? (
           run ? (

@@ -1,10 +1,15 @@
 import * as Menu from "@radix-ui/react-dropdown-menu"
+import { useQueries } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import type { ReactNode } from "react"
+import { api } from "../api/client"
+import { questionsWaiting } from "../lib/approval-inbox"
 import { cx } from "../lib/cx"
 import { pendingApprovals } from "../lib/projects"
 import { THEME_LABEL, nextTheme, useTheme } from "../lib/theme"
-import { useApprovals } from "../state/queries"
+import { qk } from "../state/keys"
+import { useAllMessages, useApprovals, useChannels, useMembers, useOrg, useRuns } from "../state/queries"
+import type { Message } from "../types"
 import { ThemeIcon } from "./sidebar"
 
 const TAB = "relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 pt-0.5 text-[11px] font-medium transition-colors"
@@ -21,7 +26,13 @@ const ICON = {
   "aria-hidden": true,
 } as const
 
-const ICONS: Record<"chats" | "projects" | "office" | "more", ReactNode> = {
+const ICONS: Record<"needs" | "chats" | "projects" | "office" | "more", ReactNode> = {
+  needs: (
+    <svg {...ICON}>
+      <path d="M10 3.5 17 16H3L10 3.5Z" />
+      <path d="M10 8v3.5M10 14v.2" />
+    </svg>
+  ),
   chats: (
     <svg {...ICON}>
       <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 0 1 4 11.5Z" />
@@ -47,9 +58,10 @@ const ICONS: Record<"chats" | "projects" | "office" | "more", ReactNode> = {
   ),
 }
 
-/** Chats, Projects and Office are tabs on the phone; the rest sits under More. */
-export function tabOf(pathname: string): "chats" | "projects" | "office" | null {
-  if (pathname === "/" || pathname.startsWith("/c/")) return "chats"
+/** Needs you, Chats, Projects and Office are tabs on the phone. */
+export function tabOf(pathname: string): "needs" | "chats" | "projects" | "office" | null {
+  if (pathname === "/" || pathname === "/approvals") return "needs"
+  if (pathname.startsWith("/c/")) return "chats"
   if (pathname === "/p" || pathname.startsWith("/p/")) return "projects"
   if (pathname.startsWith("/office")) return "office"
   return null
@@ -71,16 +83,45 @@ function Mark({ on }: { on: boolean }) {
 export function BottomTabs({ pathname }: { pathname: string }) {
   const theme = useTheme()
   const approvals = useApprovals()
-  const count = pendingApprovals(approvals.data ?? []).length
+  const channels = useChannels()
+  const members = useMembers()
+  const org = useOrg()
+  const runs = useRuns()
+  const channelList = channels.data ?? []
+  const messages = useAllMessages(channelList.map((channel) => channel.id))
+  const withOptions = messages.filter((message) => message.options?.length && !message.thread_id)
+  const threads = useQueries({
+    queries: withOptions.filter((message) => (message.reply_count ?? 0) > 0)
+      .map((message) => ({ queryKey: qk.thread(message.id), queryFn: () => api.thread(message.id) })),
+  })
+  const replies = new Map<string, Message[]>()
+  for (const thread of threads) if (thread.data) replies.set(thread.data.root.id, thread.data.replies)
+  const questions = questionsWaiting(withOptions, replies, channelList, org.data?.projects ?? [], members.data ?? [])
+  const retried = new Set((runs.data ?? []).map((run) => run.retry_of).filter(Boolean))
+  const failed = (runs.data ?? []).filter((run) => run.state === "failed" && !retried.has(run.id))
+  const count = pendingApprovals(approvals.data ?? []).length + questions.length + failed.length
   const active = tabOf(pathname)
-  const tab = (name: "chats" | "projects" | "office") => cx(TAB, active === name ? "text-accent" : "text-muted")
+  const tab = (name: "needs" | "chats" | "projects" | "office") => cx(TAB, active === name ? "text-accent" : "text-muted")
   return (
     <nav aria-label="Main" className="flex shrink-0 border-t border-line bg-surface md:hidden">
-      <Link to="/" className={tab("chats")} aria-current={active === "chats" ? "page" : undefined}>
+      <Link to="/" className={tab("needs")} aria-current={active === "needs" ? "page" : undefined} data-testid="needs-tab">
+        <Mark on={active === "needs"} />
+        {ICONS.needs}
+        Needs you
+        {count > 0 && (
+          <span
+            className="absolute left-1/2 top-1 ml-2 min-w-4 rounded-full bg-warn px-1 text-center text-[10px] font-semibold leading-4 tabular-nums text-canvas"
+            aria-label={`${count} waiting for you`}
+          >
+            {count}
+          </span>
+        )}
+      </Link>
+      <a href="/#chats" className={tab("chats")} aria-current={active === "chats" ? "page" : undefined}>
         <Mark on={active === "chats"} />
         {ICONS.chats}
         Chats
-      </Link>
+      </a>
       <Link to="/p" className={tab("projects")} aria-current={active === "projects" ? "page" : undefined}>
         <Mark on={active === "projects"} />
         {ICONS.projects}
@@ -96,27 +137,9 @@ export function BottomTabs({ pathname }: { pathname: string }) {
           <Mark on={active === null} />
           {ICONS.more}
           More
-          {count > 0 && (
-            <span
-              className="absolute left-1/2 top-1 ml-1.5 min-w-4 rounded-full bg-warn px-1 text-center text-[10px] font-semibold leading-4 tabular-nums text-canvas"
-              aria-label={`${count} waiting for you`}
-            >
-              {count}
-            </span>
-          )}
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content align="end" side="top" sideOffset={6} className="z-50 min-w-44 rounded-md border border-line bg-surface p-1 shadow-lg">
-            <Menu.Item asChild>
-              <Link to="/approvals" className={cx(ITEM, "justify-between", count > 0 && "font-medium text-warn")}>
-                <span>Needs you</span>
-                {count > 0 && (
-                  <span className="min-w-5 rounded-full bg-warn px-1.5 text-center text-[11px] font-medium leading-[18px] tabular-nums text-canvas" aria-label={`${count} waiting`}>
-                    {count}
-                  </span>
-                )}
-              </Link>
-            </Menu.Item>
             <Menu.Item asChild>
               <Link to="/lanes" className={ITEM}>
                 Lanes

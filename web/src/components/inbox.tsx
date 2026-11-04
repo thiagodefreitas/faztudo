@@ -10,6 +10,7 @@ import { useNow } from "../state/now"
 import { useChannels, useLanes, useLastMessages, useMe, useMembers, useRuns } from "../state/queries"
 import type { Member } from "../types"
 import { AgentAvatar } from "./agent-avatar"
+import { ApprovalsInbox } from "./approvals/approvals-page"
 import { CreateChannelDialog } from "./channel-dialogs"
 import { OPEN_PALETTE_EVENT } from "./palette"
 import { SuggestionsSection } from "./suggestions"
@@ -174,13 +175,18 @@ export function InboxPage() {
           )}
         </section>
       )}
-      <div className="relative min-h-0 flex-1">
+      <div className="min-h-0 flex-1">
         <div ref={scroller} className="h-full overflow-y-auto" data-testid="inbox-list">
           <div className="mx-auto w-full max-w-3xl">
-            <TodayBrief />
-            <SuggestionsSection />
-            <div className="flex min-h-10 items-center gap-2 px-4 pt-3">
+            <ApprovalsInbox home />
+            <TodayBrief summaryOnly />
+            <div id="chats" className="flex min-h-10 scroll-mt-2 items-center gap-2 px-4 pt-3">
               <h2 className="min-w-0 flex-1 text-[11px] font-medium uppercase tracking-wide text-faint">Chats</h2>
+              {hidden.length > 0 && (
+                <button type="button" onClick={jumpToUnread} data-testid="inbox-unread-jump" className="min-h-8 rounded-full bg-accent-soft px-3 text-[12px] font-medium text-accent">
+                  {unreadTotal} unread
+                </button>
+              )}
               {pinned.length === 0 &&
                 agents.length > 0 &&
                 pinMenu(
@@ -231,23 +237,14 @@ export function InboxPage() {
                 )}
               </div>
             )}
-            {/* The floating unread pill is 40px high and sits 16px above the bottom. */}
-            <ul className={hidden.length > 0 ? "pb-16" : "pb-3"} data-padded={hidden.length > 0 || undefined}>
+            <ul className="pb-3">
               {items.map((item) => (
                 <InboxRow key={item.channel.id} item={item} members={people} meId={me.data?.id} now={now} working={liveChannels.has(item.channel.id)} />
               ))}
             </ul>
+            <SuggestionsSection />
           </div>
         </div>
-        {hidden.length > 0 && (
-          <button
-            type="button"
-            onClick={jumpToUnread}
-            className="fz-rise absolute bottom-4 left-1/2 min-h-10 -translate-x-1/2 rounded-full bg-accent px-4 text-[13px] font-medium text-canvas shadow-lg"
-          >
-            {unreadTotal} unread
-          </button>
-        )}
       </div>
     </div>
   )

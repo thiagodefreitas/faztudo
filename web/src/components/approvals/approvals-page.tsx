@@ -10,7 +10,7 @@ import { qk } from "../../state/keys"
 import { replaceById } from "../../state/merge"
 import { useNow } from "../../state/now"
 import { useAllMessages, useApprovals, useChannels, useMembers, useOrg, useRunDiff, useRuns } from "../../state/queries"
-import type { Approval, Message } from "../../types"
+import type { Approval, Message, Run } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 import { ApprovalCard } from "../approval-card"
 import { MessageChoices } from "../message-list"
@@ -60,7 +60,7 @@ function Row({ row, open, onToggle, now }: { row: ApprovalRow; open: boolean; on
   }, [open])
   const { approval, agent, channel, project, run } = row
   return (
-    <li ref={ref} data-approval={approval.id} className="px-3 py-2">
+    <li ref={ref} data-approval={approval.id} data-testid="needs-approval" className="px-3 py-2">
       <button
         type="button"
         aria-expanded={open}
@@ -69,7 +69,7 @@ function Row({ row, open, onToggle, now }: { row: ApprovalRow; open: boolean; on
       >
         <AgentAvatar member={agent} size={28} decorative />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-medium">{approvalSummary(approval, run, agent?.display_name)}</span>
+          <span className={cx("truncate text-[14px] font-medium", open ? "sr-only" : "block")}>{approvalSummary(approval, run, agent?.display_name)}</span>
           <span className="block truncate text-[12px] text-muted">
             {project ? `${project.name} / ` : ""}#{channel?.name ?? "unknown"}
           </span>
@@ -83,15 +83,17 @@ function Row({ row, open, onToggle, now }: { row: ApprovalRow; open: boolean; on
 
 function QuestionRow({ message, channelName, agentName, now }: { message: Message; channelName: string; agentName: string; now: number }) {
   return (
-    <li data-question={message.id} className="px-3 py-2">
-      <p className="text-[14px] font-medium">{plainPreview(message.body) || "A question"}</p>
-      <p className="text-[12px] text-muted">
+    <li data-question={message.id} data-testid="needs-question" className="px-3 py-3">
+      <p className="break-words text-[14px] font-medium">{plainPreview(message.body) || "A question"}</p>
+      <p className="mt-1 text-[12px] text-muted">
         {agentName} in #{channelName} {relativeTime(message.created_at, now)}{" "}
         <Link to="/c/$channelId" params={{ channelId: message.channel_id }} className="text-accent hover:underline">
           Open channel
         </Link>
       </p>
-      <MessageChoices message={message} channelId={message.channel_id} />
+      <div className="mt-2">
+        <MessageChoices message={message} channelId={message.channel_id} />
+      </div>
     </li>
   )
 }
@@ -101,7 +103,8 @@ function QuestionRow({ message, channelName, agentName, now }: { message: Messag
  * oldest first, then questions an agent asked with options. `focus` is an
  * approval to open, set by a notification.
  */
-export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
+export function ApprovalsInbox({ focus, home = false }: { focus?: string | undefined; home?: boolean }) {
+  const qc = useQueryClient()
   const now = useNow()
   const approvals = useApprovals()
   const channels = useChannels()
@@ -112,7 +115,6 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
   const [agent, setAgent] = useState("")
   // What the person toggled; a row nobody touched is open only if it is the focus.
   const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map())
-  const isOpen = (id: string) => toggled.get(id) ?? id === focus
 
   const projects = org.data?.projects ?? []
   const people = members.data ?? []
@@ -120,6 +122,7 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
   const all = approvalRows(approvals.data ?? [], channelList, projects, runs.data ?? [], people)
   const filter = { ...(project ? { project } : {}), ...(agent ? { agent } : {}) }
   const rows = filterRows(all, filter)
+  const isOpen = (id: string) => toggled.get(id) ?? (id === focus || (home && id === rows[0]?.approval.id))
 
   // A question is a message with options and no human answer in its thread.
   // Threads are only fetched for messages that have replies.
@@ -137,14 +140,22 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
   const agentsHere = people.filter((member) => member.kind === "agent")
   const total = all.length
   const nothing = rows.length === 0 && questions.length === 0
+  const checking = approvals.isPending || runs.isPending || channels.isPending ||
+    channelList.some((channel) => qc.getQueryState(qk.messages(channel.id))?.status === "pending") ||
+    threads.some((thread) => thread.isPending)
+  const retried = new Set((runs.data ?? []).map((run) => run.retry_of).filter(Boolean))
+  const failed = home ? (runs.data ?? []).filter((run) => run.state === "failed" && !retried.has(run.id)) : []
 
   function toggle(id: string) {
-    setToggled((current) => new Map(current).set(id, !(current.get(id) ?? id === focus)))
+    setToggled((current) => new Map(current).set(id, !isOpen(id)))
   }
 
   return (
-    <section aria-label="Approvals" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <PageHeader
+    <section aria-label="Needs you" data-testid={home ? "home-needs" : "approvals-inbox"} className={home ? "px-4 pt-2" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+      {home ? (
+        <h2 className="mb-2 text-[15px] font-semibold">Needs you</h2>
+      ) : (
+        <PageHeader
         title="Needs you"
         description={
           <span className="tabular-nums">
@@ -171,17 +182,25 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
           </select>
         </div>
         }
-      />
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {nothing && (
-          <div className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-[13px] text-muted">
-            <p className="font-medium text-ink">{total > 0 ? "Nothing matches these filters." : "Nothing needs you right now."}</p>
-            <p className="mt-0.5">{total > 0 ? "Clear the project or agent filter to see the rest." : "Approvals and questions from the team land here."}</p>
-          </div>
+        />
+      )}
+      <div className={home ? "" : "min-h-0 flex-1 overflow-y-auto p-4"}>
+        {nothing && failed.length === 0 && checking && (
+          <p role="status" className="py-3 text-[13px] text-muted">Checking what needs you...</p>
+        )}
+        {nothing && failed.length === 0 && !checking && (
+          home ? (
+            <p className="pb-2 text-[13px] text-muted">Nothing waits for you.</p>
+          ) : (
+            <div className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-[13px] text-muted">
+              <p className="font-medium text-ink">{total > 0 ? "Nothing matches these filters." : "Nothing needs you right now."}</p>
+              <p className="mt-0.5">{total > 0 ? "Clear the project or agent filter to see the rest." : "Approvals and questions from the team land here."}</p>
+            </div>
+          )
         )}
         {rows.length > 0 && (
           <section aria-label="Approvals waiting" className="mb-5">
-            <h2 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Approvals waiting</h2>
+            {!home && <h2 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Approvals waiting</h2>}
             <ul className={cx("divide-y divide-line overflow-hidden", CARD)}>
               {rows.map((row) => (
                 <Row key={row.approval.id} row={row} now={now} open={isOpen(row.approval.id)} onToggle={() => toggle(row.approval.id)} />
@@ -191,7 +210,7 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
         )}
         {questions.length > 0 && (
           <section aria-label="Questions waiting">
-            <h2 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Questions waiting</h2>
+            {!home && <h2 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-faint">Questions waiting</h2>}
             <ul className={cx("divide-y divide-line overflow-hidden", CARD)}>
               {questions.map((question) => (
                 <QuestionRow
@@ -205,8 +224,62 @@ export function ApprovalsInbox({ focus }: { focus?: string | undefined }) {
             </ul>
           </section>
         )}
+        {failed.length > 0 && (
+          <section aria-label="Failed runs needing a decision" className="mt-3">
+            <ul className={cx("divide-y divide-line overflow-hidden", CARD)}>
+              {failed.map((run) => (
+                <FailedRunRow key={run.id} run={run} />
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </section>
+  )
+}
+
+function FailedRunRow({ run }: { run: Run }) {
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+
+  async function retry() {
+    setBusy(true)
+    setError("")
+    try {
+      const next = await api.retryRun(run.id)
+      qc.setQueryData<Run[]>(qk.runs, (list = []) => [...list.filter((item) => item.id !== next.id), next])
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not retry this run.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <li data-testid="needs-failed-run" className="flex flex-wrap items-center gap-2 px-3 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-medium text-danger">Run failed</p>
+        <p className="break-words text-[12px] text-muted">{run.failure_reason ?? run.failure_class ?? run.lane_id}</p>
+      </div>
+      <Link
+        to="/c/$channelId"
+        params={{ channelId: run.channel_id }}
+        search={{ run: run.id }}
+        className="min-h-9 rounded-md border border-line px-3 py-2 text-[12px]"
+      >
+        Inspect
+      </Link>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void retry()}
+        className="min-h-9 rounded-md bg-danger-soft px-3 text-[12px] font-medium text-danger disabled:opacity-50"
+      >
+        Retry
+      </button>
+      {error && <p role="alert" className="w-full text-[12px] text-danger">{error}</p>}
+    </li>
   )
 }
 

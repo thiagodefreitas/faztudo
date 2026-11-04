@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { api } from "../api/client"
 import { qk } from "../state/keys"
-import type { Channel, Lane, Member, Message, Run } from "../types"
+import type { Approval, Channel, Lane, Member, Message, Run } from "../types"
 import { InboxPage } from "./inbox"
 
 const ada: Member = { id: "ada", kind: "human", handle: "ada", display_name: "Ada", presence: "online" }
@@ -39,7 +40,7 @@ function message(id: string, channel: string, author: Member, at: string, body: 
   return { id, channel_id: channel, author_id: author.id, body, mentions: [], created_at: at }
 }
 
-async function setup(opts: { channels?: Channel[]; lanes?: Lane[]; runs?: Run[]; lastMentions?: string[]; lastAt?: Record<string, number> } = {}) {
+async function setup(opts: { channels?: Channel[]; lanes?: Lane[]; runs?: Run[]; approvals?: Approval[]; lastMentions?: string[]; lastAt?: Record<string, number> } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(qk.me, ada)
   client.setQueryData(qk.members, [ada, bob, coder])
@@ -47,6 +48,7 @@ async function setup(opts: { channels?: Channel[]; lanes?: Lane[]; runs?: Run[];
   client.setQueryData(qk.lanes, opts.lanes ?? [])
   client.setQueryData(qk.suggestions, [])
   client.setQueryData(qk.runs, opts.runs ?? [])
+  client.setQueryData(qk.approvals, opts.approvals ?? [])
   client.setQueryData(qk.messages("c1"), [message("m1", "c1", bob, new Date(Date.now() - 3 * 3600_000).toISOString(), "Notes for the **week**")])
   client.setQueryData(qk.messages("c3"), [message("m3", "c3", bob, new Date(Date.now() - 2 * 3600_000).toISOString(), "Later")])
   const reply = message("m2", "c2", coder, new Date(Date.now() - (opts.lastAt?.c2 ?? 60_000)).toISOString(), "## Done\n\nThe patch is ready")
@@ -65,10 +67,12 @@ async function setup(opts: { channels?: Channel[]; lanes?: Lane[]; runs?: Run[];
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return client
 }
 
 afterEach(() => {
   localStorage.clear()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -76,6 +80,37 @@ const lane = (health: Lane["health"]): Lane =>
   ({ id: "claude/default", cli: "claude", cost_class: "standard", capacity: 1, running: 0, health, windows: [], runs_today: 0 }) as Lane
 
 describe("InboxPage", () => {
+  it("uses one quiet line above chats when nothing needs a decision", async () => {
+    await setup()
+    const needs = await screen.findByTestId("home-needs")
+    expect(within(needs).getByText("Nothing waits for you.")).toBeInTheDocument()
+    expect(within(needs).queryByRole("article")).not.toBeInTheDocument()
+  })
+
+  it("shows pending decisions before chats and opens the first approval inline", async () => {
+    const approval: Approval = {
+      id: "ap1", channel_id: "c1", requested_by: coder.id, title: "Publish change", detail: "Ready to publish",
+      options: [{ key: "approve", label: "Approve" }, { key: "drop", label: "Drop" }], state: "pending",
+    }
+    await setup({ approvals: [approval] })
+    const needs = await screen.findByTestId("home-needs")
+    expect(within(needs).getByRole("article", { name: "Publish change" })).toBeInTheDocument()
+    expect(within(needs).getByRole("button", { name: /Approve/ })).toBeInTheDocument()
+    const chats = screen.getByText("Chats")
+    expect(needs.compareDocumentPosition(chats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("keeps failed runs in Needs you with a retry action", async () => {
+    const run: Run = { id: "failed", channel_id: "c1", trigger_message_id: "m1", agent_id: coder.id, lane_id: "claude/default", mode: "write", state: "failed", failure_reason: "Checks failed" }
+    const retry = vi.spyOn(api, "retryRun").mockResolvedValue({ ...run, id: "retry", retry_of: run.id, state: "queued" })
+    await setup({ runs: [run] })
+    const needs = await screen.findByTestId("home-needs")
+    expect(within(needs).getByText("Checks failed")).toBeInTheDocument()
+    await userEvent.click(within(needs).getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(within(needs).queryByTestId("needs-failed-run")).not.toBeInTheDocument())
+    expect(retry).toHaveBeenCalledWith("failed")
+  })
+
   it("sorts by last activity and shows previews with an author prefix in channels", async () => {
     await setup()
     const list = await screen.findByTestId("inbox-list")
@@ -118,7 +153,7 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("inbox-doctor")).not.toBeInTheDocument()
   })
 
-  it("pads the list below the last row while the unread pill shows", async () => {
+  it("puts the unread jump in the Chats heading without covering decisions", async () => {
     class Hidden {
       constructor(private cb: IntersectionObserverCallback) {}
       observe(target: Element) {
@@ -130,8 +165,8 @@ describe("InboxPage", () => {
     vi.stubGlobal("IntersectionObserver", Hidden)
     await setup()
     expect(await screen.findByText("1 unread")).toBeInTheDocument()
-    const list = within(screen.getByTestId("inbox-list")).getAllByRole("list").find((el) => el.hasAttribute("data-padded"))
-    expect(list).toHaveClass("pb-16")
+    expect(screen.getByTestId("inbox-unread-jump")).toHaveTextContent("1 unread")
+    expect(screen.queryByTestId("inbox-list")?.querySelector("[data-padded]")).toBeNull()
   })
 
   it("filters by unread, agents and channels and says so when nothing matches", async () => {

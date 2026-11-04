@@ -137,7 +137,7 @@ describe("ActivityStrip", () => {
 
   it("shows approvals waiting and lanes in trouble", () => {
     renderStrip(0, { approvals: [waiting], lanes: [trouble] })
-    expect(screen.getByRole("button", { name: "1 approval waiting for you" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "1 approval waiting for you" })).toHaveAttribute("href", "/approvals?a=ap1")
     expect(screen.getByText("kimi/default")).toBeInTheDocument()
     expect(screen.getByText(/unavailable/)).toBeInTheDocument()
   })

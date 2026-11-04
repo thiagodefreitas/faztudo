@@ -5,10 +5,26 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { api } from "../api/client"
 import { qk } from "../state/keys"
-import type { RunPrompt } from "../types"
+import type { Approval, Run, RunPrompt } from "../types"
 import { RunPanel } from "./run-panel"
 
 describe("RunPanel context tab", () => {
+  it("shows actions for the run's pending approval", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const run: Run = { id: "run", channel_id: "channel", trigger_message_id: "m1", agent_id: "agent", lane_id: "codex/default", mode: "write", state: "waiting_approval" }
+    const approval: Approval = { id: "ap1", run_id: "run", channel_id: "channel", requested_by: "agent", title: "Review change", detail: "Ready", options: [{ key: "approve", label: "Approve" }, { key: "drop", label: "Drop" }], state: "pending" }
+    client.setQueryData(qk.runs, [run])
+    client.setQueryData(qk.approvals, [approval])
+    client.setQueryData(qk.output("run"), [])
+    const root = createRootRoute({ component: () => <RunPanel channelId="channel" runId="run" /> })
+    const router = createRouter({ routeTree: root.addChildren([]), history: createMemoryHistory({ initialEntries: ["/"] }), context: {} })
+    await router.load()
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    expect(await screen.findByRole("region", { name: "Approval waiting for you" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Approve/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Drop/ })).toBeInTheDocument()
+  })
+
   it("retries a diff that was not ready", async () => {
     const user = userEvent.setup()
     const fetchDiff = vi.spyOn(api, "diff").mockRejectedValueOnce(new Error("Not ready")).mockResolvedValue({ diff: "+ready" })

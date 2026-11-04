@@ -104,6 +104,18 @@ const indexRoute = createRoute({
           queryKey: qk.channels,
           queryFn: () => api.channels(),
         }),
+        context.queryClient.ensureQueryData({
+          queryKey: qk.org,
+          queryFn: () => api.org(),
+        }),
+        context.queryClient.ensureQueryData({
+          queryKey: qk.runs,
+          queryFn: () => api.runs(),
+        }),
+        context.queryClient.ensureQueryData({
+          queryKey: qk.approvals,
+          queryFn: () => api.approvals(),
+        }),
       ]),
     ),
   component: lazyRouteComponent(() => import("./components/inbox"), "InboxPage"),
