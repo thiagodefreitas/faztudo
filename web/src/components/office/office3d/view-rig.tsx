@@ -167,8 +167,9 @@ export function NameLabelDriver({
   placementsRef: RefObject<Map<string, NameLabelPlacement>>
 }) {
   const scratch = useMemo(() => ({ world: new Vector3(), ndc: new Vector3() }), [])
+  const lastSignature = useRef("")
 
-  useFrame(({ camera, size }) => {
+  useFrame(({ camera, size, invalidate }) => {
     const map = placementsRef.current
     if (!map) return
     const boxes: NameLabelBox[] = anchors.map((anchor) => {
@@ -186,7 +187,18 @@ export function NameLabelDriver({
       }
     })
     map.clear()
-    for (const item of layoutNameLabels(boxes, size)) map.set(item.id, item)
+    let signature = ""
+    for (const item of layoutNameLabels(boxes, size)) {
+      map.set(item.id, item)
+      signature += `${item.id}:${item.opacity}:${Math.round(item.offsetX)}:${Math.round(item.offsetY)}|`
+    }
+    // The labels read their placement before this driver runs in a frame. When the
+    // placements change (a chip shows on hover, say) ask for one more frame so they
+    // catch up even when the room is otherwise still.
+    if (signature !== lastSignature.current) {
+      lastSignature.current = signature
+      invalidate()
+    }
   })
 
   return null
@@ -205,12 +217,23 @@ export function LabelPlacement<T extends HTMLElement>({
 }) {
   useFrame(() => {
     const el = targetRef.current
+    if (!el) return
     const place = placementsRef.current?.get(id)
-    if (!el || !place) return
+    if (!place) {
+      // Not in the collision set (a chip that only shows on hover): no shift, no fade.
+      if (el.style.visibility || el.style.transform) {
+        el.style.opacity = ""
+        el.style.visibility = ""
+        el.style.pointerEvents = ""
+        el.style.transform = ""
+      }
+      return
+    }
     const hidden = place.opacity < 0.5
     el.style.opacity = hidden ? "0" : "1"
     el.style.visibility = hidden ? "hidden" : "visible"
-    el.style.pointerEvents = hidden ? "none" : "auto"
+    // Leave pointer events to the element's own classes unless the label is hidden.
+    el.style.pointerEvents = hidden ? "none" : ""
     el.style.transform =
       place.offsetX === 0 && place.offsetY === 0 ? "" : `translate(${place.offsetX}px, ${place.offsetY}px)`
   })

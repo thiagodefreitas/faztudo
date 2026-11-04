@@ -200,15 +200,22 @@ export function sampleRig(input: RigInput, t: number, seed: number): RigTargets 
   const blinkLocal = ((tt % blinkEvery) + blinkEvery) % blinkEvery
   out.blink = blinkLocal < 0.13 && !input.wait?.dozing ? 0.1 : input.wait?.dozing ? 0.15 : 1
 
-  if (input.cheerAgeMs !== null && input.cheerAgeMs >= 0 && input.cheerAgeMs < 1800) {
-    // A cheer: both arms thrown up in a V while the parent hops.
-    const k = envelope(input.cheerAgeMs / 1800)
-    out.armLX = out.armLX + (ARM_UP - out.armLX) * Math.min(1, k * 1.6)
-    out.armRX = out.armRX + (ARM_UP - out.armRX) * Math.min(1, k * 1.6)
-    out.armLZ = -0.5 * k
-    out.armRZ = 0.5 * k
-    out.lean = -0.12 * k
-    out.headPitch = -0.2 * k
+  if (isCheering(input.cheerAgeMs)) {
+    // The success beat: stand up, stretch with one hand raised high, sit back down.
+    const age = input.cheerAgeMs ?? 0
+    const rise = cheerRise(age)
+    const stretch = envelope((age - CHEER_UP_MS) / CHEER_HOLD_MS)
+    if (input.mode === "seated") {
+      out.legLX = LEG_SEATED * (1 - rise)
+      out.legRX = LEG_SEATED * (1 - rise)
+    }
+    out.armRX = base.armRX + (ARM_UP - base.armRX) * rise
+    out.armRZ = 0.18 * rise
+    out.armLX = base.armLX + (-0.4 - base.armLX) * rise
+    out.armLZ = -0.2 * rise - 0.9 * stretch
+    out.lean = base.lean * (1 - rise) - 0.16 * stretch
+    out.headPitch = base.headPitch * (1 - rise) - 0.24 * stretch
+    out.headRoll = 0.08 * stretch
     return out
   }
 
@@ -331,6 +338,25 @@ export function isContinuousPose(pose: CharacterPoseName, wait: WaitVisual | nul
   if (pose === "working") return true
   if (pose === "waiting_approval") return !wait?.cobweb && !wait?.dozing
   return false
+}
+
+// The success beat: CHEER_UP_MS to stand, CHEER_HOLD_MS of stretch with a raised
+// hand, CHEER_DOWN_MS to sit back. CHEER_MS is the whole beat.
+export const CHEER_UP_MS = 350
+export const CHEER_HOLD_MS = 1200
+export const CHEER_DOWN_MS = 350
+export const CHEER_MS = CHEER_UP_MS + CHEER_HOLD_MS + CHEER_DOWN_MS
+
+export function isCheering(ageMs: number | null): boolean {
+  return ageMs !== null && ageMs >= 0 && ageMs < CHEER_MS
+}
+
+// 0 seated, 1 standing: eased up, held, eased down.
+export function cheerRise(ageMs: number): number {
+  if (ageMs < 0 || ageMs >= CHEER_MS) return 0
+  if (ageMs < CHEER_UP_MS) return smoothstep(ageMs / CHEER_UP_MS)
+  if (ageMs < CHEER_UP_MS + CHEER_HOLD_MS) return 1
+  return smoothstep((CHEER_MS - ageMs) / CHEER_DOWN_MS)
 }
 
 // Walk speed, stride and timing. A stride is one step of one foot; the walk cycle

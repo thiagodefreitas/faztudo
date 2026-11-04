@@ -365,7 +365,7 @@ describe("office wait visuals, moments, and day phase", () => {
     expect(waitVisual(undefined, false)).toBeNull()
     expect(waitVisual("fresh", false)).toEqual({
       tapping: false,
-      hourglass: false,
+      hourglass: true,
       cobweb: false,
       dozing: false,
       zSprite: false,

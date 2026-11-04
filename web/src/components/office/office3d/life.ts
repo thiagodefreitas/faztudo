@@ -1,7 +1,16 @@
 import { mentionHandles } from "../../../lib/mentions"
-import type { Member, StreamEvent } from "../../../types"
+import type { ID, Member, Run, StreamEvent } from "../../../types"
 import type { WaitStage } from "../life"
 import { resolveMemberByRef } from "./animations"
+import { cheerRise, hash01, smoothstep } from "./motion"
+
+// Figures are drawn this much larger than the desk furniture's own scale, so heads
+// and hands read on a laptop screen instead of being a few pixels tall.
+export const FIGURE_SCALE = 1.3
+
+// Height of a desk's name chip above the floor, per unit of seat scale. It clears the
+// head of the larger seated figure.
+export const DESK_LABEL_Y = 1.62
 
 export const MENTION_PULSE_MS = 60_000
 
@@ -377,7 +386,7 @@ export function sampleLoungeWalk(
 export function waitVisual(stage: WaitStage | undefined, reducedMotion: boolean): WaitVisual | null {
   if (!stage) return null
   if (stage === "fresh") {
-    return { tapping: false, hourglass: false, cobweb: false, dozing: false, zSprite: false }
+    return { tapping: false, hourglass: true, cobweb: false, dozing: false, zSprite: false }
   }
   if (stage === "restless") {
     return { tapping: !reducedMotion, hourglass: true, cobweb: false, dozing: false, zSprite: false }
@@ -448,9 +457,11 @@ export function sampleConfetti(
   return out
 }
 
+// How far a seated figure rises out of the chair during the success beat, in the
+// figure's own units: up, a held stretch, then back down. 0 outside the beat.
 export function celebrateHopY(ageMs: number, reducedMotion: boolean): number {
-  if (reducedMotion || ageMs < 0 || ageMs > 800) return 0
-  return Math.abs(Math.sin((ageMs / 800) * Math.PI * 2)) * 0.16
+  if (reducedMotion) return 0
+  return cheerRise(ageMs) * 0.07
 }
 
 export function beaconRotation(elapsedSec: number, reducedMotion: boolean): number {
@@ -476,3 +487,236 @@ export function lastMessageTimes(
   }
   return map
 }
+
+// ---------------------------------------------------------------------------------
+// Per-agent variation for walks. Two agents never walk at quite the same pace, and
+// each keeps to its own side of a shared path, so two figures on one route never stack.
+
+export function walkSpeedFactor(seed: number): number {
+  return 0.92 + hash01(seed, 11) * 0.16
+}
+
+// Sideways offset from the path's center line, in meters, -0.2..0.2.
+export function laneOffset(seed: number): number {
+  return (hash01(seed, 12) * 2 - 1) * 0.2
+}
+
+// The lane offset eases in after the start of a walk and out before the end, so a
+// figure leaves its chair and arrives at its spot on the center line.
+export function laneEase(progress: number): number {
+  const edge = 0.18
+  return smoothstep(Math.min(progress / edge, (1 - progress) / edge, 1))
+}
+
+// A point along the path, pushed sideways (to the walker's right for a positive offset).
+export function pointWithLane(path: readonly Vec2[], t: number, offset: number): Vec2 {
+  const point = pointAlongPath(path, t)
+  if (offset === 0 || path.length < 2) return point
+  const ahead = pointAlongPath(path, Math.min(1, t + 0.02))
+  const behind = pointAlongPath(path, Math.max(0, t - 0.02))
+  const dx = ahead.x - behind.x
+  const dz = ahead.z - behind.z
+  const len = Math.hypot(dx, dz)
+  if (len < 1e-5) return point
+  // Right-hand normal of the heading on the floor plane.
+  const shift = offset * laneEase(t)
+  return { x: point.x - (dz / len) * shift, z: point.z + (dx / len) * shift }
+}
+
+// ---------------------------------------------------------------------------------
+// The waiting bubble: "waiting 3 min" over the head, shown for the first few seconds
+// of a wait and then briefly every half minute, at a different moment per agent.
+
+export const WAIT_BUBBLE_FIRST_MS = 6000
+export const WAIT_BUBBLE_EVERY_MS = 30_000
+export const WAIT_BUBBLE_SHOW_MS = 4000
+export const WAIT_BUBBLE_FADE_IN_MS = 150
+export const WAIT_BUBBLE_FADE_OUT_MS = 400
+
+export function waitBubbleVisible(ageMs: number, seed: number): boolean {
+  if (ageMs < 0) return false
+  if (ageMs < WAIT_BUBBLE_FIRST_MS) return true
+  const offset = Math.floor(hash01(seed, 13) * (WAIT_BUBBLE_EVERY_MS - WAIT_BUBBLE_SHOW_MS))
+  const local = (ageMs - WAIT_BUBBLE_FIRST_MS + offset) % WAIT_BUBBLE_EVERY_MS
+  return local >= WAIT_BUBBLE_EVERY_MS - WAIT_BUBBLE_SHOW_MS
+}
+
+export function waitAgeText(ageMs: number): string {
+  const minutes = Math.floor(Math.max(0, ageMs) / 60_000)
+  if (minutes < 1) return "waiting under a minute"
+  if (minutes < 60) return `waiting ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest === 0 ? `waiting ${hours} h` : `waiting ${hours} h ${rest} min`
+}
+
+// ---------------------------------------------------------------------------------
+// Delivery by a visit. When a delegated run ends, the agent who did the work walks to
+// the desk of the one who asked, says what it brings, gets a check back and walks home.
+
+export interface DeliveryVisit {
+  runId: ID
+  // The delegate, who walks.
+  fromId: ID
+  // The agent or person who asked, who answers with the check.
+  toId: ID
+  endedAt: number
+  ok: boolean
+  title: string
+}
+
+export const VISIT_WALK_MIN_MS = 1200
+export const VISIT_WALK_MAX_MS = 5000
+export const VISIT_DELIVER_MS = 3000
+export const VISIT_CHECK_MS = 2800
+// The longest a visit can last: both walks at their cap plus the two beats.
+export const VISIT_MAX_MS = VISIT_WALK_MAX_MS * 2 + VISIT_DELIVER_MS + VISIT_CHECK_MS
+
+const TERMINAL_RUN = new Set(["done", "failed", "cancelled"])
+
+function shortTitle(text: string | undefined, max = 40): string {
+  const line = (text ?? "").replace(/\s+/g, " ").trim()
+  if (!line) return "the result"
+  return line.length > max ? `${line.slice(0, max - 3).trimEnd()}...` : line
+}
+
+export function deliveryVisits(
+  runs: readonly Run[],
+  authors: ReadonlyMap<ID, ID>,
+  now: number,
+  titles?: ReadonlyMap<ID, string>,
+): DeliveryVisit[] {
+  const list: DeliveryVisit[] = []
+  for (const run of runs) {
+    if (!run.handoff || !TERMINAL_RUN.has(run.state) || !run.ended_at) continue
+    const asker = authors.get(run.trigger_message_id)
+    if (!asker || asker === run.agent_id) continue
+    const ended = Date.parse(run.ended_at)
+    if (Number.isNaN(ended) || ended > now || now - ended >= VISIT_MAX_MS) continue
+    list.push({
+      runId: run.id,
+      fromId: run.agent_id,
+      toId: asker,
+      endedAt: ended,
+      ok: run.state === "done" && run.verification?.ok !== false,
+      title: shortTitle(titles?.get(run.trigger_message_id)),
+    })
+  }
+  return list
+}
+
+export interface VisitTimeline {
+  walkMs: number
+  outEnd: number
+  deliverEnd: number
+  checkEnd: number
+  end: number
+}
+
+export function visitTimeline(pathMeters: number, speedMs: number): VisitTimeline {
+  const raw = speedMs > 0 ? (pathMeters / speedMs) * 1000 : VISIT_WALK_MIN_MS
+  const walkMs = Math.min(VISIT_WALK_MAX_MS, Math.max(VISIT_WALK_MIN_MS, raw))
+  const outEnd = walkMs
+  const deliverEnd = outEnd + VISIT_DELIVER_MS
+  const checkEnd = deliverEnd + VISIT_CHECK_MS
+  return { walkMs, outEnd, deliverEnd, checkEnd, end: checkEnd + walkMs }
+}
+
+export type VisitPhase = "out" | "deliver" | "check" | "back" | "done"
+
+export interface VisitSample {
+  phase: VisitPhase
+  // Share of the way from the delegate's chair to the asker's desk, eased per leg.
+  travel: number
+  // Walk speed as a share of the top speed, 0..1.
+  speed: number
+}
+
+export function sampleVisit(timeline: VisitTimeline, ageMs: number): VisitSample {
+  if (ageMs < 0) return { phase: "out", travel: 0, speed: 0 }
+  if (ageMs < timeline.outEnd) {
+    const t = ageMs / timeline.walkMs
+    return { phase: "out", travel: smoothstep(t), speed: Math.min(1, 4 * t * (1 - t)) }
+  }
+  if (ageMs < timeline.deliverEnd) return { phase: "deliver", travel: 1, speed: 0 }
+  if (ageMs < timeline.checkEnd) return { phase: "check", travel: 1, speed: 0 }
+  if (ageMs < timeline.end) {
+    const t = (ageMs - timeline.checkEnd) / timeline.walkMs
+    return { phase: "back", travel: 1 - smoothstep(t), speed: Math.min(1, 4 * t * (1 - t)) }
+  }
+  return { phase: "done", travel: 0, speed: 0 }
+}
+
+// ---------------------------------------------------------------------------------
+// Lounge gatherings. Two to four idle agents in the lounge stand around the low table
+// facing each other, and take turns saying one short line.
+
+export const GATHER_MIN = 2
+export const GATHER_MAX = 4
+
+export function isGathering(count: number): boolean {
+  return count >= GATHER_MIN && count <= GATHER_MAX
+}
+
+// Spots on the open side of the table (away from the sofa), each facing the table.
+export function gatherSlots(memberIds: readonly string[], layout: LoungeLayout): Map<string, LoungeSlot> {
+  const ids = [...memberIds].sort()
+  const slots = new Map<string, LoungeSlot>()
+  const n = ids.length
+  if (n === 0) return slots
+  const cx = layout.table.x
+  const cz = layout.table.z
+  // The sofa is behind the table; the open side points from the sofa through the table.
+  const open = Math.sign(cz - layout.sofa.z) || 1
+  const radius = Math.max(layout.table.w, layout.table.d) / 2 + 0.34
+  // Spread the figures over the open side, wider for more people.
+  const spread = n <= 1 ? 0 : Math.min(Math.PI * 0.95, Math.PI * 0.42 * (n - 1))
+  ids.forEach((id, i) => {
+    const a = n <= 1 ? 0 : -spread / 2 + (spread * i) / (n - 1)
+    const x = cx + Math.sin(a) * radius
+    const z = cz + open * Math.cos(a) * radius
+    slots.set(id, {
+      id: `gather-${i}`,
+      x,
+      y: 0,
+      z,
+      seated: false,
+      yaw: Math.atan2(cx - x, cz - z),
+    })
+  })
+  return slots
+}
+
+export const CHAT_TURN_MS = 4000
+export const CHAT_SHOW_MS = 3000
+
+// Short, plain lines: one at a time, never a wall of text.
+export const CHAT_LINES: readonly string[] = [
+  "Coffee?",
+  "Nice merge.",
+  "Tests are green.",
+  "Who has the build?",
+  "Back in a bit.",
+  "Lunch soon?",
+  "That diff was tidy.",
+  "Any reviews open?",
+]
+
+export interface ChatTurn {
+  speakerId: string
+  line: string
+  visible: boolean
+}
+
+export function chatTurn(memberIds: readonly string[], now: number): ChatTurn | null {
+  const ids = [...memberIds].sort()
+  if (!isGathering(ids.length)) return null
+  const turn = Math.floor(now / CHAT_TURN_MS)
+  const speakerId = ids[((turn % ids.length) + ids.length) % ids.length]!
+  const line = CHAT_LINES[Math.floor(hash01(turn, ids.length) * CHAT_LINES.length) % CHAT_LINES.length]!
+  const local = ((now % CHAT_TURN_MS) + CHAT_TURN_MS) % CHAT_TURN_MS
+  return { speakerId, line, visible: local < CHAT_SHOW_MS }
+}
+
+// The rain cloud over a failed agent's head lasts this long after the failure.
+export const RAIN_CLOUD_MS = 4000

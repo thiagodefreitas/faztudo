@@ -6,6 +6,7 @@ import { basicMat, GEO, stdMat } from "./materials"
 import {
   damp,
   inLifeWindow,
+  isCheering,
   isContinuousPose,
   lifeSeconds,
   type RigInput,
@@ -72,6 +73,10 @@ const LAMBDA: Record<keyof RigTargets, number> = {
   blink: 60,
 }
 
+// Heads are drawn a little large for the body, so faces and silhouettes read from
+// across the room.
+const HEAD_SCALE = 1.14
+
 // One character: legs, torso, arms and head, about nine meshes sharing module-level
 // geometry and materials. All motion happens in useFrame on refs.
 export function CharacterRig({
@@ -127,7 +132,7 @@ export function CharacterRig({
       cheerAgeMs,
     }
     const t = lifeSeconds()
-    const cheering = cheerAgeMs !== null && cheerAgeMs >= 0 && cheerAgeMs < 1800
+    const cheering = isCheering(cheerAgeMs)
     const continuous = animated && (mode === "walking" || cheering || isContinuousPose(pose, wait))
     const lively = animated && (continuous || inLifeWindow(t))
     // Outside a life beat a still pose aims at its held targets, so it settles and stops.
@@ -217,7 +222,12 @@ export function CharacterRig({
           <mesh geometry={GEO.arm} material={body} position={[0, -0.12, 0]} />
           {armExtra}
         </group>
-        <group ref={head} position={[0, 0.52, 0]} rotation={[rest.headPitch, rest.headYaw, rest.headRoll]}>
+        <group
+          ref={head}
+          position={[0, 0.53, 0]}
+          rotation={[rest.headPitch, rest.headYaw, rest.headRoll]}
+          scale={HEAD_SCALE}
+        >
           <CharacterHead identity={identity} eyesRef={eyes} />
           {headExtra}
         </group>

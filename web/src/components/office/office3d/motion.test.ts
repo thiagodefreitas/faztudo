@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest"
 import { sampleHandoffWalk, type HandoffAnimation } from "./animations"
 import { LOUNGE_WALK_MAX_MS, LOUNGE_WALK_MS, sampleLoungeWalk, walkDurationMs } from "./life"
 import {
+  CHEER_HOLD_MS,
+  CHEER_MS,
+  CHEER_UP_MS,
+  cheerRise,
   damp,
   dampAngle,
   inLifeWindow,
@@ -101,12 +105,22 @@ describe("office 3D motion", () => {
     expect(a.armLX).not.toBe(b.armLX)
   })
 
-  it("throws both arms up on a cheer", () => {
+  it("stands, stretches with a raised hand and sits back on a success", () => {
+    const rest = sampleRig(seated(), 2, 5)
     const cheer = sampleRig(seated({ cheerAgeMs: 900 }), 2, 5)
-    expect(cheer.armLX).toBeLessThan(-2)
-    expect(cheer.armRX).toBeLessThan(-2)
-    const after = sampleRig(seated({ cheerAgeMs: 2500 }), 2, 5)
-    expect(after.armLX).toBeGreaterThan(-2)
+    expect(cheer.armRX).toBeLessThan(-2.5)
+    expect(cheer.armLX).toBeGreaterThan(-1)
+    expect(Math.abs(cheer.legLX)).toBeLessThan(0.05)
+    expect(cheer.lean).toBeLessThan(rest.lean)
+    expect(cheerRise(0)).toBe(0)
+    expect(cheerRise(CHEER_UP_MS + 10)).toBe(1)
+    expect(cheerRise(CHEER_UP_MS + CHEER_HOLD_MS - 10)).toBe(1)
+    expect(CHEER_HOLD_MS).toBe(1200)
+    const after = sampleRig(seated({ cheerAgeMs: CHEER_MS + 100 }), 2, 5)
+    expect(after.armRX).toBeGreaterThan(-2)
+    expect(after.legLX).toBeLessThan(-1)
+    // Under reduced motion there is no beat: the figure stays seated.
+    expect(sampleRig(seated({ cheerAgeMs: 900, animated: false }), 2, 5).legLX).toBeLessThan(-1)
   })
 
   it("keeps the loop running only for typing and a fresh or restless wait", () => {

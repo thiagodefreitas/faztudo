@@ -18,12 +18,10 @@ import { DESK_H, DESK_W, layoutRoom, type PlacedZone, type Rect, type RoomArea, 
 import {
   type AgentLink,
   agentLinks,
-  type Courier,
-  couriers,
   deskWaitStage,
   type OfficeMoment,
   officeMoments,
-  WAIT_STAGE_LABEL,
+  waitingSince,
   whereabouts,
   type WaitStage,
 } from "../life"
@@ -41,11 +39,13 @@ import {
 } from "./animations"
 import {
   CharacterSeatGroup,
+  DeliveryVisit3D,
   InstancedDeskFurniture,
   LaneMeterStrip3D,
   RoamingAgent3D,
   seatWorldCoords,
   TaskBoard3D,
+  type WaitBubbleState,
   WalkingHandoffActor3D,
 } from "./character-mesh"
 import { CodeScreenDriver } from "./code-screen"
@@ -55,28 +55,41 @@ import {
   activeMentionIds,
   assignLoungeSlots,
   authorMap,
+  type ChatTurn,
+  chatTurn,
+  DESK_LABEL_Y,
+  type DeliveryVisit,
+  deliveryVisits,
+  gatherSlots,
+  isGathering,
   lastMessageTimes,
+  loungePath,
   LOUNGE_WALK_MAX_MS,
   MENTION_PULSE_MS,
   mentionRecordsFromEvent,
   mentionRecordsFromEvents,
   type MentionRecord,
+  pathLength,
   placeLounge,
   type LoungeSlot,
+  RAIN_CLOUD_MS,
+  visitTimeline,
+  waitAgeText,
+  waitBubbleVisible,
   waitVisual,
+  walkSpeedFactor,
   type WorldRect,
 } from "./life"
+import { RoomOverlay } from "./overlay"
 import {
   AgentLinkArc3D,
   ConfettiBurst3D,
-  CourierParcel3D,
   LoungeSet3D,
-  memberHandle,
   ZoneAlarm3D,
   zoneWorldOf,
 } from "./moments"
-import { inLifeWindow, isContinuousPose, lifeSeconds, type SceneClock } from "./motion"
-import { SceneClockContext } from "./rig"
+import { inLifeWindow, isContinuousPose, lifeSeconds, type SceneClock, WALK_SPEED_M_S } from "./motion"
+import { SceneClockContext, seedFromId } from "./rig"
 import { useCompactCanvas } from "./character-mesh"
 import { directorLabelAnchor, zoneLabelAnchor, type NameLabelPlacement } from "./labels"
 import {
@@ -94,6 +107,7 @@ import {
   areaCameraPose,
   defaultCameraPose,
   deskCameraPose,
+  homeCameraPose,
   openingCameraPose,
   type CameraPose,
   type OrbitDelta,
@@ -121,6 +135,9 @@ export interface ScenePalette {
   deskBody: string
   chair: string
   directorTop: string
+  // The room's own floor and walls, apart from the page tokens.
+  floor: string
+  wall: string
   hemiSky: string
   hemiGround: string
   keyLight: string
@@ -130,9 +147,10 @@ export interface ScenePalette {
 
 export const OFFICE_MAX_DPR = 1.5
 
+// Dark zone tints sit clearly above the dark floor, so the teams read as areas at night.
 const ZONE_TINTS: Record<ThemeChoice, readonly string[]> = {
   light: ["#d5efe8", "#f4e4c8", "#d5e2f6", "#f4dbe6", "#d5f0e0"],
-  dark: ["#16302c", "#2c261c", "#1a2430", "#2a1c26", "#14261c"],
+  dark: ["#2b544d", "#57492f", "#33496a", "#553a4d", "#2e5440"],
 }
 
 export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
@@ -152,6 +170,8 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     deskBody: "#c9ae90",
     chair: "#a67c52",
     directorTop: "#d7efe9",
+    floor: "#f2f5f7",
+    wall: "#e3e9ee",
     hemiSky: "#fffdf8",
     hemiGround: "#e7dfd4",
     keyLight: "#fff6ea",
@@ -170,10 +190,14 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     warn: "#f5b942",
     danger: "#f97066",
     code: "#0b0f12",
-    deskTop: "#6b5a49",
-    deskBody: "#4d4136",
-    chair: "#7a6350",
-    directorTop: "#1d3d38",
+    // Lighter wood and a mid-grey floor: the room has to stand out from the dark page
+    // and the furniture from the floor (the dark theme read as one murky block).
+    deskTop: "#a08667",
+    deskBody: "#6e5a48",
+    chair: "#a3826a",
+    directorTop: "#2f6a60",
+    floor: "#465b68",
+    wall: "#5f7787",
     hemiSky: "#d7e6f0",
     hemiGround: "#2a241e",
     keyLight: "#f4efe6",
@@ -341,11 +365,15 @@ function RoomWorld({
   deskRects,
   moments,
   links,
-  courierList,
+  visits,
+  now,
   waitByMember,
+  waitBubbles,
   whereaboutsByMember,
   cheerByMember,
   returning,
+  leaving,
+  chat,
   onArrivedBack,
 }: {
   width: number
@@ -378,15 +406,53 @@ function RoomWorld({
   deskRects: readonly WorldRect[]
   moments: readonly OfficeMoment[]
   links: readonly AgentLink[]
-  courierList: readonly Courier[]
+  visits: readonly DeliveryVisit[]
+  // Scene time, for the visits' timelines and the fresh-failure rain.
+  now: number
   waitByMember: ReadonlyMap<string, WaitStage>
+  waitBubbles: ReadonlyMap<string, WaitBubbleState>
   whereaboutsByMember: ReadonlyMap<string, "desk" | "lounge">
   // Scene time of each agent's latest verified run end, while it still counts as a moment.
   cheerByMember: ReadonlyMap<string, number>
   returning: ReadonlySet<string>
+  // Agents that just left their desk for the lounge and walk there.
+  leaving: ReadonlySet<string>
+  // The lounge gathering's current line, or null when nobody is chatting.
+  chat: ChatTurn | null
   onArrivedBack: (memberId: string) => void
 }) {
   const compact = useCompactCanvas()
+  // The desk under the pointer. Leaving waits a moment, so the pointer can cross from
+  // the figure onto its chip without the chip closing in between.
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const unhoverTimer = useRef<number | null>(null)
+  const handleHover = useCallback((memberId: string, on: boolean) => {
+    if (unhoverTimer.current !== null) {
+      window.clearTimeout(unhoverTimer.current)
+      unhoverTimer.current = null
+    }
+    if (on) {
+      setHoveredId(memberId)
+      return
+    }
+    unhoverTimer.current = window.setTimeout(() => {
+      unhoverTimer.current = null
+      setHoveredId((prev) => (prev === memberId ? null : prev))
+    }, 250)
+  }, [])
+  useEffect(
+    () => () => {
+      if (unhoverTimer.current !== null) window.clearTimeout(unhoverTimer.current)
+    },
+    [],
+  )
+  useEffect(() => {
+    if (!hoveredId) return
+    document.body.style.cursor = "pointer"
+    return () => {
+      document.body.style.cursor = ""
+    }
+  }, [hoveredId])
   const alarmAtByAgent = useMemo(() => {
     const map = new Map<string, number>()
     for (const moment of moments) {
@@ -429,13 +495,56 @@ function RoomWorld({
     return map
   }, [seats])
 
+  // Each visit's route from the delegate's chair to a spot beside the asker's chair, and
+  // its timeline at the delegate's own walking pace.
+  const visitPlans = useMemo(() => {
+    const plans: {
+      visit: DeliveryVisit
+      fromSeat: Seat
+      toSeat: Seat
+      path: { x: number; z: number }[]
+      timeline: ReturnType<typeof visitTimeline>
+      asker: { x: number; z: number; scale: number }
+    }[] = []
+    for (const visit of visits) {
+      const fromSeat = seatsByMember.get(visit.fromId)
+      const toSeat = seatsByMember.get(visit.toId)
+      if (!fromSeat || !toSeat) continue
+      const a = seatWorldCoords(fromSeat, width, height)
+      const b = seatWorldCoords(toSeat, width, height)
+      const from = { x: a.x, z: a.z + a.chairOffsetZ }
+      const ask = { x: b.x, z: b.z + b.chairOffsetZ }
+      const side = Math.sign(from.x - ask.x) || 1
+      const spot = { x: ask.x + side * 0.62 * b.scale, z: ask.z }
+      const path = loungePath(from, spot, deskRects)
+      const speed = WALK_SPEED_M_S * walkSpeedFactor(seedFromId(visit.fromId))
+      plans.push({ visit, fromSeat, toSeat, path, timeline: visitTimeline(pathLength(path), speed), asker: { ...ask, scale: b.scale } })
+    }
+    return plans
+  }, [visits, seatsByMember, width, height, deskRects])
+  const liveVisits = useMemo(
+    () => visitPlans.filter((plan) => now >= plan.visit.endedAt && now - plan.visit.endedAt < plan.timeline.end),
+    [visitPlans, now],
+  )
+
   const walkingIds = useMemo(() => {
     const ids = new Set<string>()
     for (const h of handoffs) {
       ids.add(h.fromMemberId)
     }
+    // Under reduced motion nobody leaves the desk for a visit.
+    if (!reducedMotion) for (const plan of liveVisits) ids.add(plan.visit.fromId)
     return ids
-  }, [handoffs])
+  }, [handoffs, liveVisits, reducedMotion])
+
+  // Agents whose failure is fresh enough for the rain cloud.
+  const rainByMember = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const [agentId, at] of alarmAtByAgent) {
+      if (now >= at && now - at < RAIN_CLOUD_MS) map.set(agentId, at)
+    }
+    return map
+  }, [alarmAtByAgent, now])
 
   const chairOf = (memberId: string) => {
     const seat = seatsByMember.get(memberId)
@@ -445,19 +554,28 @@ function RoomWorld({
   }
 
   const labelAnchors = useMemo(() => {
-    // Lounge chips ride on their figures and never take part in label collision.
-    const anchors: LabelAnchor[] = seats.filter((seat) => whereaboutsByMember.get(seat.desk.member.id) !== "lounge").map((seat) => {
-      const coords = seatWorldCoords(seat, width, height)
-      const stacked = seat.desk.state === "waiting_approval" || seat.desk.state === "out_of_quota"
-      return {
-        id: seat.desk.member.id,
-        x: coords.x,
-        y: 1.38 * coords.scale,
-        z: coords.z + coords.chairOffsetZ,
-        halfW: stacked ? 92 : 76,
-        halfH: stacked ? 28 : 14,
-      }
-    })
+    // Lounge chips ride on their figures and never take part in label collision. Desk
+    // chips only collide while they show: always for a wait or a failure, otherwise on
+    // hover, focus or selection.
+    const revealed = (seat: Seat) => {
+      const id = seat.desk.member.id
+      const state = seat.desk.state
+      return state === "waiting_approval" || state === "failed" || id === selectedId || id === focusedId || id === hoveredId
+    }
+    const anchors: LabelAnchor[] = seats
+      .filter((seat) => whereaboutsByMember.get(seat.desk.member.id) !== "lounge" && revealed(seat))
+      .map((seat) => {
+        const coords = seatWorldCoords(seat, width, height)
+        const stacked = seat.desk.state === "waiting_approval" || seat.desk.state === "out_of_quota"
+        return {
+          id: seat.desk.member.id,
+          x: coords.x,
+          y: DESK_LABEL_Y * coords.scale,
+          z: coords.z + coords.chairOffsetZ,
+          halfW: stacked ? 92 : 76,
+          halfH: stacked ? 28 : 14,
+        }
+      })
     for (const zone of zones) {
       const anchor = zoneLabelAnchor(toWorld(zone, width, height))
       anchors.push({ id: `zone-${zone.id}`, x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
@@ -467,12 +585,12 @@ function RoomWorld({
       anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
     }
     return anchors
-  }, [seats, zones, rug, width, height, whereaboutsByMember])
+  }, [seats, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId])
 
   return (
     <group>
       {/* Soft fill plus the day/twilight/night key, so desks are not flat grey. */}
-      <ambientLight color={lighting.keyLight} intensity={0.34} />
+      <ambientLight color={lighting.keyLight} intensity={theme === "dark" ? 0.5 : 0.34} />
       <hemisphereLight
         args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity * 0.72]}
         position={[0, 18, 0]}
@@ -491,7 +609,7 @@ function RoomWorld({
       {/* Lighter floor from the canvas token with a subtle grid */}
       <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[floorW, floorD]} />
-        <meshStandardMaterial color={theme === "dark" ? "#33444f" : palette.canvas} roughness={0.92} />
+        <meshStandardMaterial color={palette.floor} roughness={0.92} />
       </mesh>
       <gridHelper
         ref={gridRef}
@@ -502,17 +620,17 @@ function RoomWorld({
       {/* Low back and side walls */}
       <mesh position={[0, wallH / 2, -floorD / 2 + wallT / 2]}>
         <boxGeometry args={[floorW, wallH, wallT]} />
-        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={palette.wall} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       <mesh position={[-floorW / 2 + wallT / 2, wallH * 0.45, 0]}>
         <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={palette.wall} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       <mesh position={[floorW / 2 - wallT / 2, wallH * 0.45, 0]}>
         <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={theme === "dark" ? "#455763" : palette.sidebar} roughness={0.85} />
+        <meshStandardMaterial color={palette.wall} roughness={0.85} />
         <Edges threshold={15} color={palette.line} />
       </mesh>
       {/* Two simple windows and a baseboard so the room is not an empty box. */}
@@ -682,22 +800,21 @@ function RoomWorld({
         )
       })}
 
-      {courierList.map((parcel) => {
-        const from = chairOf(parcel.fromId)
-        const to = chairOf(parcel.toId)
-        if (!from || !to) return null
-        return (
-          <CourierParcel3D
-            key={parcel.runId}
-            from={[from.x, 0.25, from.z]}
-            to={[to.x, 0.25, to.z]}
-            progress={parcel.progress}
-            ok={parcel.ok}
-            palette={palette}
-            reducedMotion={reducedMotion}
-          />
-        )
-      })}
+      {/* Results go back by a visit: the delegate walks over with the papers. */}
+      {liveVisits.map((plan) => (
+        <DeliveryVisit3D
+          key={plan.visit.runId}
+          visit={plan.visit}
+          fromDesk={plan.fromSeat.desk}
+          path={plan.path}
+          timeline={plan.timeline}
+          asker={plan.asker}
+          askerName={plan.toSeat.desk.member.display_name.trim() || plan.toSeat.desk.member.handle}
+          delegateName={plan.fromSeat.desk.member.display_name.trim() || plan.fromSeat.desk.member.handle}
+          theme={theme}
+          reducedMotion={reducedMotion}
+        />
+      ))}
 
       {/* Characters seated at desks */}
       {seats.map((seat) => {
@@ -725,6 +842,10 @@ function RoomWorld({
             cheerAt={cheerByMember.get(memberId) ?? null}
             monitorsLit={lighting.monitorsLit}
             seating={loc === "desk" && returning.has(memberId) ? "returning" : loc}
+            hovered={hoveredId === memberId}
+            onHover={handleHover}
+            waitBubble={waitBubbles.get(memberId) ?? null}
+            rainAt={rainByMember.get(memberId) ?? null}
           />
         )
       })}
@@ -754,6 +875,8 @@ function RoomWorld({
             heading={heading}
             selected={selectedId === memberId}
             onArrived={heading === "desk" ? onArrivedBack : undefined}
+            walkIn={leaving.has(memberId)}
+            chat={heading === "lounge" && !compact && chat?.speakerId === memberId ? chat : null}
           />
         )
       })}
@@ -801,6 +924,8 @@ export interface Office3DSceneProps {
   events?: readonly StreamEvent[] | undefined
   messages?: readonly Message[] | undefined
   authors?: ReadonlyMap<string, string> | undefined
+  // Trigger message bodies by message id, for what a delivery visit brings.
+  titles?: ReadonlyMap<string, string> | undefined
   lastMessageAtByMember?: ReadonlyMap<string, number> | undefined
   now: number
   // Wall-clock page time. During a replay `now` is the replayed moment while this stays
@@ -830,6 +955,7 @@ export function Office3DScene({
   events: eventsProp,
   messages: messagesProp,
   authors: authorsProp,
+  titles,
   lastMessageAtByMember: lastMessageAtProp,
   now,
   liveNow: liveNowProp,
@@ -853,6 +979,9 @@ export function Office3DScene({
   const [focusedId, setFocusedId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraTargetId, setCameraTargetId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraArea, setCameraArea] = useState<RoomArea | null>(null)
+  // With no desk or area in focus the camera rests on the close home view, or on the
+  // whole room after Fit all.
+  const [restView, setRestView] = useState<"home" | "fit">("home")
   const [canvasAspect, setCanvasAspect] = useState(1.6)
   const canvasAspectRef = useRef(1.6)
   const [moveToken, setMoveToken] = useState(0)
@@ -941,7 +1070,34 @@ export function Office3DScene({
   const selectedDesk = desks.find((desk) => desk.member.id === selectedId) ?? null
   const webglAvailable = useMemo(() => webglProp ?? isWebGLAvailable(), [webglProp])
   const room = useMemo(() => layoutRoom(desks, { departments }), [desks, departments])
+  const deskRects = useMemo<WorldRect[]>(
+    () =>
+      room.seats.map((seat) =>
+        toWorld(
+          { x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale },
+          room.width,
+          room.height,
+        ),
+      ),
+    [room],
+  )
+  const lounge = useMemo(
+    () => placeLounge(room.width * SCALE_3D, room.height * SCALE_3D, deskRects),
+    [room.width, room.height, deskRects],
+  )
+  // Fit all: the whole room. Home: the desks and the lounge, close, the view on load.
   const overviewPose = useMemo(() => defaultCameraPose(room.width, room.height, canvasAspect), [room.width, room.height, canvasAspect])
+  const homePose = useMemo(() => {
+    const rects = [...deskRects, { x: lounge.x, z: lounge.z, w: lounge.w, d: lounge.d }]
+    const bounds = {
+      minX: Math.min(...rects.map((r) => r.x - r.w / 2)),
+      maxX: Math.max(...rects.map((r) => r.x + r.w / 2)),
+      minZ: Math.min(...rects.map((r) => r.z - r.d / 2)),
+      maxZ: Math.max(...rects.map((r) => r.z + r.d / 2)),
+    }
+    return homeCameraPose(bounds, overviewPose, canvasAspect)
+  }, [deskRects, lounge, overviewPose, canvasAspect])
+  const restPose = restView === "fit" ? overviewPose : homePose
   useLayoutEffect(() => {
     const frame = frameRef.current
     if (!frame || typeof ResizeObserver === "undefined") return
@@ -963,15 +1119,15 @@ export function Office3DScene({
     if (cameraArea && !cameraTargetId) {
       return areaCameraPose(toWorld(cameraArea, room.width, room.height), overviewPose, canvasAspect)
     }
-    if (!cameraTargetId) return overviewPose
+    if (!cameraTargetId) return restPose
     const seat = room.seats.find((item) => item.desk.member.id === cameraTargetId)
-    if (!seat) return overviewPose
+    if (!seat) return restPose
     const coords = seatWorldCoords(seat, room.width, room.height)
     return deskCameraPose({ x: coords.x, z: coords.z, facing: seat.facing, scale: coords.scale })
-  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, room])
+  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, restPose, room])
   const openingPose = useMemo(
-    () => openingCameraPose(overviewPose, reducedMotion),
-    [overviewPose, reducedMotion],
+    () => openingCameraPose(homePose, reducedMotion),
+    [homePose, reducedMotion],
   )
   const palette = SCENE_PALETTES[theme]
   const lighting = useMemo(() => deriveTimeOfDayLighting(now, theme), [now, theme])
@@ -1012,27 +1168,33 @@ export function Office3DScene({
   }, [desks, now])
   const moments = useMemo(() => officeMoments(runs, now), [runs, now])
   const links = useMemo(() => agentLinks(runs, authors, now), [runs, authors, now])
-  const courierList = useMemo(() => couriers(runs, authors, now), [runs, authors, now])
-  const deskRects = useMemo<WorldRect[]>(
-    () =>
-      room.seats.map((seat) =>
-        toWorld(
-          { x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale },
-          room.width,
-          room.height,
-        ),
-      ),
-    [room],
-  )
-  const lounge = useMemo(
-    () => placeLounge(room.width * SCALE_3D, room.height * SCALE_3D, deskRects),
-    [room.width, room.height, deskRects],
-  )
+  const visits = useMemo(() => deliveryVisits(runs, authors, now, titles), [runs, authors, now, titles])
   const loungeIds = useMemo(
     () => desks.filter((desk) => whereaboutsByMember.get(desk.member.id) === "lounge").map((desk) => desk.member.id),
     [desks, whereaboutsByMember],
   )
-  const loungeSlots = useMemo(() => assignLoungeSlots(loungeIds, lounge), [loungeIds, lounge])
+  // Two to four in the lounge gather round the table; one alone or a crowd use the sofa.
+  const gathering = isGathering(loungeIds.length)
+  const loungeSlots = useMemo(
+    () => (gathering ? gatherSlots(loungeIds, lounge) : assignLoungeSlots(loungeIds, lounge)),
+    [gathering, loungeIds, lounge],
+  )
+  const chat = useMemo(
+    () => (gathering && !reducedMotion ? chatTurn(loungeIds, now) : null),
+    [gathering, reducedMotion, loungeIds, now],
+  )
+  // "waiting 3 min" over each waiting desk. The text only changes when the minute does.
+  const waitBubbles = useMemo(() => {
+    const map = new Map<string, WaitBubbleState>()
+    for (const desk of desks) {
+      if (desk.state !== "waiting_approval") continue
+      const since = waitingSince(desk)
+      if (since === undefined) continue
+      const age = now - since
+      map.set(desk.member.id, { text: waitAgeText(age), visible: waitBubbleVisible(age, seedFromId(desk.member.id)) })
+    }
+    return map
+  }, [desks, now])
   const slotCacheRef = useRef(loungeSlots)
   if (loungeSlots.size > 0) {
     slotCacheRef.current = new Map([...slotCacheRef.current, ...loungeSlots])
@@ -1056,19 +1218,25 @@ export function Office3DScene({
   // office just shows where everyone was.
   const [seenWhere, setSeenWhere] = useState({ key: whereaboutsKey, map: whereaboutsByMember, at: now })
   const [returnUntil, setReturnUntil] = useState<ReadonlyMap<string, number>>(() => new Map())
+  // Who just left the desk for the lounge, so the figure walks over instead of appearing there.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set())
   if (now < seenWhere.at) {
     setSeenWhere({ key: whereaboutsKey, map: whereaboutsByMember, at: now })
     if (returnUntil.size > 0) setReturnUntil(new Map())
+    if (leaving.size > 0) setLeaving(new Set())
   } else if (seenWhere.key !== whereaboutsKey) {
     const prev = seenWhere.map
     setSeenWhere({ key: whereaboutsKey, map: whereaboutsByMember, at: now })
     const next = new Map<string, number>()
+    const away = new Set<string>()
     if (!reducedMotion) {
       for (const [id, loc] of whereaboutsByMember) {
         if (prev.get(id) === "lounge" && loc === "desk") next.set(id, now + LOUNGE_WALK_MAX_MS)
+        if (prev.get(id) === "desk" && loc === "lounge") away.add(id)
       }
     }
     setReturnUntil(next)
+    setLeaving(away)
   }
   const returning = useMemo(
     () =>
@@ -1100,6 +1268,8 @@ export function Office3DScene({
   const freshCelebration = moments.some(
     (moment) => moment.kind === "celebrate" && now >= moment.at && now - moment.at < 2500,
   )
+  // Visits, the rain cloud and lounge walks ask for their own frames while they move
+  // and stop when they are done, so they do not hold the loop open here.
   const hasLife =
     !reducedMotion &&
     (hasMotion ||
@@ -1107,7 +1277,6 @@ export function Office3DScene({
       mentionIds.size > 0 ||
       cameraMoving ||
       freshCelebration ||
-      courierList.length > 0 ||
       returning.size > 0)
   const frameloop = !pageVisible ? "never" : hasLife ? "always" : "demand"
   // The page clock for effects inside the canvas, stamped after each render.
@@ -1127,10 +1296,12 @@ export function Office3DScene({
     setMoveToken((token) => token + 1)
   }
 
-  const showOverview = () => {
+  // Back to the resting view: "home" (close, as on load) or "fit" (the whole room).
+  const showOverview = (view: "home" | "fit" = "fit") => {
     setFocusedId(null)
     setCameraTargetId(null)
     setCameraArea(null)
+    setRestView(view)
     setMoveToken((token) => token + 1)
   }
 
@@ -1185,7 +1356,7 @@ export function Office3DScene({
       if (action.type === "reset") {
         if (selectedDesk) closePanel()
         else setSelectedId(null)
-        showOverview()
+        showOverview("home")
         return
       }
       if (inPanel) return
@@ -1237,7 +1408,7 @@ export function Office3DScene({
   useEffect(() => {
     if (fitRequest === undefined || fitRequest === fitSeen.current) return
     fitSeen.current = fitRequest
-    showOverview()
+    showOverview("fit")
   }, [fitRequest])
 
   function handleApproval(desk: DeskInfo) {
@@ -1247,190 +1418,41 @@ export function Office3DScene({
   }
 
   function handleResetView() {
-    showOverview()
+    showOverview("home")
   }
+
+  // The text layer: over the canvas corner, or above the 2D fallback (open there, as it
+  // is the only view).
+  const roomOverlay = (floating: boolean) => (
+    <RoomOverlay
+      floating={floating}
+      defaultOpen={!floating}
+      members={members}
+      desks={desks}
+      taskNotes={taskNotes}
+      laneBars={laneBars}
+      handoffs={handoffs}
+      loungeIds={loungeIds}
+      gathering={gathering}
+      waitByMember={waitByMember}
+      moments={moments}
+      links={links}
+      visits={visits}
+      period={lighting.period}
+      onSelect={handleSelect}
+      onResetView={handleResetView}
+    />
+  )
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-x-hidden">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-            <span className="font-medium text-ink">3D studio floor</span>
-            <span className="tabular-nums text-faint">{desks.length} desks</span>
-            <span
-              data-testid="office3d-day-period"
-              data-period={lighting.period}
-              className="rounded-md bg-sidebar px-1.5 py-0.5 text-[11px] text-muted"
-            >
-              {lighting.period}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-muted max-sm:sr-only">
-              Arrows orbit, +/- zoom, Tab cycles desks, click a desk for details
-            </span>
-            <button
-              type="button"
-              data-testid="office3d-reset-view"
-              onClick={handleResetView}
-              className="min-h-7 rounded-md border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink shadow-xs hover:bg-sidebar"
-            >
-              Reset view
-            </button>
-          </div>
-        </div>
-
-        {/* Wall summary strip for task board notes, lane meter bars, and active event animations */}
-        {(taskNotes.length > 0 ||
-          laneBars.length > 0 ||
-          handoffs.length > 0 ||
-          loungeIds.length > 0 ||
-          waitByMember.size > 0 ||
-          moments.length > 0 ||
-          links.length > 0 ||
-          courierList.length > 0) && (
-          <div className="flex flex-wrap items-center gap-2 text-[12px]">
-            {taskNotes.length > 0 && (
-              <div
-                data-testid="office3d-task-board"
-                aria-label="Back wall task board"
-                className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1"
-              >
-                <span className="text-[11px] font-medium text-faint">Tasks</span>
-                {taskNotes.map((note) => (
-                  <span
-                    key={note.id}
-                    data-testid={`task-note3d-${note.id}`}
-                    data-hue={note.hue}
-                    title={`@${note.handle}: ${note.title}`}
-                    className="inline-flex max-w-52 items-center gap-1.5 text-ink"
-                  >
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: note.accent }} aria-hidden="true" />
-                    <span className="truncate">@{note.handle} {note.title}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {laneBars.length > 0 && (
-              <div
-                data-testid="office3d-lane-strip"
-                aria-label="Side wall lane meter"
-                className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1"
-              >
-                <span className="text-[11px] font-medium text-faint">Lanes</span>
-                {laneBars.map((bar) => (
-                  <span
-                    key={bar.id}
-                    data-testid={`lane-bar3d-${bar.id}`}
-                    data-health={bar.health}
-                    title={`${bar.id} (${bar.health})`}
-                    className="inline-flex max-w-40 items-center gap-1.5 text-muted"
-                  >
-                    <span
-                      style={{ backgroundColor: bar.color }}
-                      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{bar.id}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {handoffs.map((anim) => (
-              <span
-                key={anim.id}
-                data-testid={`handoff-walk3d-${anim.id}`}
-                className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-1 text-[12px] text-accent"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-                @{anim.fromHandle} -&gt; @{anim.toHandle}
-              </span>
-            ))}
-            {(loungeIds.length > 0 || waitByMember.size > 0 || moments.length > 0 || links.length > 0 || courierList.length > 0) && (
-              <div data-testid="office3d-life" className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {loungeIds.length > 0 && (
-                  <div
-                    data-testid="office3d-lounge"
-                    aria-label="Lounge"
-                    className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-line bg-surface px-2 py-1"
-                  >
-                    <span className="text-[11px] font-medium text-faint">Lounge</span>
-                    {loungeIds.map((id) => {
-                      const desk = desks.find((item) => item.member.id === id)
-                      if (!desk) return null
-                      // Buttons, so the lounge is in reach from the keyboard and on a phone,
-                      // where the figures in the canvas carry no chips.
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          data-testid={`lounge3d-${id}`}
-                          data-whereabouts="lounge"
-                          onClick={() => handleSelect(desk)}
-                          className="min-h-6 rounded px-1 text-ink hover:bg-sidebar focus-visible:outline-2 focus-visible:outline-accent"
-                        >
-                          {desk.member.display_name.trim() || desk.member.handle}
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-                {[...waitByMember.entries()].map(([id, stage]) => {
-                  const member = members.find((item) => item.id === id)
-                  const name = member ? member.display_name.trim() || member.handle : id
-                  return (
-                    <span
-                      key={id}
-                      data-testid={`wait-stage3d-${id}`}
-                      data-stage={stage}
-                      className="rounded-md bg-warn-soft px-2 py-1 text-[12px] text-warn"
-                    >
-                      {name}: {WAIT_STAGE_LABEL[stage]}
-                    </span>
-                  )
-                })}
-                {moments.map((moment) => (
-                  <span
-                    key={moment.runId}
-                    data-testid={`moment3d-${moment.runId}`}
-                    data-kind={moment.kind}
-                    className={
-                      moment.kind === "alarm"
-                        ? "rounded-md bg-danger-soft px-2 py-1 text-[12px] text-danger"
-                        : "rounded-md bg-ok-soft px-2 py-1 text-[12px] text-ok"
-                    }
-                  >
-                    {moment.label}
-                  </span>
-                ))}
-                {links.map((link) => (
-                  <span
-                    key={link.runId}
-                    data-testid={`link3d-${link.runId}`}
-                    className="rounded-md bg-accent-soft px-2 py-1 text-[12px] text-accent"
-                  >
-                    @{memberHandle(members, link.fromId)} -&gt; @{memberHandle(members, link.toId)}
-                  </span>
-                ))}
-                {courierList.map((parcel) => (
-                  <span
-                    key={parcel.runId}
-                    data-testid={`courier3d-${parcel.runId}`}
-                    data-ok={parcel.ok ? "true" : "false"}
-                    className="rounded-md bg-sidebar px-2 py-1 text-[12px] text-muted"
-                  >
-                    parcel
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
+      {/* No padding on a phone: the room takes the full width. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:p-2">
         {desks.length === 0 ? (
           <p className="py-12 text-center text-[13px] text-muted">No workspace members yet.</p>
         ) : !webglAvailable ? (
+          <>
+          <div className="px-2 pt-2 sm:p-0">{roomOverlay(false)}</div>
           <div
             data-testid="office3d-fallback"
             role="status"
@@ -1509,6 +1531,7 @@ export function Office3DScene({
               })}
             </div>
           </div>
+          </>
         ) : (
           <div
             data-testid="office3d-canvas"
@@ -1516,8 +1539,9 @@ export function Office3DScene({
             ref={surfaceRef}
             tabIndex={0}
             aria-label="3D office. Tab cycles desks, Enter opens details."
-            className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-xs"
+            className="relative flex min-h-[60dvh] flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:min-h-[420px] sm:rounded-xl sm:border sm:shadow-xs"
           >
+            {/* The canvas takes all the height left under the page header. */}
             <div ref={frameRef} className="relative min-h-0 flex-1">
             <Canvas
               dpr={[1, OFFICE_MAX_DPR]}
@@ -1550,7 +1574,7 @@ export function Office3DScene({
                     focusedId={focusedId}
                     mentionIds={mentionIds}
                     reducedMotion={reducedMotion}
-                    overviewPose={overviewPose}
+                    overviewPose={homePose}
                     destinationPose={destinationPose}
                     moveToken={moveToken}
                     orbitNonce={orbitNonce}
@@ -1564,16 +1588,21 @@ export function Office3DScene({
                     deskRects={deskRects}
                     moments={moments}
                     links={links}
-                    courierList={courierList}
+                    visits={visits}
+                    now={now}
                     waitByMember={waitByMember}
+                    waitBubbles={waitBubbles}
                     whereaboutsByMember={whereaboutsByMember}
                     cheerByMember={cheerByMember}
                     returning={returning}
+                    leaving={leaving}
+                    chat={chat}
                     onArrivedBack={handleArrivedBack}
                   />
                 </CodeScreenDriver>
               </SceneClockContext.Provider>
             </Canvas>
+            {roomOverlay(true)}
             </div>
             <div className="max-sm:flex max-sm:flex-col max-sm:gap-1.5 max-sm:border-t max-sm:border-line max-sm:bg-surface max-sm:p-2 sm:contents">
               <Legend
@@ -1583,7 +1612,7 @@ export function Office3DScene({
               />
               <ZoomControls
                 areas={areas}
-                onFit={showOverview}
+                onFit={() => showOverview("fit")}
                 onJump={focusArea}
                 className="max-sm:static max-sm:max-w-none max-sm:self-end"
               />
@@ -1676,6 +1705,7 @@ export function Office3DPage() {
             lanes={lanes}
             runs={runs}
             authors={messageAuthors}
+            titles={triggerMessages}
             lastMessageAtByMember={lastMessageAtByMember}
             departments={departments}
             now={now}

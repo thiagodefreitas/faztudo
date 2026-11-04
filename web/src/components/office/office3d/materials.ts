@@ -71,7 +71,10 @@ export const GEO = {
   ear: new ConeGeometry(0.055, 0.13, 6),
   bolt: new CylinderGeometry(0.024, 0.024, 0.07, 6),
   paper: new BoxGeometry(0.18, 0.24, 0.015),
-  hourglassCone: new ConeGeometry(0.05, 0.08, 6),
+  paperStripe: new BoxGeometry(0.12, 0.018, 0.005),
+  hourglassCone: new ConeGeometry(0.06, 0.09, 8),
+  cloudPuff: new SphereGeometry(0.09, 10, 7),
+  rainDrop: new BoxGeometry(0.012, 0.05, 0.012),
   cobwebStrand: new BoxGeometry(0.28, 0.008, 0.008),
   zBar: new BoxGeometry(0.08, 0.018, 0.018),
 } as const

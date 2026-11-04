@@ -42,33 +42,39 @@ export function poseRadius(pose: CameraPose): number {
   return Math.hypot(dx, dy, dz)
 }
 
-const FIT_WALL_TOP = 1.8
-const FIT_FILL = 0.9
+// The walls are 1.25 m tall; the fit keeps their tops in view with a little room for
+// the wall board. Fit all leaves a thin margin, the home view almost none.
+const FIT_WALL_TOP = 1.35
+const FIT_FILL = 0.96
+// Head height plus the name chips over the back row.
+const HOME_TOP = 1.75
+const HOME_FILL = 0.99
+const HOME_PAD_M = 0.35
 
-// Computes a smooth starting camera position that frames the entire room.
-export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect = 1.6): CameraPose {
-  const floorW = roomWidth * SCALE_3D
-  const floorD = roomHeight * SCALE_3D
-  const span = Math.max(floorW * 0.68, floorD * 1.05, 10)
-  const y = Math.round((span * 0.62 + 1.8) * 100) / 100
-  const z = Math.round((span * 0.78 + 2.4) * 100) / 100
-  const target: [number, number, number] = [0, 0.2, 0.3]
-  const baseRadius = Math.hypot(y - target[1], z - target[2])
-  const halfV = Math.tan((38 * Math.PI) / 360)
-  const safeAspect = aspect > 0 && Number.isFinite(aspect) ? aspect : 1.6
-  // Fit the real projection: keep the overview direction and find the smallest radius at which
-  // every floor and wall-top corner lands inside the view with a small margin for labels.
-  const dir: [number, number, number] = [0, (y - target[1]) / baseRadius, (z - target[2]) / baseRadius]
-  const corners: [number, number, number][] = []
-  for (const cx of [-floorW / 2, floorW / 2]) {
-    for (const cz of [-floorD / 2, floorD / 2]) {
-      for (const cy of [0, FIT_WALL_TOP]) corners.push([cx, cy, cz])
-    }
-  }
+function safeAspectOf(aspect: number): number {
+  return aspect > 0 && Number.isFinite(aspect) ? aspect : 1.6
+}
+
+// The smallest radius along dir (from target) at which every corner lands inside the
+// view, found by bisection on the real projection.
+function fitRadius(
+  corners: readonly [number, number, number][],
+  target: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  aspect: number,
+  fill: number,
+  minRadius = 3,
+): number {
+  const halfV = Math.tan((CANVAS_FOV_DEG * Math.PI) / 360)
+  const safeAspect = safeAspectOf(aspect)
   // Camera basis: forward looks at the target, right is +x, up completes the frame.
   const up: [number, number, number] = [0, dir[2], -dir[1]]
   const fits = (radius: number) => {
-    const cam: [number, number, number] = [0, target[1] + dir[1] * radius, target[2] + dir[2] * radius]
+    const cam: [number, number, number] = [
+      target[0] + dir[0] * radius,
+      target[1] + dir[1] * radius,
+      target[2] + dir[2] * radius,
+    ]
     for (const c of corners) {
       const rx = c[0] - cam[0]
       const ry = c[1] - cam[1]
@@ -77,23 +83,87 @@ export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect 
       if (depth <= 0.1) return false
       const sy = (ry * up[1] + rz * up[2]) / (depth * halfV)
       const sx = rx / (depth * halfV * safeAspect)
-      if (Math.abs(sx) > FIT_FILL || Math.abs(sy) > FIT_FILL) return false
+      if (Math.abs(sx) > fill || Math.abs(sy) > fill) return false
     }
     return true
   }
-  let lo = 4
+  let lo = minRadius
   let hi = 240
   for (let i = 0; i < 28; i += 1) {
     const mid = (lo + hi) / 2
     if (fits(mid)) hi = mid
     else lo = mid
   }
-  const radius = Math.min(hi, CAMERA_LIMITS.maxDistance)
+  return Math.min(hi, CAMERA_LIMITS.maxDistance)
+}
+
+function boxCorners(minX: number, maxX: number, minZ: number, maxZ: number, top: number): [number, number, number][] {
+  const corners: [number, number, number][] = []
+  for (const cx of [minX, maxX]) {
+    for (const cz of [minZ, maxZ]) {
+      for (const cy of [0, top]) corners.push([cx, cy, cz])
+    }
+  }
+  return corners
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100
+}
+
+// The overview direction for a room: a three-quarter view from the front.
+function overviewDir(floorW: number, floorD: number): [number, number, number] {
+  const span = Math.max(floorW * 0.68, floorD * 1.05, 10)
+  const y = span * 0.62 + 1.6
+  const z = span * 0.78 + 2.1
+  const len = Math.hypot(y, z)
+  return [0, y / len, z / len]
+}
+
+// Fit all: the whole room, floor and wall tops, inside the canvas.
+export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect = 1.6): CameraPose {
+  const floorW = roomWidth * SCALE_3D
+  const floorD = roomHeight * SCALE_3D
+  const target: [number, number, number] = [0, 0.2, 0.3]
+  const dir = overviewDir(floorW, floorD)
+  const corners = boxCorners(-floorW / 2, floorW / 2, -floorD / 2, floorD / 2, FIT_WALL_TOP)
+  const radius = fitRadius(corners, target, dir, aspect, FIT_FILL, 4)
   return {
-    position: [0, target[1] + dir[1] * radius, target[2] + dir[2] * radius].map((v) => Math.round(v * 100) / 100) as [
-      number,
-      number,
-      number,
+    position: [0, round2(target[1] + dir[1] * radius), round2(target[2] + dir[2] * radius)],
+    target,
+  }
+}
+
+export interface ContentBounds {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+// The view on load: the desks and the lounge, edge to edge, from the overview's
+// direction. Closer than Fit all, so figures read as characters and not as dots.
+export function homeCameraPose(content: ContentBounds, overview: CameraPose, aspect = 1.6): CameraPose {
+  if (!(content.maxX > content.minX) || !(content.maxZ > content.minZ)) return overview
+  const minX = content.minX - HOME_PAD_M
+  const maxX = content.maxX + HOME_PAD_M
+  const minZ = content.minZ - HOME_PAD_M
+  const maxZ = content.maxZ + HOME_PAD_M
+  const target: [number, number, number] = [round2((minX + maxX) / 2), 0.35, round2((minZ + maxZ) / 2)]
+  const dx = overview.position[0] - overview.target[0]
+  const dy = overview.position[1] - overview.target[1]
+  const dz = overview.position[2] - overview.target[2]
+  const len = Math.hypot(dx, dy, dz) || 1
+  const dir: [number, number, number] = [dx / len, dy / len, dz / len]
+  const radius = Math.min(
+    fitRadius(boxCorners(minX, maxX, minZ, maxZ, HOME_TOP), target, dir, aspect, HOME_FILL, CAMERA_LIMITS.minDistance),
+    poseRadius(overview),
+  )
+  return {
+    position: [
+      round2(target[0] + dir[0] * radius),
+      round2(target[1] + dir[1] * radius),
+      round2(target[2] + dir[2] * radius),
     ],
     target,
   }

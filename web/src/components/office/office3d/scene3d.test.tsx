@@ -786,6 +786,38 @@ describe("Office3DScene", () => {
     expect(screen.getByTestId("courier3d-r-parcel")).toHaveAttribute("data-ok", "true")
   })
 
+  it("keeps what needs you in view over the canvas and folds the rest into the Room panel", async () => {
+    const waitingRun: Run = {
+      id: "r-wait-now",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-wait",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "waiting_approval",
+      started_at: new Date(now - 4 * 60_000).toISOString(),
+    }
+    const desks = deriveOfficeDesks({ members, runs: [waitingRun], approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs: [waitingRun], webglAvailable: true })
+
+    const overlay = screen.getByTestId("office3d-overlay")
+    expect(within(screen.getByTestId("office3d-canvas")).getByTestId("office3d-overlay")).toBe(overlay)
+    const needs = screen.getByRole("list", { name: "Needs you" })
+    expect(within(needs).getByTestId("wait-stage3d-m-claude")).toBeVisible()
+
+    const toggle = screen.getByTestId("office3d-overlay-toggle")
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByTestId("office3d-life")).not.toBeVisible()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId("office3d-life")).toBeVisible()
+    expect(screen.getByTestId("office3d-reset-view")).toBeVisible()
+
+    // The wait chip opens the desk.
+    fireEvent.click(screen.getByTestId("wait-stage3d-m-claude"))
+    expect(screen.getByRole("complementary", { name: "Claude details" })).toBeVisible()
+  })
+
   it("labels dusk and dawn from dayPhase and keeps demand rendering when the room is still", async () => {
     const dusk = new Date(2026, 9, 18, 18, 0, 0).getTime()
     const duskDesks = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: dusk })

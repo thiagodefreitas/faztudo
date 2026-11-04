@@ -1,17 +1,27 @@
 import { Billboard, Html } from "@react-three/drei"
-import { useFrame } from "@react-three/fiber"
-import { useContext, useLayoutEffect, useMemo, useRef } from "react"
-import { Color, type InstancedMesh, Object3D, type Group } from "three"
-import { type AgentLink, COURIER_MS, type Courier, type OfficeMoment } from "../life"
+import { useFrame, useThree } from "@react-three/fiber"
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import {
+  CatmullRomCurve3,
+  Color,
+  type Group,
+  type InstancedMesh,
+  type Mesh,
+  Object3D,
+  TubeGeometry,
+  Vector3,
+} from "three"
+import type { AgentLink, OfficeMoment } from "../life"
 import type { PlacedZone } from "../layout"
 import {
   CONFETTI_MAX,
   CONFETTI_PER_BURST,
   type LoungeLayout,
+  RAIN_CLOUD_MS,
   sampleArc,
   sampleConfetti,
 } from "./life"
-import { CONTACT_SHADOW_MAT, GEO, stdMat } from "./materials"
+import { basicMat, CONTACT_SHADOW_MAT, GEO, stdMat } from "./materials"
 import { sceneNowAt } from "./motion"
 import { SceneClockContext } from "./rig"
 import type { ScenePalette } from "./scene3d"
@@ -29,7 +39,7 @@ export function LoungeSet3D({
   layout: LoungeLayout
   palette: ScenePalette
   // On a phone canvas the figures' chips would overlap; one quiet count sits over the
-  // sofa instead. The names and buttons are in the lounge list above the canvas.
+  // sofa instead. The names and buttons are in the Room panel over the canvas.
   compactNames?: readonly string[] | undefined
 }) {
   const frame = stdMat(palette.deskBody, 0.8)
@@ -208,6 +218,8 @@ export function ZoneAlarm3D({
   )
 }
 
+// The link between an agent who asked and the one doing the work: one thin tube along
+// a raised arc, a single draw call.
 export function AgentLinkArc3D({
   from,
   to,
@@ -219,77 +231,80 @@ export function AgentLinkArc3D({
   palette: ScenePalette
   active: boolean
 }) {
-  const points = useMemo(() => {
-    const list: [number, number, number][] = []
-    for (let i = 0; i <= 8; i += 1) list.push(sampleArc(from, to, i / 8))
-    return list
-  }, [from, to])
+  const [fx, fy, fz] = from
+  const [tx, ty, tz] = to
+  const geometry = useMemo(() => {
+    const a: [number, number, number] = [fx, fy, fz]
+    const b: [number, number, number] = [tx, ty, tz]
+    const points = []
+    for (let i = 0; i <= 12; i += 1) {
+      const p = sampleArc(a, b, i / 12)
+      points.push(new Vector3(p[0], p[1], p[2]))
+    }
+    return new TubeGeometry(new CatmullRomCurve3(points), 24, 0.024, 5, false)
+  }, [fx, fy, fz, tx, ty, tz])
+  useEffect(() => () => geometry.dispose(), [geometry])
 
   return (
-    <group>
-      {points.slice(0, -1).map((point, index) => {
-        const next = points[index + 1]!
-        const mid: [number, number, number] = [
-          (point[0] + next[0]) / 2,
-          (point[1] + next[1]) / 2,
-          (point[2] + next[2]) / 2,
-        ]
-        const len = Math.hypot(next[0] - point[0], next[1] - point[1], next[2] - point[2])
-        const yaw = Math.atan2(next[0] - point[0], next[2] - point[2])
-        const pitch = Math.atan2(next[1] - point[1], Math.hypot(next[0] - point[0], next[2] - point[2]))
-        return (
-          <mesh key={index} position={mid} rotation={[pitch, yaw, 0]}>
-            <boxGeometry args={[0.045, 0.045, len]} />
-            <meshBasicMaterial
-              color={palette.accent}
-              transparent
-              opacity={active ? 0.85 : 0.4}
-            />
-          </mesh>
-        )
-      })}
-    </group>
+    <mesh geometry={geometry} material={basicMat(palette.accent, active ? 0.85 : 0.4)} />
   )
 }
 
-// The parcel flies along its arc every frame, from the progress the page gave at its last
-// tick plus the scene time since.
-export function CourierParcel3D({
-  from,
-  to,
-  progress,
-  ok,
+// A small grey cloud with rain over a failed agent's head, for a few seconds after the
+// failure. It falls quiet and hides by itself; under reduced motion it is not drawn.
+export function RainCloud3D({
+  startedAt,
   palette,
-  reducedMotion,
 }: {
-  from: [number, number, number]
-  to: [number, number, number]
-  progress: number
-  ok: boolean
+  // Scene time of the failure.
+  startedAt: number
   palette: ScenePalette
-  reducedMotion: boolean
 }) {
   const clock = useContext(SceneClockContext)
   const ref = useRef<Group>(null)
-  const start = sampleArc(from, to, progress)
-  useFrame((state, delta) => {
+  const drops = useRef<(Mesh | null)[]>([])
+  const cloud = stdMat(palette.faint, 0.9)
+  const rain = basicMat(palette.accent, 0.75)
+  const invalidate = useThree((state) => state.invalidate)
+  useEffect(() => {
+    invalidate()
+  }, [invalidate, startedAt])
+
+  useFrame((state) => {
     const group = ref.current
     if (!group) return
-    const live = reducedMotion
-      ? progress
-      : Math.min(1, progress + (sceneNowAt(clock.current, performance.now()) - clock.current.now) / COURIER_MS)
-    const point = sampleArc(from, to, live)
-    group.position.set(point[0], point[1], point[2])
-    if (reducedMotion) return
-    group.rotation.y += delta * 3.2
-    if (live < 1) state.invalidate()
+    const age = sceneNowAt(clock.current, performance.now()) - startedAt
+    const on = age >= 0 && age < RAIN_CLOUD_MS
+    group.visible = on
+    if (!on) return
+    // Fade in quickly, drift a little, shrink away at the end.
+    const grow = Math.min(1, age / 250) * Math.min(1, (RAIN_CLOUD_MS - age) / 400)
+    group.scale.setScalar(0.6 + 0.4 * grow)
+    group.position.x = Math.sin(age / 700) * 0.02
+    drops.current.forEach((drop, i) => {
+      if (!drop) return
+      const fall = ((age / 520 + i * 0.37) % 1 + 1) % 1
+      drop.position.y = -0.08 - fall * 0.22
+      drop.visible = grow > 0.2
+    })
+    state.invalidate()
   })
+
   return (
-    <group ref={ref} position={start}>
-      <mesh>
-        <boxGeometry args={[0.12, 0.09, 0.16]} />
-        <meshStandardMaterial color={ok ? palette.accent : palette.danger} roughness={0.45} />
-      </mesh>
+    <group ref={ref} dispose={null}>
+      <mesh geometry={GEO.cloudPuff} material={cloud} position={[-0.06, 0, 0]} />
+      <mesh geometry={GEO.cloudPuff} material={cloud} position={[0.07, 0.02, 0]} scale={1.2} />
+      {[-0.08, 0, 0.08].map((x, i) => (
+        <mesh
+          key={x}
+          ref={(mesh) => {
+            drops.current[i] = mesh
+          }}
+          geometry={GEO.rainDrop}
+          material={rain}
+          position={[x, -0.1, 0]}
+        />
+      ))}
     </group>
   )
 }
@@ -313,4 +328,4 @@ export function memberHandle(members: readonly { id: string; handle: string }[],
   return members.find((member) => member.id === id)?.handle ?? id
 }
 
-export type { AgentLink, Courier, OfficeMoment }
+export type { AgentLink, OfficeMoment }
