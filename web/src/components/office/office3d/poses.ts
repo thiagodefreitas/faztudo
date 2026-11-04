@@ -319,6 +319,7 @@ export function deriveCharacterPose(desk: DeskInfo, options?: DeriveCharacterPos
   }
 }
 
+// The 2D avatar still samples this; the 3D rig uses sampleRig in motion.ts.
 export interface CharacterFrameSample {
   torsoLean: number
   headPitch: number
@@ -622,11 +623,13 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
       ? {
           period,
           hour,
-          hemiSky: "#8aa6c6",
-          hemiGround: "#1d2730",
-          keyLight: "#c4d0dc",
-          hemiIntensity: 1.9,
-          keyIntensity: 0.85,
+          // Dark theme at night: a dark canvas already, so the room keeps most of its light
+          // and reads as night from the cool tint, the lamps and the lit screens.
+          hemiSky: "#b4c6dc",
+          hemiGround: "#3a4652",
+          keyLight: "#dde5ee",
+          hemiIntensity: 2.1,
+          keyIntensity: 1.1,
           sunPosition: [-5, 13, -7],
           windowGlow: "#1e3a8a",
         }

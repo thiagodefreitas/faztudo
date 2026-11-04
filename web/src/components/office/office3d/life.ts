@@ -284,7 +284,7 @@ export function loungePath(from: Vec2, to: Vec2, desks: readonly WorldRect[]): V
   return [from, viaZ, skirt, to]
 }
 
-function pathLength(path: readonly Vec2[]): number {
+export function pathLength(path: readonly Vec2[]): number {
   let len = 0
   for (let i = 1; i < path.length; i += 1) {
     const prev = path[i - 1]!
@@ -294,7 +294,7 @@ function pathLength(path: readonly Vec2[]): number {
   return len
 }
 
-function pointAlongPath(path: readonly Vec2[], t: number): Vec2 {
+export function pointAlongPath(path: readonly Vec2[], t: number): Vec2 {
   if (path.length === 0) return { x: 0, z: 0 }
   if (path.length === 1 || t <= 0) return path[0]!
   if (t >= 1) return path[path.length - 1]!
@@ -314,11 +314,22 @@ function pointAlongPath(path: readonly Vec2[], t: number): Vec2 {
   return path[path.length - 1]!
 }
 
+// The longest a lounge walk may take; the scene uses it as the upper bound for how long
+// a figure counts as walking back, in case the walker never reports its arrival.
+export const LOUNGE_WALK_MAX_MS = 6000
+
+// Walks take as long as the path at a calm pace, never less than LOUNGE_WALK_MS.
+export function walkDurationMs(path: readonly Vec2[], speedMs = 1.4): number {
+  const ms = (pathLength(path) / speedMs) * 1000
+  return Math.min(LOUNGE_WALK_MAX_MS, Math.max(LOUNGE_WALK_MS, ms))
+}
+
 export function sampleLoungeWalk(
   path: readonly Vec2[],
   startedAt: number,
   now: number,
   reducedMotion: boolean,
+  durationMs = LOUNGE_WALK_MS,
 ): {
   x: number
   y: number
@@ -327,12 +338,19 @@ export function sampleLoungeWalk(
   walking: boolean
   arrived: boolean
   progress: number
+  // Distance along the path in meters and the speed as a share of the top speed, 0..1.
+  distance: number
+  speed: number
 } {
   const end = path[path.length - 1] ?? { x: 0, z: 0 }
   const start = path[0] ?? end
-  const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, LOUNGE_WALK_MS > 0 ? (now - startedAt) / LOUNGE_WALK_MS : 1))
-  const arrived = progress >= 1
+  const time = reducedMotion ? 1 : Math.min(1, Math.max(0, durationMs > 0 ? (now - startedAt) / durationMs : 1))
+  // Ease in and out: start from a standstill, slow down before stopping.
+  const progress = time * time * (3 - 2 * time)
+  const speed = time >= 1 || reducedMotion ? 0 : Math.min(1, 6 * time * (1 - time) / 1.5)
+  const arrived = time >= 1
   const walking = !arrived && !reducedMotion
+  const distance = pathLength(path) * progress
   const point = arrived || reducedMotion ? end : pointAlongPath(path, progress)
   let yaw = 0
   if (path.length >= 2) {
@@ -351,6 +369,8 @@ export function sampleLoungeWalk(
     walking,
     arrived,
     progress,
+    distance,
+    speed,
   }
 }
 

@@ -42,7 +42,8 @@ import {
   sampleLoungeWalk,
   waitVisual,
 } from "./life"
-import { deriveCharacterPose, deriveTimeOfDayLighting, sampleCharacterFrame } from "./poses"
+import { deriveCharacterPose, deriveTimeOfDayLighting, type CharacterPose } from "./poses"
+import { sampleRig } from "./motion"
 import { SCALE_3D, toWorld } from "./coords"
 
 const now = Date.parse("2026-10-18T12:00:00.000Z")
@@ -246,13 +247,26 @@ describe("office keyboard map", () => {
 describe("office life", () => {
   it("breathes and turns the idle head, and holds still under reduced motion", () => {
     const desk = deriveMemberDesk({ member: members[1]!, runs: [], approvals: [], lanes: [], now })
+    const rig = (pose: CharacterPose, t: number) =>
+      sampleRig(
+        {
+          mode: "seated",
+          pose: pose.pose,
+          wait: null,
+          animated: pose.animated,
+          walkPhase: 0,
+          walkSpeed: 0,
+          carrying: false,
+          cheerAgeMs: null,
+        },
+        t,
+        0,
+      )
     const idle = deriveCharacterPose(desk, { reducedMotion: false })
-    expect(sampleCharacterFrame(idle, 1, 0).headYaw).toBe(0)
-    expect(sampleCharacterFrame(idle, 3.7, 0).headYaw).not.toBe(0)
-    expect(sampleCharacterFrame(idle, 3.7, 0).breath).not.toBe(0)
-    expect(sampleCharacterFrame(idle, 9.5, 0).dozing).toBe(true)
+    expect(rig(idle, 1).breath).not.toBe(0)
+    expect(rig(idle, 0.05).blink).toBeLessThan(1)
     const still = deriveCharacterPose(desk, { reducedMotion: true })
-    expect(sampleCharacterFrame(still, 3.7, 0)).toMatchObject({ headYaw: 0, breath: 0, dozing: false })
+    expect(rig(still, 3.7)).toMatchObject({ headYaw: 0, breath: 0, blink: 1 })
     expect(approvalCardOffsetY(0.4, false, 1)).not.toBe(0)
     expect(approvalCardOffsetY(0.4, true, 1)).toBe(0)
     expect(nextCodeScroll(0.2, 0.5, true)).toBe(0.2)

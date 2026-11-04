@@ -231,6 +231,13 @@ export interface HandoffWalkSample {
   hasPaper: boolean
   strideAngle: number
   bobY: number
+  // Share of the way from sender to target, 0..1, eased at both ends of each leg.
+  travel: number
+}
+
+function easeInOut(t: number): number {
+  const c = clamp01(t)
+  return c * c * (3 - 2 * c)
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -267,6 +274,7 @@ export function sampleHandoffWalk(
       hasPaper: progress <= 0.52,
       strideAngle: 0,
       bobY: 0,
+      travel: progress < 0.5 ? 0.5 : 0,
     }
   }
 
@@ -280,7 +288,7 @@ export function sampleHandoffWalk(
     yaw = outYaw
   } else if (progress < 0.46) {
     phase = "walk_out"
-    travelT = clamp01((progress - 0.1) / 0.36)
+    travelT = easeInOut((progress - 0.1) / 0.36)
     yaw = outYaw
   } else if (progress < 0.56) {
     phase = "deliver"
@@ -288,7 +296,7 @@ export function sampleHandoffWalk(
     yaw = outYaw
   } else if (progress < 0.92) {
     phase = "walk_back"
-    travelT = 1 - clamp01((progress - 0.56) / 0.36)
+    travelT = 1 - easeInOut((progress - 0.56) / 0.36)
     yaw = backYaw
   } else {
     phase = "sit"
@@ -311,6 +319,7 @@ export function sampleHandoffWalk(
     hasPaper: progress <= 0.52,
     strideAngle,
     bobY,
+    travel: travelT,
   }
 }
 

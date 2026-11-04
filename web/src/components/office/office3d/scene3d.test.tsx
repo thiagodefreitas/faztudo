@@ -21,11 +21,30 @@ import {
   type Office3DSceneProps,
   pruneAnimationQueue,
   SCENE_PALETTES,
-  sampleCharacterFrame,
   sampleHandoffWalk,
   sampleMergePop,
   toWorld,
 } from "./scene3d"
+import { sampleRig } from "./motion"
+import type { CharacterPose } from "./poses"
+
+// The rig's target pose for a seated sitter at t seconds, seed 0.
+function rigAt(pose: CharacterPose, t: number) {
+  return sampleRig(
+    {
+      mode: "seated",
+      pose: pose.pose,
+      wait: null,
+      animated: pose.animated,
+      walkPhase: 0,
+      walkSpeed: 0,
+      carrying: false,
+      cheerAgeMs: null,
+    },
+    t,
+    0,
+  )
+}
 
 // jsdom has no WebGL: keep the scene shell and its keyboard handling, drop the canvas.
 vi.mock("@react-three/fiber", async (importOriginal) => ({
@@ -235,8 +254,9 @@ describe("Office3DScene", () => {
     })
     const workingStatic = deriveCharacterPose(workingDesk, { reducedMotion: true })
     expect(workingStatic.animated).toBe(false)
-    expect(sampleCharacterFrame(workingStatic, 2.5)).toMatchObject({ leftHandOffsetY: 0, rightHandOffsetY: 0 })
-    expect(sampleCharacterFrame(workingPose, 2.5).leftHandOffsetY).not.toBe(0)
+    // Typing hands move while working and hold still under reduced motion.
+    expect(rigAt(workingStatic, 2.5).armLX).toBe(rigAt(workingStatic, 2.53).armLX)
+    expect(rigAt(workingPose, 2.5).armLX).not.toBe(rigAt(workingPose, 2.53).armLX)
 
     // 2. Queued -> sitting upright + clock on monitor
     const queuedRun: Run = { ...workingRun, id: "r-q", state: "queued" }
@@ -315,10 +335,11 @@ describe("Office3DScene", () => {
     const idleDesk = deriveMemberDesk({ member: claude, runs: [], approvals: [], lanes: [baseLane], now })
     const idlePose = deriveCharacterPose(idleDesk, { reducedMotion: false })
     expect(idlePose).toMatchObject({ pose: "idle", seated: true, canDoze: true, animated: true })
-    expect(sampleCharacterFrame(idlePose, 9.5, 0).dozing).toBe(true)
+    // An idle sitter blinks now and then; under reduced motion the eyes stay open.
+    expect(rigAt(idlePose, 0.05).blink).toBeLessThan(1)
     const idleReduced = deriveCharacterPose(idleDesk, { reducedMotion: true })
     expect(idleReduced).toMatchObject({ pose: "idle", canDoze: false, animated: false })
-    expect(sampleCharacterFrame(idleReduced, 9.5, 0).dozing).toBe(false)
+    expect(rigAt(idleReduced, 0.05).blink).toBe(1)
 
     // 7. Out of quota -> empty chair with "back at <reset time>" note when known
     const exhaustedLane: Lane = {

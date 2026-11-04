@@ -1,6 +1,6 @@
 import { OrbitControls } from "@react-three/drei"
-import { useFrame } from "@react-three/fiber"
-import { useMemo, useRef, type RefObject } from "react"
+import { useFrame, useThree } from "@react-three/fiber"
+import { useEffect, useMemo, useRef, type RefObject } from "react"
 import { Vector3 } from "three"
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib"
 import {
@@ -14,6 +14,9 @@ import {
   type OrbitDelta,
 } from "./camera"
 import { layoutNameLabels, type NameLabelBox, type NameLabelPlacement } from "./labels"
+
+// A short glide for one orbit or zoom key press.
+const ORBIT_GLIDE_MS = 220
 
 function readPose(controls: OrbitControlsImpl): CameraPose {
   const position = controls.object.position
@@ -48,24 +51,40 @@ export function CameraRig({
   onMovingChange: (moving: boolean) => void
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null)
-  const glideRef = useRef<{ from: CameraPose; to: CameraPose; start: number; dur: number } | null>(null)
+  const glideRef = useRef<{ from: CameraPose; to: CameraPose; start: number; dur: number; quiet?: boolean } | null>(null)
   const introDone = useRef(false)
   const moveSeen = useRef(0)
+  const invalidate = useThree((state) => state.invalidate)
 
-  useFrame(() => {
+  // A new destination or an orbit key changes no three object, so nothing else would ask
+  // for a frame in demand mode: ask here, and the glide keeps asking until it lands.
+  useEffect(() => {
+    invalidate()
+  }, [moveToken, orbitNonce, invalidate])
+
+  useFrame((state) => {
     const controls = controlsRef.current
     const delta = orbitDeltaRef.current
     if (!controls || !delta || orbitNonce < 0) return
     if (delta.yaw !== 0 || delta.pitch !== 0 || delta.radiusDelta !== 0) {
-      const next = applyCameraOrbit(readPose(controls), delta)
+      // Orbit keys glide a short way instead of jumping; repeated presses add up from
+      // where the last glide was going.
+      const base = glideRef.current?.quiet ? glideRef.current.to : readPose(controls)
+      const next = applyCameraOrbit(base, delta)
       delta.yaw = 0
       delta.pitch = 0
       delta.radiusDelta = 0
-      glideRef.current = null
       introDone.current = true
       moveSeen.current = moveToken
-      writePose(controls, next)
-      onMovingChange(false)
+      if (reducedMotion) {
+        glideRef.current = null
+        writePose(controls, next)
+        onMovingChange(false)
+        return
+      }
+      if (glideRef.current && !glideRef.current.quiet) onMovingChange(false)
+      glideRef.current = { from: readPose(controls), to: next, start: performance.now(), dur: ORBIT_GLIDE_MS, quiet: true }
+      state.invalidate()
       return
     }
     if (!introDone.current) {
@@ -101,10 +120,11 @@ export function CameraRig({
     if (t >= 1) {
       writePose(controls, glide.to)
       glideRef.current = null
-      onMovingChange(false)
+      if (!glide.quiet) onMovingChange(false)
       return
     }
     writePose(controls, sampleCameraGlide(glide.from, glide.to, t))
+    state.invalidate()
   })
 
   return (
