@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/thiagodefreitas/faztudo/internal/domain"
@@ -68,6 +69,9 @@ func (f *fakeTasks) CancelTask(_ context.Context, _ domain.Member, id string) (d
 	t.Status = domain.TaskCancelled
 	return t, err
 }
+func (f *fakeTasks) DismissTask(_ context.Context, _ domain.Member, id string) (domain.Task, error) {
+	return f.GetTask(context.Background(), id)
+}
 
 func TestTasksEndpoints(t *testing.T) {
 	f := newOrgFixture(t)
@@ -124,6 +128,19 @@ func TestTaskUserErrorsAreShown(t *testing.T) {
 		t.Fatalf("message: %q", body.Error.Message)
 	}
 	f.do(t, "POST", "/api/v1/tasks/t1/start", "", 409, &body)
+}
+
+func TestDismissTaskRequiresHumanAtHTTPBoundary(t *testing.T) {
+	f := newOrgFixture(t)
+	f.h.Tasks = &fakeTasks{list: []domain.Task{{ID: "failed", ChannelID: f.team.ID, Status: domain.TaskFailed}}}
+	f.h.actorForRequest = func(*http.Request) (domain.Member, error) { return f.coder, nil }
+	f.do(t, "POST", "/api/v1/tasks/failed/dismiss", "", 403, nil)
+	f.h.actorForRequest = nil
+	var task domain.Task
+	f.do(t, "POST", "/api/v1/tasks/failed/dismiss", "", 200, &task)
+	if task.ID != "failed" {
+		t.Fatalf("wrong task: %+v", task)
+	}
 }
 
 func TestApprovalHookRunsAfterDecision(t *testing.T) {

@@ -12,6 +12,25 @@ function world() {
 }
 
 describe("mock world", () => {
+  it("dismisses a failed run through the mock API and keeps it in history", () => {
+    const { clock, world: mock } = world()
+    const posted = mock.postMessage(IDS.dev, { body: "@reviewer check this branch" })
+    if (!posted.ok) throw new Error("post failed")
+    clock.advance(3000)
+    const runs = mock.getRuns(IDS.dev, "failed")
+    if (!runs.ok) throw new Error("runs unavailable")
+    const failed = runs.data.find((run) => run.trigger_message_id === posted.data.id)
+    if (!failed) throw new Error("failed run missing")
+    const url = new URL(`http://localhost/api/v1/runs/${failed.id}/dismiss`)
+    const first = handleMock(mock, "POST", url)
+    const again = handleMock(mock, "POST", url)
+    expect(first.status).toBe(200)
+    expect(again.body).toEqual(first.body)
+    expect(first.body).toMatchObject({ state: "failed", dismissed_by: mock.getMe().id })
+    const history = mock.getRuns(IDS.dev, "failed")
+    if (!history.ok) throw new Error("runs unavailable")
+    expect(history.data.find((run) => run.id === failed.id)).toMatchObject({ dismissed_at: expect.any(String), state: "failed" })
+  })
   it("keeps computer resets in the mock API", () => {
     const { world: mock } = world()
     const list = new URL("http://localhost/api/v1/computers")

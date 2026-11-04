@@ -1192,6 +1192,31 @@ export class MockWorld {
     return next ? ok(structuredClone(next)) : err(404, "not_found", "run not found")
   }
 
+  dismissRun(id: ID): Result<Run> {
+    const run = this.runs.find((item) => item.id === id)
+    if (!run) return err(404, "not_found", "run not found")
+    if (run.state !== "failed") return err(409, "conflict", "only a failed run can be dismissed")
+    if (!run.dismissed_at) {
+      run.dismissed_at = iso(this.clock.now())
+      run.dismissed_by = this.me.id
+      this.emit("run.updated", run.channel_id, run, `human:${this.me.id}`)
+    }
+    return ok(structuredClone(run))
+  }
+
+  dismissTask(id: ID): Result<Task> {
+    const task = this.tasks.find((item) => item.id === id)
+    if (!task) return err(404, "not_found", "task not found")
+    if (task.status !== "failed") return err(409, "conflict", "only a failed task can be dismissed")
+    if (!task.dismissed_at) {
+      task.dismissed_at = iso(this.clock.now())
+      task.dismissed_by = this.me.id
+      this.emit("task.updated", task.channel_id, task, `human:${this.me.id}`)
+    }
+    for (const runId of task.run_ids) this.dismissRun(runId)
+    return ok(structuredClone(task))
+  }
+
   retryRun(id: ID, body: RetryBody = {}): Result<Run> {
     const run = this.runs.find((item) => item.id === id)
     if (!run) return err(404, "not_found", "run not found")
@@ -1223,6 +1248,8 @@ export class MockWorld {
       diff_stat: undefined,
       ended_at: undefined,
       started_at: undefined,
+      dismissed_at: undefined,
+      dismissed_by: undefined,
     }
     delete restarted.exit_code
     delete restarted.failure_class
@@ -1231,6 +1258,8 @@ export class MockWorld {
     delete restarted.diff_stat
     delete restarted.ended_at
     delete restarted.started_at
+    delete restarted.dismissed_at
+    delete restarted.dismissed_by
     this.replaceRun(restarted)
     this.diffs.delete(id)
     this.outputs.set(id, [])

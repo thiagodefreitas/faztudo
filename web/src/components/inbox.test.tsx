@@ -49,6 +49,7 @@ async function setup(opts: { channels?: Channel[]; lanes?: Lane[]; runs?: Run[];
   client.setQueryData(qk.suggestions, [])
   client.setQueryData(qk.runs, opts.runs ?? [])
   client.setQueryData(qk.approvals, opts.approvals ?? [])
+  client.setQueryData(qk.tasks, [])
   client.setQueryData(qk.messages("c1"), [message("m1", "c1", bob, new Date(Date.now() - 3 * 3600_000).toISOString(), "Notes for the **week**")])
   client.setQueryData(qk.messages("c3"), [message("m3", "c3", bob, new Date(Date.now() - 2 * 3600_000).toISOString(), "Later")])
   const reply = message("m2", "c2", coder, new Date(Date.now() - (opts.lastAt?.c2 ?? 60_000)).toISOString(), "## Done\n\nThe patch is ready")
@@ -111,6 +112,28 @@ describe("InboxPage", () => {
     await userEvent.click(within(needs).getByRole("button", { name: "Retry" }))
     await waitFor(() => expect(within(needs).queryByTestId("needs-failed-run")).not.toBeInTheDocument())
     expect(retry).toHaveBeenCalledWith("failed")
+  })
+
+  it("optimistically dismisses a failed run and restores it when the request fails", async () => {
+    const run: Run = { id: "failed", channel_id: "c1", trigger_message_id: "m1", agent_id: coder.id, lane_id: "claude/default", mode: "write", state: "failed" }
+    let rejectRequest: (error: Error) => void = () => undefined
+    const dismiss = vi.spyOn(api, "dismissRun").mockReturnValue(new Promise((_, reject) => { rejectRequest = reject }))
+    await setup({ runs: [run] })
+    const needs = await screen.findByTestId("home-needs")
+    await userEvent.click(within(needs).getByTestId("dismiss-failed-run-failed"))
+    await waitFor(() => expect(within(needs).queryByTestId("needs-failed-run")).not.toBeInTheDocument())
+    expect(dismiss).toHaveBeenCalledWith("failed")
+    rejectRequest(new Error("Request failed"))
+    await waitFor(() => expect(within(needs).getByTestId("needs-failed-run")).toBeInTheDocument())
+  })
+
+  it("removes a dismissed failure from Needs you after the API succeeds", async () => {
+    const run: Run = { id: "failed", channel_id: "c1", trigger_message_id: "m1", agent_id: coder.id, lane_id: "claude/default", mode: "write", state: "failed" }
+    vi.spyOn(api, "dismissRun").mockResolvedValue({ ...run, dismissed_at: "2026-11-04T12:00:00Z", dismissed_by: ada.id })
+    await setup({ runs: [run] })
+    const needs = await screen.findByTestId("home-needs")
+    await userEvent.click(within(needs).getByTestId("dismiss-failed-run-failed"))
+    await waitFor(() => expect(within(needs).getByText("Nothing waits for you.")).toBeInTheDocument())
   })
 
   it("sorts by last activity and shows previews with an author prefix in channels", async () => {

@@ -247,7 +247,11 @@ function FailedRunRow({ run, agentName, channelName, request }: { run: Run; agen
     setError("")
     try {
       const next = await api.retryRun(run.id)
-      qc.setQueryData<Run[]>(qk.runs, (list = []) => [...list.filter((item) => item.id !== next.id), next])
+      if (next.id) {
+        qc.setQueryData<Run[]>(qk.runs, (list = []) => [...list.filter((item) => item.id !== next.id), next])
+      } else {
+        await qc.invalidateQueries({ queryKey: qk.runs })
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not retry this run.")
     } finally {
@@ -255,9 +259,25 @@ function FailedRunRow({ run, agentName, channelName, request }: { run: Run; agen
     }
   }
 
+  async function dismiss() {
+    setBusy(true)
+    setError("")
+    const previous = qc.getQueryData<Run[]>(qk.runs)
+    qc.setQueryData<Run[]>(qk.runs, (list = []) => list.map((item) => item.id === run.id ? { ...item, dismissed_at: new Date().toISOString() } : item))
+    try {
+      const next = await api.dismissRun(run.id)
+      qc.setQueryData<Run[]>(qk.runs, (list = []) => list.map((item) => item.id === next.id ? next : item))
+    } catch (cause) {
+      qc.setQueryData(qk.runs, previous)
+      setError(cause instanceof Error ? cause.message : "Could not dismiss this run.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <li data-testid="needs-failed-run" className="flex flex-wrap items-center gap-2 px-3 py-3">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 basis-full sm:basis-auto sm:flex-1">
         <p className="text-[13px] font-medium text-danger">{agentName} failed in #{channelName}</p>
         <p className="break-words text-[12px] text-ink">{request}</p>
         <p className="break-words text-[12px] text-muted">{run.failure_reason ?? run.failure_class ?? run.lane_id}</p>
@@ -277,6 +297,17 @@ function FailedRunRow({ run, agentName, channelName, request }: { run: Run; agen
         className="min-h-9 rounded-md bg-danger-soft px-3 text-[12px] font-medium text-danger disabled:opacity-50"
       >
         Retry
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void dismiss()}
+        aria-label={`Dismiss failed run ${agentName} in ${channelName}`}
+        title="Hide from Needs you; the run stays in the log"
+        data-testid={`dismiss-failed-run-${run.id}`}
+        className="min-h-9 rounded-md border border-line px-3 text-[12px] text-muted disabled:opacity-50"
+      >
+        Dismiss
       </button>
       {error && <p role="alert" className="w-full text-[12px] text-danger">{error}</p>}
     </li>

@@ -366,6 +366,7 @@ interface NoticeAction {
 | PATCH | `/api/v1/tasks/{id}` | humans only. Any of `title, body, assignee, lane, mode, scope, checks, acceptance, order`; only a task in Todo can change (400 otherwise) |
 | POST | `/api/v1/tasks/{id}/start` | humans only. Posts the directive in the channel as a message that mentions the assignee, with `Message.task` set, and runs the agent. A failed task can be started again. 409 with the reason when it cannot run now (archived project, unknown lane, lane out of quota, write mode without `repo_path`, already started) and nothing is posted |
 | POST | `/api/v1/tasks/{id}/cancel` | humans only. Drops a Todo task or stops a running one and its runs; 409 when it waits for an approval (decide that instead) or has ended |
+| POST | `/api/v1/tasks/{id}/dismiss` | humans only. Dismiss a failed task and its failed runs from Needs you; returns the failed `Task` with `dismissed_at` and `dismissed_by`. Repeated calls are idempotent; 409 for other states. Emits `task.updated` and `run.updated` for failed runs. No worktree change |
 | POST | `/api/v1/routines/{handle}/run` | start the routine now, on or off; humans only; 202 `{status: "started"}`, or 409 with the reason in `message` when it cannot run now (lane health, no assignment, daily limit, already running) |
 | GET | `/api/v1/channels` | channels the caller can see |
 | POST | `/api/v1/channels` | create `{name, kind?, visibility?, topic?, repo_path?, member_ids?}`; kind defaults to `team`, visibility to `public` |
@@ -388,6 +389,7 @@ interface NoticeAction {
 | GET | `/api/v1/runs/{id}/diff` | unified diff of a write run |
 | POST | `/api/v1/runs/{id}/cancel` | cancel a run |
 | POST | `/api/v1/runs/{id}/retry` | retry `{lane_id?}` on the same or another lane |
+| POST | `/api/v1/runs/{id}/dismiss` | humans only. Dismiss a failed run from Needs you; returns the failed `Run` with `dismissed_at` and `dismissed_by`. Repeated calls are idempotent; 409 for other states. Emits `run.updated`. No cancellation or worktree change |
 | GET | `/api/v1/approvals?state=pending` | approvals |
 | POST | `/api/v1/approvals/{id}/resolve` | `{option, commit_message?, text?}`; humans only. An unknown approval is 404. For a write run, `commit_message` replaces the approval's proposed `commit_message` as the Merge commit message. A merge stores the short id of the new commit in `resolution.note`, which the approvals inbox shows as "Merged as <id>". A Signal draft accepts `send`, `edit_send` with `text`, or `dont_send`; an edit is recorded in `resolution.note` |
 | GET | `/api/v1/suggestions?state=&channel_id=` | scout suggestions, newest first, optionally only `open`, `accepted` or `dismissed` and one channel; humans only (403 for an agent); suggestions in channels the caller cannot see are omitted; 400 for another state |

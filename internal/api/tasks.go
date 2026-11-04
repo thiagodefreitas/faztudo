@@ -20,6 +20,7 @@ type TaskControl interface {
 	UpdateTask(ctx context.Context, by domain.Member, id string, p tasks.Patch) (domain.Task, error)
 	StartTask(ctx context.Context, by domain.Member, id string) (domain.Task, error)
 	CancelTask(ctx context.Context, by domain.Member, id string) (domain.Task, error)
+	DismissTask(ctx context.Context, by domain.Member, id string) (domain.Task, error)
 }
 
 type noTasks struct{}
@@ -38,6 +39,9 @@ func (noTasks) StartTask(context.Context, domain.Member, string) (domain.Task, e
 	return domain.Task{}, store.ErrNotFound
 }
 func (noTasks) CancelTask(context.Context, domain.Member, string) (domain.Task, error) {
+	return domain.Task{}, store.ErrNotFound
+}
+func (noTasks) DismissTask(context.Context, domain.Member, string) (domain.Task, error) {
 	return domain.Task{}, store.ErrNotFound
 }
 
@@ -173,4 +177,15 @@ func (a *API) taskAction(start bool) http.HandlerFunc {
 		}
 		respond(w, 200, t)
 	}
+}
+func (a *API) dismissTask(w http.ResponseWriter, r *http.Request) {
+	if !humanOnly(w, r, "dismiss tasks") {
+		return
+	}
+	t, err := a.Tasks.DismissTask(r.Context(), current(r), r.PathValue("id"))
+	if err != nil {
+		taskFail(w, err, 409, "conflict")
+		return
+	}
+	respond(w, 200, t)
 }
