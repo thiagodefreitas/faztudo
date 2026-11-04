@@ -105,6 +105,8 @@ describe("InboxPage", () => {
     const retry = vi.spyOn(api, "retryRun").mockResolvedValue({ ...run, id: "retry", retry_of: run.id, state: "queued" })
     await setup({ runs: [run] })
     const needs = await screen.findByTestId("home-needs")
+    expect(within(needs).getByText("Coder failed in #general")).toBeInTheDocument()
+    expect(within(needs).getByText("Notes for the week")).toBeInTheDocument()
     expect(within(needs).getByText("Checks failed")).toBeInTheDocument()
     await userEvent.click(within(needs).getByRole("button", { name: "Retry" }))
     await waitFor(() => expect(within(needs).queryByTestId("needs-failed-run")).not.toBeInTheDocument())

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { api } from "../api/client"
 import { catchUpLine, channelActivity, isQuiet } from "../lib/activity"
@@ -84,13 +85,14 @@ export function ActivityStrip({
           ))}
           {activity.waiting.length > 0 && (
             <li>
-              <a
-                href={`/approvals?a=${encodeURIComponent(firstWaiting.id)}`}
+              <Link
+                to="/approvals"
+                search={{ a: firstWaiting.id }}
                 data-testid="activity-approval"
                 className="inline-flex min-h-8 items-center rounded-full border border-warn bg-warn-soft px-3 font-medium text-warn md:min-h-7"
               >
                 {activity.waiting.length} {activity.waiting.length === 1 ? "approval" : "approvals"} waiting for you
-              </a>
+              </Link>
             </li>
           )}
           {activity.trouble.map((lane) => (

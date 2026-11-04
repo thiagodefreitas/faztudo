@@ -8,7 +8,7 @@ import { cx } from "../lib/cx"
 import { directPeer, findDirect, isDirect } from "../lib/direct"
 import { HEALTH_META, summarizeLanes } from "../lib/lane-health"
 import { primaryWindow } from "../lib/lanes"
-import { groupChannels, pendingApprovals, projectCounts } from "../lib/projects"
+import { groupChannels, projectCounts } from "../lib/projects"
 import { THEME_LABEL, nextTheme, useTheme, type ThemePreference } from "../lib/theme"
 import { formatAge } from "../lib/time"
 import { qk } from "../state/keys"
@@ -19,6 +19,7 @@ import { useStreamStatus } from "../state/status"
 import type { Approval, Channel, Lane, LaneHealth, Member, OutputLine, Presence, Project } from "../types"
 import { WORKSPACE_NAME } from "../types"
 import { CreateChannelDialog } from "./channel-dialogs"
+import { useNeedsYou } from "./approvals/needs-you"
 import { CreateProjectDialog } from "./project-dialogs"
 import { TeamIcon } from "./team-icon"
 import { healthDotClass } from "./lane-chip"
@@ -227,7 +228,7 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
   const all = channels.data ?? []
   const rooms = all.filter((channel) => !isDirect(channel))
   const grouped = groupChannels(rooms, org.data?.projects ?? [])
-  const waiting = pendingApprovals(approvals.data ?? [])
+  const { count: needsCount } = useNeedsYou()
   const others = (members.data ?? []).filter((member) => member.id !== meId)
   const people = others.filter((member) => member.kind === "human")
   const agents = others.filter((member) => member.kind === "agent")
@@ -298,14 +299,14 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
       </Link>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <Link
-          to="/approvals"
+          to="/"
           onClick={onNavigate}
-          className={cx(ROW, "mb-2 justify-between", waiting.length > 0 ? "bg-warn-soft font-medium text-warn" : IDLE_ROW)}
+          className={cx(ROW, "mb-2 justify-between", needsCount > 0 ? "bg-warn-soft font-medium text-warn" : IDLE_ROW)}
         >
           <span>Needs you</span>
-          {waiting.length > 0 && (
-            <span className={cx(BADGE, "bg-warn")} aria-label={`${waiting.length} waiting`}>
-              {waiting.length}
+          {needsCount > 0 && (
+            <span className={cx(BADGE, "bg-warn")} aria-label={`${needsCount} waiting`}>
+              {needsCount}
             </span>
           )}
         </Link>

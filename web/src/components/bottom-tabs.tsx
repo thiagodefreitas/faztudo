@@ -1,15 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu"
-import { useQueries } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import type { ReactNode } from "react"
-import { api } from "../api/client"
-import { questionsWaiting } from "../lib/approval-inbox"
 import { cx } from "../lib/cx"
-import { pendingApprovals } from "../lib/projects"
 import { THEME_LABEL, nextTheme, useTheme } from "../lib/theme"
-import { qk } from "../state/keys"
-import { useAllMessages, useApprovals, useChannels, useMembers, useOrg, useRuns } from "../state/queries"
-import type { Message } from "../types"
+import { useNeedsYou } from "./approvals/needs-you"
 import { ThemeIcon } from "./sidebar"
 
 const TAB = "relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 pt-0.5 text-[11px] font-medium transition-colors"
@@ -82,24 +76,7 @@ function Mark({ on }: { on: boolean }) {
 
 export function BottomTabs({ pathname }: { pathname: string }) {
   const theme = useTheme()
-  const approvals = useApprovals()
-  const channels = useChannels()
-  const members = useMembers()
-  const org = useOrg()
-  const runs = useRuns()
-  const channelList = channels.data ?? []
-  const messages = useAllMessages(channelList.map((channel) => channel.id))
-  const withOptions = messages.filter((message) => message.options?.length && !message.thread_id)
-  const threads = useQueries({
-    queries: withOptions.filter((message) => (message.reply_count ?? 0) > 0)
-      .map((message) => ({ queryKey: qk.thread(message.id), queryFn: () => api.thread(message.id) })),
-  })
-  const replies = new Map<string, Message[]>()
-  for (const thread of threads) if (thread.data) replies.set(thread.data.root.id, thread.data.replies)
-  const questions = questionsWaiting(withOptions, replies, channelList, org.data?.projects ?? [], members.data ?? [])
-  const retried = new Set((runs.data ?? []).map((run) => run.retry_of).filter(Boolean))
-  const failed = (runs.data ?? []).filter((run) => run.state === "failed" && !retried.has(run.id))
-  const count = pendingApprovals(approvals.data ?? []).length + questions.length + failed.length
+  const { count } = useNeedsYou()
   const active = tabOf(pathname)
   const tab = (name: "needs" | "chats" | "projects" | "office") => cx(TAB, active === name ? "text-accent" : "text-muted")
   return (

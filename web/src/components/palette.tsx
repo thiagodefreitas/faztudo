@@ -16,6 +16,7 @@ import { useNow } from "../state/now"
 import { useChannels, useLanes, useMe, useMembers } from "../state/queries"
 import type { Approval, Channel, Run } from "../types"
 import { AgentAvatar } from "./agent-avatar"
+import { useNeedsYou } from "./approvals/needs-you"
 import { CreateChannelDialog } from "./channel-dialogs"
 import { healthDotClass } from "./lane-chip"
 import { FAIL_WINDOW_MS } from "./office/state"
@@ -341,7 +342,25 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
   // Read the cache other pages already fill. Opening the palette does not fetch.
   const approvalQuery = useQuery({ queryKey: qk.approvals, queryFn: () => api.approvals(), enabled: false })
   const runQuery = useQuery({ queryKey: qk.runs, queryFn: () => api.runs(), enabled: false })
-  const waiting = needsYouItems(approvalQuery.data ?? [], runQuery.data ?? [], now)
+  const needs = useNeedsYou()
+  const waiting = [
+    ...needs.approvals.filter((approval) => approval.channel_id).map((approval) => ({
+      at: approvalAt(approval, runQuery.data ?? []),
+      label: approval.title || "Approval waiting",
+      channelId: approval.channel_id,
+      approvalId: approval.id,
+    })),
+    ...needs.questions.map(({ message }) => ({
+      at: Date.parse(message.created_at) || Number.MAX_SAFE_INTEGER,
+      label: message.body,
+      channelId: message.channel_id,
+    })),
+    ...needs.failed.map((run) => ({
+      at: failedAt(run) ?? Number.MAX_SAFE_INTEGER,
+      label: run.failure_reason || "A run failed",
+      channelId: run.channel_id,
+    })),
+  ].sort((a, b) => a.at - b.at)
   const pendingCount = (approvalQuery.data ?? []).filter((item) => item.state === "pending").length
 
   function choose(entry: Entry) {
@@ -383,7 +402,7 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
       label: "Next thing that needs you",
       hint: (
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          <PendingCount testId="palette-needs-count" count={waiting.length} noun="waiting" />
+          <PendingCount testId="palette-needs-count" count={needs.count} noun="waiting" />
           <Keys keys={["P"]} />
         </span>
       ),

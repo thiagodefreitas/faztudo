@@ -203,14 +203,14 @@ describe("WorkspaceNav", () => {
     await setup({ approvals: [waiting("a", "pending"), waiting("b", "pending"), waiting("c", "resolved")] })
     const link = await screen.findByRole("link", { name: /Needs you/ })
     expect(within(link).getByLabelText("2 waiting")).toBeInTheDocument()
-    expect(link).toHaveAttribute("href", "/approvals")
+    expect(link).toHaveAttribute("href", "/")
   })
 
   it("keeps a quiet Needs you row without a badge when nothing waits", async () => {
     await setup()
     await screen.findByText("Coder")
     const link = screen.getByRole("link", { name: "Needs you" })
-    expect(link).toHaveAttribute("href", "/approvals")
+    expect(link).toHaveAttribute("href", "/")
     expect(within(link).queryByLabelText(/waiting/)).not.toBeInTheDocument()
   })
 

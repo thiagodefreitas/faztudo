@@ -1,20 +1,21 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { Link, getRouteApi } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
 import { api } from "../../api/client"
 import { approvalSummary, deciderName } from "../../lib/approval"
-import { approvalRows, filterQuestions, filterRows, questionsWaiting, type ApprovalRow } from "../../lib/approval-inbox"
+import { approvalRows, filterQuestions, filterRows, type ApprovalRow } from "../../lib/approval-inbox"
 import { cx } from "../../lib/cx"
 import { plainPreview, relativeTime } from "../../lib/inbox"
 import { qk } from "../../state/keys"
 import { replaceById } from "../../state/merge"
 import { useNow } from "../../state/now"
-import { useAllMessages, useApprovals, useChannels, useMembers, useOrg, useRunDiff, useRuns } from "../../state/queries"
+import { useApprovals, useChannels, useMembers, useOrg, useRunDiff, useRuns } from "../../state/queries"
 import type { Approval, Message, Run } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 import { ApprovalCard } from "../approval-card"
 import { MessageChoices } from "../message-list"
 import { CARD, PageHeader } from "../page-header"
+import { useNeedsYou } from "./needs-you"
 
 const routeApi = getRouteApi("/approvals")
 
@@ -104,8 +105,8 @@ function QuestionRow({ message, channelName, agentName, now }: { message: Messag
  * approval to open, set by a notification.
  */
 export function ApprovalsInbox({ focus, home = false }: { focus?: string | undefined; home?: boolean }) {
-  const qc = useQueryClient()
   const now = useNow()
+  const needs = useNeedsYou()
   const approvals = useApprovals()
   const channels = useChannels()
   const members = useMembers()
@@ -121,30 +122,22 @@ export function ApprovalsInbox({ focus, home = false }: { focus?: string | undef
   const channelList = channels.data ?? []
   const all = approvalRows(approvals.data ?? [], channelList, projects, runs.data ?? [], people)
   const filter = { ...(project ? { project } : {}), ...(agent ? { agent } : {}) }
-  const rows = filterRows(all, filter)
-  const isOpen = (id: string) => toggled.get(id) ?? (id === focus || (home && id === rows[0]?.approval.id))
+  const filteredRows = filterRows(all, filter)
+  const focusedRow = all.find((row) => row.approval.id === focus)
+  const rows = focusedRow && !filteredRows.includes(focusedRow) ? [focusedRow, ...filteredRows] : filteredRows
+  const isOpen = (id: string) => id === focus || (toggled.get(id) ?? (home && id === rows[0]?.approval.id))
 
-  // A question is a message with options and no human answer in its thread.
-  // Threads are only fetched for messages that have replies.
-  const messages = useAllMessages(channelList.map((channel) => channel.id))
-  const withOptions = messages.filter((message) => message.options && message.options.length > 0 && !message.thread_id)
-  const threads = useQueries({
-    queries: withOptions
-      .filter((message) => (message.reply_count ?? 0) > 0)
-      .map((message) => ({ queryKey: qk.thread(message.id), queryFn: () => api.thread(message.id) })),
-  })
-  const replies = new Map<string, Message[]>()
-  for (const thread of threads) if (thread.data) replies.set(thread.data.root.id, thread.data.replies)
-  const questions = filterQuestions(questionsWaiting(withOptions, replies, channelList, projects, people), filter)
+  const questions = filterQuestions(needs.questions, filter)
 
   const agentsHere = people.filter((member) => member.kind === "agent")
-  const total = all.length
-  const nothing = rows.length === 0 && questions.length === 0
-  const checking = approvals.isPending || runs.isPending || channels.isPending ||
-    channelList.some((channel) => qc.getQueryState(qk.messages(channel.id))?.status === "pending") ||
-    threads.some((thread) => thread.isPending)
-  const retried = new Set((runs.data ?? []).map((run) => run.retry_of).filter(Boolean))
-  const failed = home ? (runs.data ?? []).filter((run) => run.state === "failed" && !retried.has(run.id)) : []
+  const total = needs.count
+  const failed = needs.failed.filter((run) => {
+    const channel = channelList.find((item) => item.id === run.channel_id)
+    return (!filter.project || (channel && projects.some((item) => item.handle === filter.project && item.channels.includes(channel.id)))) &&
+      (!filter.agent || run.agent_id === filter.agent)
+  })
+  const nothing = rows.length === 0 && questions.length === 0 && failed.length === 0
+  const checking = needs.checking
 
   function toggle(id: string) {
     setToggled((current) => new Map(current).set(id, !isOpen(id)))
@@ -159,7 +152,7 @@ export function ApprovalsInbox({ focus, home = false }: { focus?: string | undef
         title="Needs you"
         description={
           <span className="tabular-nums">
-            {total} {total === 1 ? "approval" : "approvals"}, {questions.length} {questions.length === 1 ? "question" : "questions"}
+            {needs.approvals.length} {needs.approvals.length === 1 ? "approval" : "approvals"}, {needs.questions.length} {needs.questions.length === 1 ? "question" : "questions"}, {needs.failed.length} failed {needs.failed.length === 1 ? "run" : "runs"}
           </span>
         }
         actions={
@@ -185,10 +178,10 @@ export function ApprovalsInbox({ focus, home = false }: { focus?: string | undef
         />
       )}
       <div className={home ? "" : "min-h-0 flex-1 overflow-y-auto p-4"}>
-        {nothing && failed.length === 0 && checking && (
+        {nothing && checking && (
           <p role="status" className="py-3 text-[13px] text-muted">Checking what needs you...</p>
         )}
-        {nothing && failed.length === 0 && !checking && (
+        {nothing && !checking && (
           home ? (
             <p className="pb-2 text-[13px] text-muted">Nothing waits for you.</p>
           ) : (
@@ -228,7 +221,13 @@ export function ApprovalsInbox({ focus, home = false }: { focus?: string | undef
           <section aria-label="Failed runs needing a decision" className="mt-3">
             <ul className={cx("divide-y divide-line overflow-hidden", CARD)}>
               {failed.map((run) => (
-                <FailedRunRow key={run.id} run={run} />
+                <FailedRunRow
+                  key={run.id}
+                  run={run}
+                  agentName={people.find((item) => item.id === run.agent_id)?.display_name ?? "Agent"}
+                  channelName={channelList.find((item) => item.id === run.channel_id)?.name ?? "unknown"}
+                  request={plainPreview(needs.messages.find((item) => item.id === run.trigger_message_id)?.body.split(/\r?\n/)[0] ?? "") || "Request unavailable"}
+                />
               ))}
             </ul>
           </section>
@@ -238,7 +237,7 @@ export function ApprovalsInbox({ focus, home = false }: { focus?: string | undef
   )
 }
 
-function FailedRunRow({ run }: { run: Run }) {
+function FailedRunRow({ run, agentName, channelName, request }: { run: Run; agentName: string; channelName: string; request: string }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -259,7 +258,8 @@ function FailedRunRow({ run }: { run: Run }) {
   return (
     <li data-testid="needs-failed-run" className="flex flex-wrap items-center gap-2 px-3 py-3">
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-medium text-danger">Run failed</p>
+        <p className="text-[13px] font-medium text-danger">{agentName} failed in #{channelName}</p>
+        <p className="break-words text-[12px] text-ink">{request}</p>
         <p className="break-words text-[12px] text-muted">{run.failure_reason ?? run.failure_class ?? run.lane_id}</p>
       </div>
       <Link

@@ -5,6 +5,7 @@ import { motion } from "motion/react"
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { api } from "../../api/client"
 import { cx } from "../../lib/cx"
+import { plainPreview } from "../../lib/inbox"
 import { displayPct } from "../../lib/lane-format"
 import { primaryWindow } from "../../lib/lanes"
 import type { ThemeChoice } from "../../lib/theme"
@@ -663,9 +664,9 @@ export function DeskDetailPanel({
             </p>
             {pendingApproval && (
               <>
-                <p className="mt-1 text-[13px] font-medium text-ink">{pendingApproval.title}</p>
+                <p className="mt-1 text-[13px] font-medium text-ink">{plainPreview(pendingApproval.title)}</p>
                 {pendingApproval.detail && (
-                  <p className="mt-0.5 text-[12px] text-muted">{pendingApproval.detail}</p>
+                  <p className="mt-0.5 text-[12px] text-muted">{plainPreview(pendingApproval.detail)}</p>
                 )}
                 {pendingApproval.state === "pending" && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
