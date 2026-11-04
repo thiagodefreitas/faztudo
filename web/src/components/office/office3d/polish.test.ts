@@ -62,11 +62,15 @@ function worldAxis(yaw: number, local: [number, number, number]): Vector3 {
 }
 
 describe("office camera", () => {
-  it("pulls the overview back on a narrow canvas", () => {
+  it("pulls the overview back on a narrower canvas, and turns it on a phone held upright", () => {
     const wide = defaultCameraPose(1200, 800, 1.6)
+    const square = defaultCameraPose(1200, 800, 1)
+    expect(poseRadius(square)).toBeGreaterThan(poseRadius(wide))
+    expect(square.target).toEqual(wide.target)
+    // Upright, the camera looks along the room's long side, from its right.
     const phone = defaultCameraPose(1200, 800, 0.55)
-    expect(poseRadius(phone)).toBeGreaterThan(poseRadius(wide))
-    expect(phone.target).toEqual(wide.target)
+    expect(phone.position[0] - phone.target[0]).toBeGreaterThan(0)
+    expect(Math.abs(phone.position[2] - phone.target[2])).toBeLessThan(0.01)
   })
   it("pulls the intro back from the overview and skips it under reduced motion", () => {
     const settled = defaultCameraPose(1200, 800)
@@ -347,6 +351,9 @@ describe("office lounge", () => {
       z: -2,
       w: 2.4,
       d: 1.6,
+      facing: 1,
+      floorW: 12,
+      floorD: 8,
       sofa: { x: -3, y: 0.2, z: -2, w: 1.4, h: 0.38, d: 0.5 },
       table: { x: -3, y: 0.1, z: -1.5, w: 0.7, h: 0.18, d: 0.4 },
       plant: { x: -4, y: 0.3, z: -2.4 },

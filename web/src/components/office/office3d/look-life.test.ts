@@ -30,6 +30,9 @@ const layout: LoungeLayout = {
   z: 2,
   w: 2.4,
   d: 1.6,
+  facing: -1,
+  floorW: 12,
+  floorD: 8,
   sofa: { x: -3, y: 0.2, z: 2.3, w: 1.4, h: 0.38, d: 0.46 },
   table: { x: -3, y: 0.1, z: 1.7, w: 0.78, h: 0.18, d: 0.46 },
   plant: { x: -2, y: 0.28, z: 2.5 },
@@ -153,7 +156,9 @@ describe("office 3D lounge gatherings", () => {
     expect(isGathering(1)).toBe(false)
     expect(isGathering(2)).toBe(true)
     expect(isGathering(4)).toBe(true)
-    expect(isGathering(5)).toBe(false)
+    // Five to eight gather too, in two groups (fit.test.ts).
+    expect(isGathering(5)).toBe(true)
+    expect(isGathering(9)).toBe(false)
     const slots = gatherSlots(["m-c", "m-a", "m-b"], layout)
     expect(slots.size).toBe(3)
     const spots = [...slots.values()]

@@ -9,6 +9,7 @@ import {
   isCheering,
   isContinuousPose,
   lifeSeconds,
+  RIG,
   type RigInput,
   type RigMode,
   type RigTargets,
@@ -75,7 +76,7 @@ const LAMBDA: Record<keyof RigTargets, number> = {
 
 // Heads are drawn a little large for the body, so faces and silhouettes read from
 // across the room.
-const HEAD_SCALE = 1.14
+const HEAD_SCALE = RIG.headScale
 
 // One character: legs, torso, arms and head, about nine meshes sharing module-level
 // geometry and materials. All motion happens in useFrame on refs.
@@ -115,7 +116,7 @@ export function CharacterRig({
   const legL = useRef<Group>(null)
   const legR = useRef<Group>(null)
   const current = useRef<RigTargets | null>(null)
-  const hipBase = seated ? 0 : 0.31
+  const hipBase = seated ? 0 : RIG.standHip
 
   useFrame((state, delta) => {
     const walk = walkRef?.current
@@ -199,14 +200,14 @@ export function CharacterRig({
   return (
     // dispose={null}: the geometry and materials are shared, so unmounting must not free them.
     <group ref={pelvis} position={[0, hipBase, 0]} dispose={null}>
-      <group ref={legL} position={[-0.08, 0, 0]} rotation={[rest.legLX, 0, 0]}>
-        <mesh geometry={GEO.leg} material={legs} position={[0, -0.14, 0]} />
+      <group ref={legL} position={[-RIG.legX, 0, 0]} rotation={[rest.legLX, 0, 0]}>
+        <mesh geometry={GEO.leg} material={legs} position={[0, RIG.legCenterY, 0]} />
       </group>
-      <group ref={legR} position={[0.08, 0, 0]} rotation={[rest.legRX, 0, 0]}>
-        <mesh geometry={GEO.leg} material={legs} position={[0, -0.14, 0]} />
+      <group ref={legR} position={[RIG.legX, 0, 0]} rotation={[rest.legRX, 0, 0]}>
+        <mesh geometry={GEO.leg} material={legs} position={[0, RIG.legCenterY, 0]} />
       </group>
-      <group ref={torso} position={[0, 0.02, 0]} rotation={[rest.lean, 0, 0]}>
-        <mesh geometry={GEO.torso} material={body} position={[0, 0.17, 0]} />
+      <group ref={torso} position={[0, RIG.torsoY, 0]} rotation={[rest.lean, 0, 0]}>
+        <mesh geometry={GEO.torso} material={body} position={[0, RIG.torsoCenterY, 0]} />
         {identity.pinMotif && (
           <mesh
             geometry={GEO.pin}
@@ -215,16 +216,16 @@ export function CharacterRig({
             rotation={[Math.PI / 2, 0, 0]}
           />
         )}
-        <group ref={armL} position={[-0.2, 0.3, 0]} rotation={[rest.armLX, 0, rest.armLZ]}>
-          <mesh geometry={GEO.arm} material={body} position={[0, -0.12, 0]} />
+        <group ref={armL} position={[-RIG.shoulderX, RIG.shoulderY, 0]} rotation={[rest.armLX, 0, rest.armLZ]}>
+          <mesh geometry={GEO.arm} material={body} position={[0, RIG.armCenterY, 0]} />
         </group>
-        <group ref={armR} position={[0.2, 0.3, 0]} rotation={[rest.armRX, 0, rest.armRZ]}>
-          <mesh geometry={GEO.arm} material={body} position={[0, -0.12, 0]} />
+        <group ref={armR} position={[RIG.shoulderX, RIG.shoulderY, 0]} rotation={[rest.armRX, 0, rest.armRZ]}>
+          <mesh geometry={GEO.arm} material={body} position={[0, RIG.armCenterY, 0]} />
           {armExtra}
         </group>
         <group
           ref={head}
-          position={[0, 0.53, 0]}
+          position={[0, RIG.headY, 0]}
           rotation={[rest.headPitch, rest.headYaw, rest.headRoll]}
           scale={HEAD_SCALE}
         >

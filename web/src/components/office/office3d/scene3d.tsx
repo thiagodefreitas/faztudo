@@ -37,19 +37,18 @@ import {
   type OfficeAnimationQueue,
   pruneAnimationQueue,
 } from "./animations"
+import { AwayFigure3D, type AwayMode, type VisitPlan } from "./away-figure"
 import {
   CharacterSeatGroup,
-  DeliveryVisit3D,
+  type IncomingVisit,
   InstancedDeskFurniture,
   LaneMeterStrip3D,
-  RoamingAgent3D,
   seatWorldCoords,
   TaskBoard3D,
   type WaitBubbleState,
-  WalkingHandoffActor3D,
 } from "./character-mesh"
 import { CodeScreenDriver } from "./code-screen"
-import { SCALE_3D, toWorld } from "./coords"
+import { DESK_GEOM, SCALE_3D, toWorld } from "./coords"
 import { cycleDeskIndex, isTypingTarget, mapOfficeKey } from "./input"
 import {
   activeMentionIds,
@@ -74,6 +73,7 @@ import {
   type LoungeSlot,
   RAIN_CLOUD_MS,
   visitTimeline,
+  waitAgeLabel,
   waitAgeText,
   waitBubbleVisible,
   waitVisual,
@@ -345,7 +345,7 @@ function RoomWorld({
   lighting,
   taskNotes,
   laneBars,
-  handoffs,
+  visibleIds,
   mergesByMember,
   selectedId,
   focusedId,
@@ -386,7 +386,8 @@ function RoomWorld({
   lighting: TimeOfDayLighting
   taskNotes: TaskBoardNote[]
   laneBars: LaneMeterBar[]
-  handoffs: HandoffAnimation[]
+  // The desks the legend shows. The others stay mounted, drawn as nothing.
+  visibleIds: ReadonlySet<string>
   mergesByMember: ReadonlyMap<string, MergeAnimation>
   selectedId: string | null
   focusedId: string | null
@@ -498,14 +499,7 @@ function RoomWorld({
   // Each visit's route from the delegate's chair to a spot beside the asker's chair, and
   // its timeline at the delegate's own walking pace.
   const visitPlans = useMemo(() => {
-    const plans: {
-      visit: DeliveryVisit
-      fromSeat: Seat
-      toSeat: Seat
-      path: { x: number; z: number }[]
-      timeline: ReturnType<typeof visitTimeline>
-      asker: { x: number; z: number; scale: number }
-    }[] = []
+    const plans: (VisitPlan & { fromSeat: Seat; toSeat: Seat })[] = []
     for (const visit of visits) {
       const fromSeat = seatsByMember.get(visit.fromId)
       const toSeat = seatsByMember.get(visit.toId)
@@ -515,7 +509,8 @@ function RoomWorld({
       const from = { x: a.x, z: a.z + a.chairOffsetZ }
       const ask = { x: b.x, z: b.z + b.chairOffsetZ }
       const side = Math.sign(from.x - ask.x) || 1
-      const spot = { x: ask.x + side * 0.62 * b.scale, z: ask.z }
+      // Beside the asker's chair, a figure's width clear of the sitter.
+      const spot = { x: ask.x + side * 0.72 * b.scale, z: ask.z }
       const path = loungePath(from, spot, deskRects)
       const speed = WALK_SPEED_M_S * walkSpeedFactor(seedFromId(visit.fromId))
       plans.push({ visit, fromSeat, toSeat, path, timeline: visitTimeline(pathLength(path), speed), asker: { ...ask, scale: b.scale } })
@@ -527,15 +522,24 @@ function RoomWorld({
     [visitPlans, now],
   )
 
-  const walkingIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const h of handoffs) {
-      ids.add(h.fromMemberId)
-    }
-    // Under reduced motion nobody leaves the desk for a visit.
-    if (!reducedMotion) for (const plan of liveVisits) ids.add(plan.visit.fromId)
-    return ids
-  }, [handoffs, liveVisits, reducedMotion])
+  // One visit at a time per delegate and per asker: the latest one wins.
+  const visitByDelegate = useMemo(() => {
+    const map = new Map<string, VisitPlan>()
+    for (const plan of liveVisits) map.set(plan.visit.fromId, plan)
+    return map
+  }, [liveVisits])
+  const visitByAsker = useMemo(() => {
+    const map = new Map<string, IncomingVisit>()
+    for (const plan of liveVisits) map.set(plan.visit.toId, { visit: plan.visit, timeline: plan.timeline })
+    return map
+  }, [liveVisits])
+
+  // Agents out of their chair on a delivery visit. Under reduced motion nobody leaves
+  // the desk for a visit: the asker's desk shows the answer, still.
+  const walkingIds = useMemo(
+    () => new Set<string>(reducedMotion ? [] : liveVisits.map((plan) => plan.visit.fromId)),
+    [liveVisits, reducedMotion],
+  )
 
   // Agents whose failure is fresh enough for the rain cloud.
   const rainByMember = useMemo(() => {
@@ -563,17 +567,27 @@ function RoomWorld({
       return state === "waiting_approval" || state === "failed" || id === selectedId || id === focusedId || id === hoveredId
     }
     const anchors: LabelAnchor[] = seats
-      .filter((seat) => whereaboutsByMember.get(seat.desk.member.id) !== "lounge" && revealed(seat))
+      .filter(
+        (seat) =>
+          visibleIds.has(seat.desk.member.id) &&
+          whereaboutsByMember.get(seat.desk.member.id) !== "lounge" &&
+          revealed(seat),
+      )
       .map((seat) => {
         const coords = seatWorldCoords(seat, width, height)
-        const stacked = seat.desk.state === "waiting_approval" || seat.desk.state === "out_of_quota"
+        // One pill, its bottom edge on the anchor: a wait or a failure makes it wider, a
+        // quota note adds a second line.
+        const wide = seat.desk.state === "waiting_approval" || seat.desk.state === "failed"
+        const tall = seat.desk.state === "out_of_quota" || seat.desk.outOfQuota
+        const halfH = tall ? 24 : 12
         return {
           id: seat.desk.member.id,
           x: coords.x,
           y: DESK_LABEL_Y * coords.scale,
           z: coords.z + coords.chairOffsetZ,
-          halfW: stacked ? 92 : 76,
-          halfH: stacked ? 28 : 14,
+          halfW: wide ? 96 : 64,
+          halfH,
+          liftPx: halfH,
         }
       })
     for (const zone of zones) {
@@ -585,7 +599,8 @@ function RoomWorld({
       anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
     }
     return anchors
-  }, [seats, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId])
+  }, [seats, visibleIds, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId])
+  const visibleSeats = useMemo(() => seats.filter((seat) => visibleIds.has(seat.desk.member.id)), [seats, visibleIds])
 
   return (
     <group>
@@ -718,7 +733,7 @@ function RoomWorld({
 
       {/* Instanced static desk, monitor, and office chair geometry */}
       <InstancedDeskFurniture
-        seats={seats}
+        seats={visibleSeats}
         roomWidth={width}
         roomHeight={height}
         palette={palette}
@@ -800,23 +815,8 @@ function RoomWorld({
         )
       })}
 
-      {/* Results go back by a visit: the delegate walks over with the papers. */}
-      {liveVisits.map((plan) => (
-        <DeliveryVisit3D
-          key={plan.visit.runId}
-          visit={plan.visit}
-          fromDesk={plan.fromSeat.desk}
-          path={plan.path}
-          timeline={plan.timeline}
-          asker={plan.asker}
-          askerName={plan.toSeat.desk.member.display_name.trim() || plan.toSeat.desk.member.handle}
-          delegateName={plan.fromSeat.desk.member.display_name.trim() || plan.fromSeat.desk.member.handle}
-          theme={theme}
-          reducedMotion={reducedMotion}
-        />
-      ))}
-
-      {/* Characters seated at desks */}
+      {/* Characters seated at desks. Every desk stays mounted, hidden ones included, so
+          no label's Html root is ever torn down in the middle of a render. */}
       {seats.map((seat) => {
         const memberId = seat.desk.member.id
         const stage = waitByMember.get(memberId)
@@ -824,6 +824,8 @@ function RoomWorld({
         return (
           <CharacterSeatGroup
             key={memberId}
+            hidden={!visibleIds.has(memberId)}
+            incomingVisit={visitByAsker.get(memberId) ?? null}
             seat={seat}
             roomWidth={width}
             roomHeight={height}
@@ -850,53 +852,46 @@ function RoomWorld({
         )
       })}
 
+      {/* Each agent away from its chair: to and in the lounge, walking back, or out on a
+          delivery visit (results go back by a visit: the delegate walks over with the
+          papers). One per desk, mounted for the life of the desk. */}
       {seats.map((seat) => {
         const memberId = seat.desk.member.id
         const loc = whereaboutsByMember.get(memberId) ?? "desk"
-        const heading = loc === "lounge" ? "lounge" : returning.has(memberId) ? "desk" : null
-        if (!heading) return null
-        const slot = loungeSlots.get(memberId) ?? lounge.slots[0]
-        if (!slot) return null
+        const visit = reducedMotion ? undefined : visitByDelegate.get(memberId)
+        const mode: AwayMode = !visibleIds.has(memberId)
+          ? null
+          : loc === "lounge"
+            ? "lounge"
+            : returning.has(memberId)
+              ? "returning"
+              : visit
+                ? "visit"
+                : null
         const coords = seatWorldCoords(seat, width, height)
+        const slot = mode === "lounge" || mode === "returning" ? (loungeSlots.get(memberId) ?? lounge.slots[0] ?? null) : null
         return (
-          <RoamingAgent3D
-            key={`lounge-${memberId}`}
+          <AwayFigure3D
+            key={`away-${memberId}`}
+            mode={mode}
             identity={deriveCharacterIdentity(seat.desk, theme)}
-            slot={slot}
-            from={{ x: coords.x, z: coords.z + coords.chairOffsetZ }}
-            desks={deskRects}
-            reducedMotion={reducedMotion}
-            label={seat.desk.member.display_name.trim() || seat.desk.member.handle}
             memberId={memberId}
+            label={seat.desk.member.display_name.trim() || seat.desk.member.handle}
+            monogram={seat.desk.monogram}
             stateLabel={seat.desk.stateLabel}
-            onSelect={onSelect}
             desk={seat.desk}
-            cheerAt={cheerByMember.get(memberId) ?? null}
-            heading={heading}
+            onSelect={onSelect}
             selected={selectedId === memberId}
-            onArrived={heading === "desk" ? onArrivedBack : undefined}
+            chair={{ x: coords.x, z: coords.z + coords.chairOffsetZ }}
+            chairYaw={coords.facingYaw}
+            slot={slot}
             walkIn={leaving.has(memberId)}
-            chat={heading === "lounge" && !compact && chat?.speakerId === memberId ? chat : null}
-          />
-        )
-      })}
-
-      {/* Active handoff walkers carrying paper to target desk and back */}
-      {handoffs.map((anim) => {
-        const fromSeat = seatsByMember.get(anim.fromMemberId)
-        const toSeat = seatsByMember.get(anim.toMemberId)
-        if (!fromSeat || !toSeat) return null
-        return (
-          <WalkingHandoffActor3D
-            key={anim.id}
-            anim={anim}
-            fromSeat={fromSeat}
-            toSeat={toSeat}
-            roomWidth={width}
-            roomHeight={height}
-            theme={theme}
+            visit={mode === "visit" ? (visit ?? null) : null}
+            chat={mode === "lounge" && !compact && chat?.speakerId === memberId ? chat : null}
+            cheerAt={cheerByMember.get(memberId) ?? null}
             desks={deskRects}
             reducedMotion={reducedMotion}
+            onArrived={onArrivedBack}
           />
         )
       })}
@@ -1085,18 +1080,27 @@ export function Office3DScene({
     () => placeLounge(room.width * SCALE_3D, room.height * SCALE_3D, deskRects),
     [room.width, room.height, deskRects],
   )
-  // Fit all: the whole room. Home: the desks and the lounge, close, the view on load.
+  // Fit all: the whole room. Home: the desks edge to edge with the lounge's middle, close,
+  // the view on load. On a phone held upright both look along the room's long side.
   const overviewPose = useMemo(() => defaultCameraPose(room.width, room.height, canvasAspect), [room.width, room.height, canvasAspect])
   const homePose = useMemo(() => {
-    const rects = [...deskRects, { x: lounge.x, z: lounge.z, w: lounge.w, d: lounge.d }]
+    if (room.seats.length === 0) return overviewPose
+    // What is drawn of each desk: the desk top's width, from the chair back to the far edge.
+    const g = DESK_GEOM
+    const extents = room.seats.map((seat) => {
+      const c = seatWorldCoords(seat, room.width, room.height)
+      const back = c.z + (g.chairZ + g.backZ - g.backT / 2) * c.scale * c.zSign
+      const far = c.z + (g.offsetZ + g.d / 2) * c.scale * c.zSign
+      return { minX: c.x - (g.w / 2) * c.scale, maxX: c.x + (g.w / 2) * c.scale, minZ: Math.min(back, far), maxZ: Math.max(back, far) }
+    })
     const bounds = {
-      minX: Math.min(...rects.map((r) => r.x - r.w / 2)),
-      maxX: Math.max(...rects.map((r) => r.x + r.w / 2)),
-      minZ: Math.min(...rects.map((r) => r.z - r.d / 2)),
-      maxZ: Math.max(...rects.map((r) => r.z + r.d / 2)),
+      minX: Math.min(...extents.map((e) => e.minX)),
+      maxX: Math.max(...extents.map((e) => e.maxX)),
+      minZ: Math.min(...extents.map((e) => e.minZ)),
+      maxZ: Math.max(...extents.map((e) => e.maxZ)),
     }
-    return homeCameraPose(bounds, overviewPose, canvasAspect)
-  }, [deskRects, lounge, overviewPose, canvasAspect])
+    return homeCameraPose(bounds, overviewPose, canvasAspect, { x: lounge.x, z: lounge.z })
+  }, [room, lounge, overviewPose, canvasAspect])
   const restPose = restView === "fit" ? overviewPose : homePose
   useLayoutEffect(() => {
     const frame = frameRef.current
@@ -1176,8 +1180,8 @@ export function Office3DScene({
   // Two to four in the lounge gather round the table; one alone or a crowd use the sofa.
   const gathering = isGathering(loungeIds.length)
   const loungeSlots = useMemo(
-    () => (gathering ? gatherSlots(loungeIds, lounge) : assignLoungeSlots(loungeIds, lounge)),
-    [gathering, loungeIds, lounge],
+    () => (gathering ? gatherSlots(loungeIds, lounge, deskRects) : assignLoungeSlots(loungeIds, lounge)),
+    [gathering, loungeIds, lounge, deskRects],
   )
   const chat = useMemo(
     () => (gathering && !reducedMotion ? chatTurn(loungeIds, now) : null),
@@ -1191,7 +1195,11 @@ export function Office3DScene({
       const since = waitingSince(desk)
       if (since === undefined) continue
       const age = now - since
-      map.set(desk.member.id, { text: waitAgeText(age), visible: waitBubbleVisible(age, seedFromId(desk.member.id)) })
+      map.set(desk.member.id, {
+        text: waitAgeText(age),
+        age: waitAgeLabel(age),
+        visible: waitBubbleVisible(age, seedFromId(desk.member.id)),
+      })
     }
     return map
   }, [desks, now])
@@ -1269,11 +1277,13 @@ export function Office3DScene({
     (moment) => moment.kind === "celebrate" && now >= moment.at && now - moment.at < 2500,
   )
   // Visits, the rain cloud and lounge walks ask for their own frames while they move
-  // and stop when they are done, so they do not hold the loop open here.
+  // and stop when they are done, so they do not hold the loop open here. A queued
+  // handoff no longer walks (the delivery visit replaced the walker), so only merge pops
+  // count.
   const hasLife =
     !reducedMotion &&
     (hasMotion ||
-      activeQueue.items.length > 0 ||
+      mergesByMember.size > 0 ||
       mentionIds.size > 0 ||
       cameraMoving ||
       freshCelebration ||
@@ -1288,6 +1298,7 @@ export function Office3DScene({
     () => room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)),
     [room.seats, legendActive],
   )
+  const visibleIds = useMemo(() => new Set(visibleSeats.map((seat) => seat.desk.member.id)), [visibleSeats])
 
   const focusDesk = (memberId: string) => {
     setFocusedId(memberId)
@@ -1562,13 +1573,13 @@ export function Office3DScene({
                     height={room.height}
                     zones={room.zones}
                     rug={room.rug}
-                    seats={visibleSeats}
+                    seats={room.seats}
+                    visibleIds={visibleIds}
                     palette={palette}
                     theme={theme}
                     lighting={lighting}
                     taskNotes={taskNotes}
                     laneBars={laneBars}
-                    handoffs={handoffs}
                     mergesByMember={mergesByMember}
                     selectedId={selectedDesk?.member.id ?? null}
                     focusedId={focusedId}

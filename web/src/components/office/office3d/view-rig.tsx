@@ -157,6 +157,9 @@ export interface LabelAnchor {
   // Screen-space half size. A name is one line; approval and quota stacks are taller.
   halfW?: number
   halfH?: number
+  // A label drawn above its anchor (its bottom edge on the anchor) has its center this
+  // many pixels higher on screen.
+  liftPx?: number
 }
 
 export function NameLabelDriver({
@@ -179,7 +182,7 @@ export function NameLabelDriver({
       return {
         id: anchor.id,
         x: (scratch.ndc.x * 0.5 + 0.5) * size.width,
-        y: (-scratch.ndc.y * 0.5 + 0.5) * size.height,
+        y: (-scratch.ndc.y * 0.5 + 0.5) * size.height - (anchor.liftPx ?? 0),
         halfW: anchor.halfW ?? (anchor.yield ? 40 : 52),
         halfH: anchor.halfH ?? (anchor.yield ? 11 : 14),
         depth,

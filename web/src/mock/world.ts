@@ -65,6 +65,17 @@ interface Subscriber {
 const TERMINAL = new Set<RunState>(["done", "failed", "cancelled"])
 const REPO_ERROR = "repo_path is not a git work tree"
 
+// The showcase's scripted handoffs: the first soon after start, then every two minutes,
+// each delegate working for a few seconds.
+export const SHOWCASE_HANDOFF_FIRST_MS = 20_000
+export const SHOWCASE_HANDOFF_EVERY_MS = 120_000
+export const SHOWCASE_HANDOFF_WORK_MS = 12_000
+const SHOWCASE_HANDOFF_TITLES = [
+  "check the empty state copy",
+  "look over the lane meter colors",
+  "tidy the release checklist",
+] as const
+
 // The mock has no filesystem: an absolute path counts as a git work tree
 // unless it ends in "not-a-repo".
 function isMockGitPath(path: string): boolean {
@@ -526,6 +537,69 @@ export class MockWorld {
       task("Add day dividers to the chat", "coder", "done", 3),
       task("Show lane history on the dashboard", "coder", "todo", 4),
     ]
+    // Every couple of minutes one agent hands a small job to another and the delegate
+    // finishes it, so the office can show the delegate walking over with the result.
+    const coder = this.members.find((member) => member.id === IDS.coder)
+    const codex = added.find((member) => member.handle === "codex")
+    const opencode = added.find((member) => member.handle === "opencode")
+    const pairs: Array<[Member, Member]> = []
+    if (coder && opencode) pairs.push([coder, opencode])
+    if (architect && codex) pairs.push([architect, codex])
+    this.scriptHandoffs(pairs, SHOWCASE_HANDOFF_FIRST_MS, SHOWCASE_HANDOFF_EVERY_MS)
+  }
+
+  private scriptHandoffs(pairs: ReadonlyArray<[Member, Member]>, firstMs: number, everyMs: number): void {
+    if (pairs.length === 0) return
+    let turn = 0
+    const step = () => {
+      const pair = pairs[turn % pairs.length]
+      turn += 1
+      if (pair) this.handOff(pair[0], pair[1], SHOWCASE_HANDOFF_TITLES[turn % SHOWCASE_HANDOFF_TITLES.length] ?? "a small fix")
+      this.clock.schedule(step, everyMs)
+    }
+    this.clock.schedule(step, firstMs)
+  }
+
+  // A delegated read run: the asker posts the handoff, the delegate works for a few
+  // seconds and finishes. Skipped while the delegate is still busy with another run.
+  private handOff(asker: Member, delegate: Member, title: string): void {
+    if (this.runs.some((run) => run.agent_id === delegate.id && !terminal(run.state))) return
+    const now = this.clock.now()
+    const requestId = ulid(now)
+    const message: Message = {
+      id: ulid(now),
+      channel_id: IDS.dev,
+      author_id: asker.id,
+      body: `@${delegate.handle} ${title}`,
+      mentions: [delegate.id],
+      handoff: { request_id: requestId, from: asker.handle, to: delegate.handle, depth: 1 },
+      created_at: iso(now),
+    }
+    this.insertMessage(message)
+    this.emit(
+      "handoff.created",
+      IDS.dev,
+      { request_id: requestId, from: asker.handle, to: delegate.handle, depth: 1, message_id: message.id },
+      `agent:${asker.id}`,
+    )
+    const laneId = delegate.agent?.lanes[0] ?? "unknown"
+    const run: Run = {
+      id: ulid(now),
+      channel_id: IDS.dev,
+      trigger_message_id: message.id,
+      handoff: true,
+      agent_id: delegate.id,
+      lane_id: laneId,
+      mode: "read",
+      state: "running",
+      started_at: iso(now),
+    }
+    this.insertRun(run)
+    this.acquire(laneId)
+    this.later(run.id, 1500, () => this.appendOutput(run.id, "stdout", "reading the channel\n"))
+    this.later(run.id, SHOWCASE_HANDOFF_WORK_MS, () =>
+      this.settle(run.id, { state: "done", exit_code: 0, verification: { ok: true, detail: "checked" } }),
+    )
   }
 
   getTasks(channelId?: string, project?: string): Task[] {

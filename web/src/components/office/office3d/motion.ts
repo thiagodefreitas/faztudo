@@ -93,9 +93,38 @@ export interface RigInput {
   cheerAgeMs: number | null
 }
 
+// The character's proportions in its own units; the scene draws it FIGURE_SCALE times
+// the furniture scale. rig.tsx and materials.ts build the figure from these, and the
+// seating tests check them against the desk.
+export const RIG = {
+  // Standing pelvis height above the feet.
+  standHip: 0.31,
+  // The torso group sits on the pelvis; the box's center is above the group origin.
+  torsoY: 0.02,
+  torsoCenterY: 0.17,
+  torsoW: 0.32,
+  torsoH: 0.34,
+  torsoD: 0.24,
+  // Shoulders on the torso group; the arm capsule hangs from the shoulder.
+  shoulderX: 0.2,
+  shoulderY: 0.3,
+  armRadius: 0.04,
+  armLength: 0.17,
+  armCenterY: -0.12,
+  // Hips on the pelvis; the leg capsule hangs from the hip.
+  legX: 0.08,
+  legRadius: 0.045,
+  legLength: 0.19,
+  legCenterY: -0.14,
+  // The head on the torso group, drawn a little large; the roundest head's radius.
+  headY: 0.53,
+  headScale: 1.14,
+  headRadius: 0.18,
+} as const
+
 // Arm rotation about x: 0 hangs down, negative swings forward and up.
 const ARM_LAP = -0.55
-const ARM_DESK = -1.2
+export const ARM_DESK = -1.2
 const ARM_UP = -2.8
 const LEG_SEATED = -1.45
 
@@ -159,8 +188,9 @@ function statePose(input: RigInput, base: RigTargets): RigTargets {
       }
       break
     case "failed":
-      out.lean = 0.38
-      out.headPitch = 0.46
+      // Slumped forward, the chest short of the desk edge, the head hanging.
+      out.lean = 0.26
+      out.headPitch = 0.56
       out.headYaw = -0.08
       out.armLX = -0.18
       out.armRX = -0.18

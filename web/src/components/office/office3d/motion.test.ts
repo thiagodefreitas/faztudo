@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import { sampleHandoffWalk, type HandoffAnimation } from "./animations"
 import { LOUNGE_WALK_MAX_MS, LOUNGE_WALK_MS, sampleLoungeWalk, walkDurationMs } from "./life"
 import {
   CHEER_HOLD_MS,
@@ -73,8 +72,9 @@ describe("office 3D motion", () => {
     expect(still.armRX).toBeLessThan(-2.2)
     expect(still).toEqual(sampleRig(seated({ pose: "waiting_approval", animated: false }), 7, 5))
     const failed = sampleRig(seated({ pose: "failed", animated: false }), 2, 5)
-    expect(failed.lean).toBeGreaterThan(0.3)
-    expect(failed.headPitch).toBeGreaterThan(0.3)
+    // Slumped, but the chest stays behind the desk edge (fit.test.ts): the head hangs more.
+    expect(failed.lean).toBeGreaterThan(0.2)
+    expect(failed.headPitch).toBeGreaterThan(0.45)
   })
 
   it("dozes with the head down at the last wait stage and keeps the hand up when restless", () => {
@@ -160,25 +160,5 @@ describe("office 3D motion", () => {
     expect(mid.speed).toBeCloseTo(1)
     expect(early.distance).toBeLessThan(4 * 0.05)
     expect(sampleLoungeWalk(path, 0, duration, false, duration)).toMatchObject({ arrived: true, speed: 0 })
-  })
-
-  it("eases the handoff walk at each end of a leg", () => {
-    const anim: HandoffAnimation = {
-      id: "a",
-      kind: "handoff",
-      dedupeKey: "k",
-      fromMemberId: "m-a",
-      toMemberId: "m-b",
-      fromHandle: "a",
-      toHandle: "b",
-      startedAt: 0,
-      endsAt: 2600,
-      durationMs: 2600,
-    }
-    const justLeft = sampleHandoffWalk(anim, [0, 0, 0], [4, 0, 0], 2600 * 0.12, false)
-    const halfway = sampleHandoffWalk(anim, [0, 0, 0], [4, 0, 0], 2600 * 0.28, false)
-    expect(justLeft.travel).toBeLessThan(0.05)
-    expect(halfway.travel).toBeCloseTo(0.5, 1)
-    expect(sampleHandoffWalk(anim, [0, 0, 0], [4, 0, 0], 2600 * 0.5, false).travel).toBe(1)
   })
 })

@@ -2,15 +2,21 @@ import { mentionHandles } from "../../../lib/mentions"
 import type { ID, Member, Run, StreamEvent } from "../../../types"
 import type { WaitStage } from "../life"
 import { resolveMemberByRef } from "./animations"
-import { cheerRise, hash01, smoothstep } from "./motion"
+import { cheerRise, hash01, RIG, smoothstep } from "./motion"
 
 // Figures are drawn this much larger than the desk furniture's own scale, so heads
 // and hands read on a laptop screen instead of being a few pixels tall.
 export const FIGURE_SCALE = 1.3
 
-// Height of a desk's name chip above the floor, per unit of seat scale. It clears the
-// head of the larger seated figure.
-export const DESK_LABEL_Y = 1.62
+// Height of the bottom edge of a desk's pill above the floor, per unit of seat scale. The
+// pill grows upward from here, clear of the seated head (top near 1.34), its antenna and
+// the hourglass over it (top near 1.82).
+export const DESK_LABEL_Y = 1.9
+
+// Height of the hourglass over a waiting head, in the head's own units, and of the rain
+// cloud over a failed sitter, in the seated figure's units.
+export const HOURGLASS_HEAD_Y = 0.42
+export const RAIN_CLOUD_Y = 0.95
 
 export const MENTION_PULSE_MS = 60_000
 
@@ -124,11 +130,23 @@ export interface LoungeLayout {
   z: number
   w: number
   d: number
+  // The way the sofa's sitters face along z: +1 or -1, toward the low table.
+  facing: number
+  // The room's floor, for keeping gathering spots inside the walls.
+  floorW: number
+  floorD: number
   sofa: LoungeBox
   table: LoungeBox
   plant: { x: number; y: number; z: number }
   slots: LoungeSlot[]
 }
+
+// The room a standing or seated figure takes, at FIGURE_SCALE: half its shoulder width
+// with the arms, and half its depth. Spots further apart than twice the width never touch.
+export const FIGURE_HALF_W = (RIG.shoulderX + RIG.armRadius) * FIGURE_SCALE + 0.02
+export const FIGURE_HALF_D = (RIG.torsoD / 2) * FIGURE_SCALE + 0.02
+// The sofa's arms are this wide, outside its seat.
+export const SOFA_ARM_W = 0.1
 
 export interface WaitVisual {
   tapping: boolean
@@ -164,31 +182,56 @@ function minDeskClearance(rect: WorldRect, desks: readonly WorldRect[]): number 
   return best
 }
 
+// How many figures fit side by side on a sofa this wide, between its arms.
+export function sofaSeatCount(sofaW: number): number {
+  return Math.max(1, Math.min(3, Math.floor(sofaW / (FIGURE_HALF_W * 2 + 0.04))))
+}
+
+// The seat spots on the sofa, spread evenly between the arms, the pelvis on the cushion
+// and a little forward of the sofa's center so the back clears the backrest.
+function sofaSeats(sofa: LoungeBox, yaw: number, fz: number): LoungeSlot[] {
+  const count = sofaSeatCount(sofa.w)
+  const pitch = sofa.w / count
+  const seats: LoungeSlot[] = []
+  for (let i = 0; i < count; i += 1) {
+    seats.push({
+      id: `sit-${i}`,
+      x: sofa.x - sofa.w / 2 + pitch * (i + 0.5),
+      y: sofa.y + sofa.h / 2 + 0.01,
+      z: sofa.z + fz * 0.05,
+      seated: true,
+      yaw,
+    })
+  }
+  return seats
+}
+
 // The sofa runs along world x; fz is the way the sitters face (+1 toward +z, -1 toward -z).
-// Six distinct spots: three on the sofa, three standing around the low table, so five or six
-// agents never share a place. Order matters: the first spots are the most spread out.
+// Six distinct spots: on the sofa as many as fit, the rest standing around the low table,
+// so five or six agents never share a place. Order matters: the first spots are the most
+// spread out.
 function loungeSlots(sofa: LoungeBox, table: LoungeBox, yaw: number): LoungeSlot[] {
   const fz = Math.cos(yaw) >= 0 ? 1 : -1
-  const gap = Math.min(0.5, sofa.w / 3)
-  const seat = (id: string, dx: number): LoungeSlot => ({
-    id,
-    x: sofa.x + dx,
-    y: 0.34,
-    z: sofa.z + fz * 0.04,
-    seated: true,
-    yaw,
-  })
+  const seats = sofaSeats(sofa, yaw, fz)
   const stand = (id: string, x: number, z: number): LoungeSlot => ({ id, x, y: 0, z, seated: false, yaw })
-  const end = table.w / 2 + 0.3
-  const front = table.z + fz * 0.6
-  return [
-    seat("sit-0", -gap),
-    seat("sit-1", gap),
+  // Beside the table's ends and in front of it, a figure's width clear of its edges.
+  const end = table.w / 2 + FIGURE_HALF_W + 0.06
+  const front = table.z + fz * (table.d / 2 + FIGURE_HALF_D + 0.3)
+  const standing = [
     stand("stand-0", table.x - 0.42, front),
-    stand("stand-1", table.x + end, table.z + fz * 0.05),
-    seat("sit-2", 0),
+    stand("stand-1", table.x + end, table.z),
     stand("stand-2", table.x + 0.42, front),
+    stand("stand-3", table.x - end, table.z),
   ]
+  const slots: LoungeSlot[] = []
+  // Alternate: a seat, a spot by the table, a seat, ... then whatever is left.
+  while (slots.length < 6 && (seats.length > 0 || standing.length > 0)) {
+    const seat = seats.shift()
+    if (seat) slots.push(seat)
+    const spot = standing.shift()
+    if (spot && slots.length < 6) slots.push(spot)
+  }
+  return slots
 }
 
 export function placeLounge(floorW: number, floorD: number, desks: readonly WorldRect[]): LoungeLayout {
@@ -250,6 +293,9 @@ export function placeLounge(floorW: number, floorD: number, desks: readonly Worl
     z: chosen.z,
     w,
     d,
+    facing: Math.cos(chosen.yaw) >= 0 ? 1 : -1,
+    floorW,
+    floorD,
     sofa,
     table,
     plant,
@@ -321,6 +367,21 @@ export function pointAlongPath(path: readonly Vec2[], t: number): Vec2 {
     remain -= seg
   }
   return path[path.length - 1]!
+}
+
+// Where a walk to a new destination starts. A figure already out walks from where it
+// stands, so a new lounge spot (the headcount changed) is a short step across the lounge,
+// never a jump back to the desk. A figure coming out starts at its chair, or at its lounge
+// spot when it is walking back, or is simply in place when the page opens on it in the
+// lounge (placed: no walk at all).
+export function walkOrigin(
+  out: boolean,
+  goal: { mode: "lounge" | "returning"; walkIn: boolean; start: Vec2; end: Vec2 },
+  here: Vec2,
+): { from: Vec2; placed: boolean } {
+  if (out) return { from: here, placed: false }
+  if (goal.mode === "lounge" && !goal.walkIn) return { from: goal.end, placed: true }
+  return { from: goal.start, placed: false }
 }
 
 // The longest a lounge walk may take; the scene uses it as the upper bound for how long
@@ -541,13 +602,18 @@ export function waitBubbleVisible(ageMs: number, seed: number): boolean {
   return local >= WAIT_BUBBLE_EVERY_MS - WAIT_BUBBLE_SHOW_MS
 }
 
-export function waitAgeText(ageMs: number): string {
+// How long a wait has lasted, as the desk pill shows it: "6 min", "2 h 5 min".
+export function waitAgeLabel(ageMs: number): string {
   const minutes = Math.floor(Math.max(0, ageMs) / 60_000)
-  if (minutes < 1) return "waiting under a minute"
-  if (minutes < 60) return `waiting ${minutes} min`
+  if (minutes < 1) return "under a minute"
+  if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
-  return rest === 0 ? `waiting ${hours} h` : `waiting ${hours} h ${rest} min`
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`
+}
+
+export function waitAgeText(ageMs: number): string {
+  return `waiting ${waitAgeLabel(ageMs)}`
 }
 
 // ---------------------------------------------------------------------------------
@@ -648,40 +714,108 @@ export function sampleVisit(timeline: VisitTimeline, ageMs: number): VisitSample
 }
 
 // ---------------------------------------------------------------------------------
-// Lounge gatherings. Two to four idle agents in the lounge stand around the low table
-// facing each other, and take turns saying one short line.
+// Lounge gatherings. Two to eight idle agents in the lounge stand together facing each
+// other and take turns saying one short line. Up to four stand round the low table; a
+// bigger crowd splits into two small groups, one round the table and one a step out on
+// the open side (or beside it, when a desk is in the way).
 
 export const GATHER_MIN = 2
-export const GATHER_MAX = 4
+export const GATHER_MAX = 8
+// The most who stand in one group.
+export const GROUP_MAX = 4
 
 export function isGathering(count: number): boolean {
   return count >= GATHER_MIN && count <= GATHER_MAX
 }
 
-// Spots on the open side of the table (away from the sofa), each facing the table.
-export function gatherSlots(memberIds: readonly string[], layout: LoungeLayout): Map<string, LoungeSlot> {
+// Splits a gathering into groups of at most GROUP_MAX: one group up to four, two above.
+export function gatherGroups(memberIds: readonly string[]): string[][] {
   const ids = [...memberIds].sort()
-  const slots = new Map<string, LoungeSlot>()
+  if (ids.length <= GROUP_MAX) return [ids]
+  const first = Math.ceil(ids.length / 2)
+  return [ids.slice(0, first), ids.slice(first)]
+}
+
+// Spots on an arc of the given radius round a center, on the side `open` points to (the
+// open side of the table, away from the sofa), each facing the center.
+function arcSpots(
+  ids: readonly string[],
+  center: Vec2,
+  radius: number,
+  open: number,
+  spread: number,
+  prefix: string,
+): [string, LoungeSlot][] {
   const n = ids.length
-  if (n === 0) return slots
-  const cx = layout.table.x
-  const cz = layout.table.z
-  // The sofa is behind the table; the open side points from the sofa through the table.
-  const open = Math.sign(cz - layout.sofa.z) || 1
-  const radius = Math.max(layout.table.w, layout.table.d) / 2 + 0.34
-  // Spread the figures over the open side, wider for more people.
-  const spread = n <= 1 ? 0 : Math.min(Math.PI * 0.95, Math.PI * 0.42 * (n - 1))
-  ids.forEach((id, i) => {
+  return ids.map((id, i): [string, LoungeSlot] => {
     const a = n <= 1 ? 0 : -spread / 2 + (spread * i) / (n - 1)
-    const x = cx + Math.sin(a) * radius
-    const z = cz + open * Math.cos(a) * radius
+    const x = center.x + Math.sin(a) * radius
+    const z = center.z + open * Math.cos(a) * radius
+    return [id, { id: `${prefix}-${i}`, x, y: 0, z, seated: false, yaw: Math.atan2(center.x - x, center.z - z) }]
+  })
+}
+
+// The radius at which n figures, facing in round a full circle, keep a figure's width apart.
+function ringRadius(n: number): number {
+  const chord = FIGURE_HALF_W * 2 + 0.06
+  if (n <= 1) return 0
+  return Math.max(0.42, chord / (2 * Math.sin(Math.PI / n)))
+}
+
+function ringClear(center: Vec2, radius: number, layout: LoungeLayout, desks: readonly WorldRect[]): boolean {
+  const size = (radius + FIGURE_HALF_W) * 2
+  const box = { x: center.x, z: center.z, w: size, d: size }
+  if (Math.abs(center.x) + size / 2 > layout.floorW / 2 - 0.2) return false
+  if (Math.abs(center.z) + size / 2 > layout.floorD / 2 - 0.2) return false
+  const table = { x: layout.table.x, z: layout.table.z, w: layout.table.w, d: layout.table.d }
+  const sofa = { x: layout.sofa.x, z: layout.sofa.z, w: layout.sofa.w + SOFA_ARM_W * 2, d: layout.sofa.d }
+  if (rectsOverlap(box, table, 0.04) || rectsOverlap(box, sofa, 0.04)) return false
+  return !desks.some((desk) => rectsOverlap(box, desk, 0.1))
+}
+
+// Spots for a gathering, each facing the group it belongs to.
+export function gatherSlots(
+  memberIds: readonly string[],
+  layout: LoungeLayout,
+  desks: readonly WorldRect[] = [],
+): Map<string, LoungeSlot> {
+  const slots = new Map<string, LoungeSlot>()
+  if (memberIds.length === 0) return slots
+  const [front, second] = gatherGroups(memberIds)
+  const table: Vec2 = { x: layout.table.x, z: layout.table.z }
+  // The sofa is behind the table; the open side points from the sofa through the table.
+  const open = Math.sign(table.z - layout.sofa.z) || 1
+  // Round the table: a figure's depth clear of its corners, spread over the open side,
+  // wider for more people but never round to the sofa.
+  const n = front?.length ?? 0
+  const radius = Math.hypot(layout.table.w, layout.table.d) / 2 + FIGURE_HALF_D + 0.12
+  const spread = n <= 1 ? 0 : Math.min(Math.PI * 0.95, Math.PI * 0.42 * (n - 1))
+  for (const [id, slot] of arcSpots(front ?? [], table, radius, open, spread, "gather")) slots.set(id, slot)
+  if (!second || second.length === 0) return slots
+  // The second group: a small ring of its own, a step out from the first.
+  const ring = ringRadius(second.length)
+  // Far enough that the nearest figures of the two groups are a figure's width apart.
+  const step = radius + FIGURE_HALF_W * 2 + ring + 0.06
+  const side = step
+  const candidates: Vec2[] = [
+    { x: table.x, z: table.z + open * step },
+    { x: table.x + side, z: table.z + open * (radius * 0.6) },
+    { x: table.x - side, z: table.z + open * (radius * 0.6) },
+    { x: table.x + side * 0.8, z: table.z + open * step },
+    { x: table.x - side * 0.8, z: table.z + open * step },
+  ]
+  const center = candidates.find((spot) => ringClear(spot, ring, layout, desks)) ?? candidates[0]!
+  second.forEach((id, i) => {
+    const a = (Math.PI * 2 * i) / second.length + Math.PI / second.length
+    const x = center.x + Math.sin(a) * ring
+    const z = center.z + Math.cos(a) * ring
     slots.set(id, {
-      id: `gather-${i}`,
+      id: `group-${i}`,
       x,
       y: 0,
       z,
       seated: false,
-      yaw: Math.atan2(cx - x, cz - z),
+      yaw: Math.atan2(center.x - x, center.z - z),
     })
   })
   return slots

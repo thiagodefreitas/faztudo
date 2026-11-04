@@ -18,6 +18,7 @@ import {
   CONFETTI_PER_BURST,
   type LoungeLayout,
   RAIN_CLOUD_MS,
+  SOFA_ARM_W,
   sampleArc,
   sampleConfetti,
 } from "./life"
@@ -59,8 +60,13 @@ export function LoungeSet3D({
       <mesh position={[layout.sofa.x, layout.sofa.y, layout.sofa.z]} material={stdMat(palette.chair, 0.78)}>
         <boxGeometry args={[layout.sofa.w, layout.sofa.h, layout.sofa.d]} />
       </mesh>
+      {/* The backrest stands behind the sitters, on the side away from the table. */}
       <mesh
-        position={[layout.sofa.x, layout.sofa.y + layout.sofa.h * 0.55, layout.sofa.z - layout.sofa.d * 0.38]}
+        position={[
+          layout.sofa.x,
+          layout.sofa.y + layout.sofa.h * 0.55,
+          layout.sofa.z - layout.facing * layout.sofa.d * 0.38,
+        ]}
         material={frame}
       >
         <boxGeometry args={[layout.sofa.w * 0.96, layout.sofa.h * 0.7, 0.08]} />
@@ -71,10 +77,10 @@ export function LoungeSet3D({
       {[-1, 1].map((side) => (
         <mesh
           key={`arm-${side}`}
-          position={[layout.sofa.x + side * (layout.sofa.w / 2 + 0.04), layout.sofa.y + 0.08, layout.sofa.z]}
+          position={[layout.sofa.x + side * (layout.sofa.w / 2 + SOFA_ARM_W / 2), layout.sofa.y + 0.08, layout.sofa.z]}
           material={frame}
         >
-          <boxGeometry args={[0.1, layout.sofa.h + 0.16, layout.sofa.d]} />
+          <boxGeometry args={[SOFA_ARM_W, layout.sofa.h + 0.16, layout.sofa.d]} />
         </mesh>
       ))}
       <mesh position={[layout.table.x, layout.table.y + layout.table.h / 2 + 0.03, layout.table.z]} material={stdMat(palette.accent, 0.6)}>
@@ -86,9 +92,10 @@ export function LoungeSet3D({
       <mesh position={[layout.plant.x, 0.28, layout.plant.z]} material={stdMat(palette.accent, 0.85)}>
         <sphereGeometry args={[0.16, 10, 8]} />
       </mesh>
-      {compactNames && compactNames.length > 0 && (
-        <Billboard position={[layout.x, 1.15, layout.z]}>
-          <Html center transform={false} zIndexRange={[11, 0]}>
+      {/* Always mounted: an Html root torn down during a render logs a React error. */}
+      <Billboard position={[layout.x, 1.55, layout.z]}>
+        <Html center transform={false} zIndexRange={[11, 0]}>
+          {compactNames && compactNames.length > 0 ? (
             <span
               data-testid="lounge3d-count"
               aria-hidden="true"
@@ -97,9 +104,9 @@ export function LoungeSet3D({
             >
               Lounge {compactNames.length}
             </span>
-          </Html>
-        </Billboard>
-      )}
+          ) : null}
+        </Html>
+      </Billboard>
     </group>
   )
 }

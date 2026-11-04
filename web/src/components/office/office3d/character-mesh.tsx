@@ -1,58 +1,39 @@
 import { Billboard, Edges, Html } from "@react-three/drei"
 import { useFrame, useThree } from "@react-three/fiber"
-import {
-  type ReactNode,
-  type RefObject,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react"
+import { type RefObject, useContext, useLayoutEffect, useMemo, useRef } from "react"
 import { Color, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, Object3D } from "three"
 import { cx } from "../../../lib/cx"
 import type { Seat } from "../layout"
 import type { DeskInfo, DeskState } from "../state"
 import { WAIT_STAGE_LABEL, type WaitStage, type Whereabouts } from "../life"
-import { type HandoffAnimation, type MergeAnimation, sampleHandoffWalk, sampleMergePop } from "./animations"
+import { type MergeAnimation, sampleMergePop } from "./animations"
 import { CodeScreenContext } from "./code-screen"
-import { monitorScreenYaw, seatWorldCoords } from "./coords"
+import { DESK_GEOM, DESK_TOP_Y, MONITOR_CENTER_Y, monitorScreenYaw, seatWorldCoords } from "./coords"
 import type { NameLabelPlacement } from "./labels"
 import {
   celebrateHopY,
-  type ChatTurn,
   DESK_LABEL_Y,
   type DeliveryVisit,
   FIGURE_SCALE,
-  laneOffset,
-  type LoungeSlot,
-  loungePath,
-  pointWithLane,
-  sampleLoungeWalk,
+  HOURGLASS_HEAD_Y,
+  RAIN_CLOUD_Y,
   sampleVisit,
-  type Vec2,
-  type VisitPhase,
   type VisitTimeline,
   WAIT_BUBBLE_FADE_IN_MS,
   WAIT_BUBBLE_FADE_OUT_MS,
   waitVisual,
-  walkDurationMs,
-  walkSpeedFactor,
-  type WorldRect,
 } from "./life"
 import { basicMat, CONTACT_SHADOW_MAT, GEO } from "./materials"
 import { RainCloud3D } from "./moments"
-import { damp, dampAngle, lifeSeconds, sceneNowAt, smoothstep, walkPhaseDelta, WALK_SPEED_M_S } from "./motion"
+import { lifeSeconds, sceneNowAt, smoothstep } from "./motion"
 import {
-  type CharacterIdentity,
   deriveCharacterIdentity,
   deriveCharacterPose,
   type LaneMeterBar,
   type PinMotif,
   type TaskBoardNote,
 } from "./poses"
-import { CharacterRig, SceneClockContext, seedFromId, type WalkDrive } from "./rig"
+import { CharacterRig, SceneClockContext, seedFromId } from "./rig"
 import type { ScenePalette } from "./scene3d"
 import { LabelPlacement } from "./view-rig"
 
@@ -135,34 +116,45 @@ export function InstancedDeskFurniture({
       mesh.setMatrixAt(i, dummy.matrix)
       if (color) mesh.setColorAt(i, color)
     }
+    const g = DESK_GEOM
     seats.forEach((seat, i) => {
       const { x, z, scale, zSign, deskOffsetZ, chairOffsetZ } = seatWorldCoords(seat, roomWidth, roomHeight)
-      const deskW = 1.68 * scale
-      const deskD = 0.9 * scale
-      const baseH = 0.36 * scale
-      const topH = 0.06 * scale
-      const deskH = baseH + topH
+      const deskW = g.w * scale
+      const deskD = g.d * scale
+      const topY = g.topY * scale
+      const topH = g.topH * scale
+      const underY = topY - topH
       const deskZ = z + deskOffsetZ
       const chairZ = z + chairOffsetZ
       const director = seat.desk.isDirector
-      put(deskBaseRef.current, i, [x, baseH / 2, deskZ], [deskW * 0.92, baseH, deskD * 0.88], colors.body)
-      put(deskTopRef.current, i, [x, baseH + topH / 2, deskZ], [deskW, topH, deskD], director ? colors.director : colors.top)
-      put(standRef.current, i, [x, deskH + 0.06 * scale, deskZ], [0.14 * scale, 0.12 * scale, 0.1 * scale])
-      put(bezelRef.current, i, [x, deskH + 0.25 * scale, deskZ], [0.66 * scale, 0.38 * scale, 0.06 * scale])
-      put(chairStemRef.current, i, [x, 0.14 * scale, chairZ], [0.18 * scale, 0.28 * scale, 0.18 * scale], colors.line)
-      put(chairSeatRef.current, i, [x, 0.29 * scale, chairZ], [0.46 * scale, 0.06 * scale, 0.44 * scale], colors.chair)
+      // The body is a panel under the far side of the top: the sitter's knees fit under the near side.
+      const bodyD = g.bodyD * scale
+      const bodyZ = deskZ + (deskD / 2 - bodyD / 2 - 0.03 * scale) * zSign
+      put(deskBaseRef.current, i, [x, underY / 2, bodyZ], [deskW * 0.92, underY, bodyD], colors.body)
+      put(deskTopRef.current, i, [x, topY - topH / 2, deskZ], [deskW, topH, deskD], director ? colors.director : colors.top)
+      const monitorBottom = topY + g.monitorBottom * scale
+      put(standRef.current, i, [x, topY + (g.monitorBottom * scale) / 2, deskZ], [0.14 * scale, g.monitorBottom * scale + 0.01, 0.1 * scale])
+      put(
+        bezelRef.current,
+        i,
+        [x, monitorBottom + (g.monitorH * scale) / 2, deskZ],
+        [g.monitorW * scale, g.monitorH * scale, g.monitorT * scale],
+      )
+      const seatTop = (g.seatY - g.seatH / 2) * scale
+      put(chairStemRef.current, i, [x, seatTop / 2, chairZ], [0.18 * scale, seatTop, 0.18 * scale], colors.line)
+      put(chairSeatRef.current, i, [x, g.seatY * scale, chairZ], [g.seatW * scale, g.seatH * scale, g.seatD * scale], colors.chair)
       put(
         chairBackRef.current,
         i,
-        [x, 0.52 * scale, chairZ - 0.19 * scale * zSign],
-        [0.44 * scale, 0.42 * scale, 0.06 * scale],
+        [x, (g.seatY + g.seatH / 2 + g.backH / 2) * scale, chairZ + g.backZ * scale * zSign],
+        [(g.seatW - 0.02) * scale, g.backH * scale, g.backT * scale],
         director ? colors.director : colors.chair,
       )
       // The hue lip on the edge the sitter faces, so the desk front reads into the room.
       put(
         lipRef.current,
         i,
-        [x, deskH + 0.02, deskZ + 0.38 * scale * zSign],
+        [x, topY + 0.02, deskZ + 0.38 * scale * zSign],
         [deskW * 0.86, 0.03, 0.05],
         scratch.set(deriveCharacterIdentity(seat.desk, theme).mainColor),
       )
@@ -172,7 +164,7 @@ export function InstancedDeskFurniture({
       put(
         lampRef.current,
         i,
-        [x + 0.58 * scale, deskH + 0.1 * scale, deskZ - 0.28 * scale * zSign],
+        [x + 0.58 * scale, topY + 0.1 * scale, deskZ - 0.28 * scale * zSign],
         [0.07 * scale, 0.18 * scale, 0.07 * scale],
       )
     })
@@ -259,38 +251,17 @@ function HourglassMesh({ color, animated, seed }: { color: string; animated: boo
 }
 
 export interface WaitBubbleState {
+  // "waiting 6 min", for the label's accessible name.
   text: string
+  // "6 min": the part the desk pill shows now and then.
+  age: string
   visible: boolean
 }
 
-// "waiting 3 min" over a waiting desk: fades in fast and out slowly; under reduced
-// motion it simply stays.
-function WaitBubble({
-  memberId,
-  bubble,
-  reducedMotion,
-}: {
-  memberId: string
-  bubble: WaitBubbleState
-  reducedMotion: boolean
-}) {
-  const visible = reducedMotion || bubble.visible
-  return (
-    <span
-      data-testid={`wait-bubble3d-${memberId}`}
-      data-visible={visible ? "true" : "false"}
-      aria-hidden={visible ? undefined : true}
-      className="pointer-events-none absolute bottom-full mb-1 select-none whitespace-nowrap rounded-full border border-warn bg-surface px-2 py-0.5 font-sans text-[11px] font-medium tabular-nums text-warn shadow-xs"
-      style={{
-        opacity: visible ? 1 : 0,
-        transition: reducedMotion
-          ? "none"
-          : `opacity ${visible ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out`,
-      }}
-    >
-      {bubble.text}
-    </span>
-  )
+// A visit arriving at this desk: the asker answers with a check during its check beat.
+export interface IncomingVisit {
+  visit: DeliveryVisit
+  timeline: VisitTimeline
 }
 
 function CobwebMesh({ scale, zSign }: { scale: number; zSign: number }) {
@@ -416,35 +387,55 @@ function MentionPulseRing({ color }: { color: string }) {
   )
 }
 
-// The merge check pops over the desk. Sampled in the frame loop against wall time, which
-// is the clock merge animations are stamped in.
-function MergePop({ anim, memberId, y, reducedMotion }: { anim: MergeAnimation; memberId: string; y: number; reducedMotion: boolean }) {
-  const ref = useRef<HTMLSpanElement>(null)
+// The merge check pops over the desk's pill. Sampled in the frame loop against wall time,
+// which is the clock merge animations are stamped in. The check is in the desk's label
+// (an Html root of its own, where frame hooks do not run), so this driver runs on the
+// canvas side and moves it through a ref.
+function MergePopDriver({
+  anim,
+  targetRef,
+  reducedMotion,
+}: {
+  anim: MergeAnimation
+  targetRef: RefObject<HTMLSpanElement | null>
+  reducedMotion: boolean
+}) {
   useFrame((state) => {
-    const el = ref.current
-    if (!el) return
     const sample = sampleMergePop(anim, Date.now(), reducedMotion)
-    el.style.transform = `translateY(${(-sample.offsetY * 40).toFixed(1)}px) scale(${sample.scale.toFixed(2)})`
-    el.style.opacity = String(sample.opacity)
+    const el = targetRef.current
+    if (el) {
+      el.style.transform = `translateY(${(-sample.offsetY * 40).toFixed(1)}px) scale(${sample.scale.toFixed(2)})`
+      el.style.opacity = String(sample.opacity)
+    }
     if (sample.progress < 1 && !reducedMotion) state.invalidate()
   })
-  return (
-    <Billboard position={[0, y, 0]}>
-      <Html center transform={false} zIndexRange={[18, 0]}>
-        <span
-          ref={ref}
-          data-testid={`merge-check3d-${memberId}`}
-          role="img"
-          aria-label="Merged"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft font-mono text-[12px] font-bold text-ok shadow-xs"
-        >
-          <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
-            <path d="M2.5 6.2 5 8.7 9.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-      </Html>
-    </Billboard>
-  )
+  return null
+}
+
+// The asker's check shows during the check beat of a visit to this desk. The walker asks
+// for the frames while the visit runs, so this driver never asks for any itself.
+function VisitCheckDriver({
+  incoming,
+  targetRef,
+}: {
+  incoming: IncomingVisit
+  targetRef: RefObject<HTMLSpanElement | null>
+}) {
+  const clock = useContext(SceneClockContext)
+  useFrame(() => {
+    const el = targetRef.current
+    if (!el) return
+    const age = sceneNowAt(clock.current, performance.now()) - incoming.visit.endedAt
+    const want = sampleVisit(incoming.timeline, age).phase === "check" ? "1" : "0"
+    if (el.style.opacity !== want) el.style.opacity = want
+  })
+  return null
+}
+
+function pillClass(state: DeskState): string {
+  if (state === "waiting_approval") return "border-warn bg-warn-soft text-warn"
+  if (state === "failed") return "border-danger bg-danger-soft text-danger"
+  return "border-line bg-surface text-ink"
 }
 
 export function CharacterSeatGroup({
@@ -470,6 +461,8 @@ export function CharacterSeatGroup({
   onHover,
   waitBubble = null,
   rainAt = null,
+  hidden = false,
+  incomingVisit = null,
 }: {
   seat: Seat
   roomWidth: number
@@ -486,7 +479,7 @@ export function CharacterSeatGroup({
   onSelect: (desk: DeskInfo) => void
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
   waitStage?: WaitStage | undefined
-  // Scene time of a verified run's end, for the hop and cheer; null when there is none.
+  // Scene time of a verified run's end, for the success beat; null when there is none.
   cheerAt?: number | null
   monitorsLit?: boolean
   seating?: Seating
@@ -495,6 +488,11 @@ export function CharacterSeatGroup({
   waitBubble?: WaitBubbleState | null
   // Scene time of a fresh failure, for the rain cloud; null when there is none.
   rainAt?: number | null
+  // Filtered out by the legend: drawn as nothing, but kept mounted, so its label (an Html
+  // root) is never torn down in the middle of a render.
+  hidden?: boolean
+  // A delivery visit to this desk, for the asker's check.
+  incomingVisit?: IncomingVisit | null
 }) {
   const { desk, scale, facing } = seat
   const { member, palette: hue } = desk
@@ -508,20 +506,30 @@ export function CharacterSeatGroup({
   const away = seating !== "desk"
 
   const { x, z, zSign, deskOffsetZ, chairOffsetZ, facingYaw } = seatWorldCoords(seat, roomWidth, roomHeight)
-  const deskW = 1.68 * scale
-  const deskD = 0.9 * scale
-  const deskH = 0.42 * scale
+  const deskW = DESK_GEOM.w * scale
+  const deskD = DESK_GEOM.d * scale
+  const topY = DESK_TOP_Y * scale
+  const monitorY = MONITOR_CENTER_Y * scale
+  // The screen face sits just in front of the bezel, on the sitter's side.
+  const screenZ = deskOffsetZ - (DESK_GEOM.monitorT / 2 + 0.004) * scale * zSign
   const dimmed = desk.outOfQuota || desk.state === "out_of_quota"
 
   const sitRef = useRef<Group>(null)
   const screenMatRef = useRef<MeshStandardMaterial>(null)
   const stackRef = useRef<HTMLDivElement>(null)
-  const sitY = 0.34 * scale
+  const mergeRef = useRef<HTMLSpanElement>(null)
+  const checkRef = useRef<HTMLSpanElement>(null)
+  const sitY = DESK_GEOM.sitY * scale
   const figureScale = scale * FIGURE_SCALE
-  // Waiting on a person and failed are the loud states: their chips always show. Every
-  // other chip shows on hover, keyboard focus or selection.
-  const loud = desk.state === "waiting_approval" || desk.state === "failed"
+  // Waiting on a person and failed are the loud states: their pill always shows. Every
+  // other pill shows on hover, keyboard focus or selection.
+  const waiting = desk.state === "waiting_approval"
+  const failed = desk.state === "failed"
+  const loud = waiting || failed
   const chipShown = loud || selected || focused || hovered
+  // The wait age shows in the pill now and then, and always under reduced motion.
+  const ageShown = waiting && waitBubble !== null && (reducedMotion || waitBubble.visible)
+  const showLabel = !away && !hidden
 
   useFrame((state) => {
     if (sitRef.current) {
@@ -568,18 +576,26 @@ export function CharacterSeatGroup({
             ? 0.55
             : 0.1
 
+  const ariaLabel = `${label}, ${desk.stateLabel}${waitStage ? `, ${WAIT_STAGE_LABEL[waitStage]}` : ""}${
+    waitBubble ? `, ${waitBubble.text}` : ""
+  }`
+
   return (
     <group
       position={[x, 0, z]}
+      visible={!hidden}
       onClick={(event) => {
+        if (hidden) return
         event.stopPropagation()
         onSelect(desk)
       }}
       onPointerOver={(event) => {
+        if (hidden) return
         event.stopPropagation()
         onHover?.(member.id, true)
       }}
       onPointerOut={(event) => {
+        if (hidden) return
         event.stopPropagation()
         onHover?.(member.id, false)
       }}
@@ -599,11 +615,8 @@ export function CharacterSeatGroup({
       {mentioned && !reducedMotion && <MentionPulseRing color={palette.accent} />}
 
       {/* Monitor screen face, turned toward the sitter. Working screens share one scrolling code texture. */}
-      <mesh
-        position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.034 * scale * zSign]}
-        rotation={[0, monitorScreenYaw(facing), 0]}
-      >
-        <planeGeometry args={[0.58 * scale, 0.3 * scale]} />
+      <mesh position={[0, monitorY, screenZ]} rotation={[0, monitorScreenYaw(facing), 0]}>
+        <planeGeometry args={[(DESK_GEOM.monitorW - 0.06) * scale, (DESK_GEOM.monitorH - 0.05) * scale]} />
         <meshStandardMaterial
           ref={screenMatRef}
           color={pose.monitorMode === "glow" && codeTexture ? "#d7e4ea" : monitorColor}
@@ -616,13 +629,13 @@ export function CharacterSeatGroup({
 
       {/* Queued state: clock on the monitor */}
       {pose.monitorMode === "clock" && (
-        <group position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.04 * scale * zSign]}>
+        <group position={[0, monitorY, screenZ - 0.006 * scale * zSign]}>
           <mesh>
-            <torusGeometry args={[0.095 * scale, 0.012 * scale, 8, 20]} />
+            <torusGeometry args={[0.075 * scale, 0.011 * scale, 8, 20]} />
             <meshBasicMaterial color={palette.ink} />
           </mesh>
-          <mesh position={[0.025 * scale, 0, 0]} rotation={[0, 0, -Math.PI / 3]}>
-            <boxGeometry args={[0.014 * scale, 0.05 * scale, 0.01]} />
+          <mesh position={[0.02 * scale, 0, 0]} rotation={[0, 0, -Math.PI / 3]}>
+            <boxGeometry args={[0.013 * scale, 0.042 * scale, 0.01]} />
             <meshBasicMaterial color={palette.accent} />
           </mesh>
         </group>
@@ -630,7 +643,7 @@ export function CharacterSeatGroup({
 
       {/* Busy for a persona: monitor showing the persona's badge */}
       {pose.monitorMode === "persona_badge" && pose.personaBadgeMotif && (
-        <group position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.042 * scale * zSign]}>
+        <group position={[0, monitorY, screenZ - 0.008 * scale * zSign]}>
           <RolePinMesh
             motif={pose.personaBadgeMotif}
             mainColor={identity.mainColor}
@@ -640,9 +653,9 @@ export function CharacterSeatGroup({
         </group>
       )}
 
-      {/* Soft glow halo on desk surface when working */}
+      {/* Soft glow halo on the desk top, on the sitter's side, when working */}
       {pose.monitorMode === "glow" && (
-        <mesh position={[0, deskH + 0.004, deskOffsetZ - 0.14 * scale * zSign]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, topY + 0.004, deskOffsetZ - 0.14 * scale * zSign]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.52 * scale, 24]} />
           <meshBasicMaterial color={hue.accent} transparent opacity={0.28} />
         </mesh>
@@ -650,7 +663,7 @@ export function CharacterSeatGroup({
 
       {/* Failed state: red desk lamp on the corner of the desk */}
       {pose.showRedLamp && (
-        <group position={[0.58 * scale, deskH, deskOffsetZ - 0.12 * scale * zSign]}>
+        <group position={[0.58 * scale, topY, deskOffsetZ - 0.12 * scale * zSign]}>
           <mesh position={[0, 0.16 * scale, 0]} rotation={[0, 0, 0.18]}>
             <cylinderGeometry args={[0.018 * scale, 0.018 * scale, 0.28 * scale, 8]} />
             <meshStandardMaterial color={palette.faint} roughness={0.5} />
@@ -671,16 +684,11 @@ export function CharacterSeatGroup({
         </group>
       )}
 
-      {/* Merge check mark pop over the desk */}
-      {mergeAnim && (
-        <group position={[0, 0, deskOffsetZ]}>
-          <MergePop anim={mergeAnim} memberId={member.id} y={deskH + 1.1 * scale} reducedMotion={reducedMotion} />
-        </group>
-      )}
-
       {wait?.cobweb && <CobwebMesh scale={scale} zSign={zSign} />}
 
-      {/* The seated figure (hidden when out of quota, walking a handoff, or away from the desk) */}
+      {/* The seated figure (hidden when out of quota, out on a visit, or away from the desk).
+          The chair, seat height and desk are sized for it in DESK_GEOM: forearms on the desk
+          top, knees under it, head above the monitor. */}
       {pose.seated && !walkingOut && !away && (
         <group
           ref={sitRef}
@@ -699,7 +707,7 @@ export function CharacterSeatGroup({
             headExtra={
               <>
                 {wait?.hourglass && (
-                  <group position={[0, 0.4, 0]}>
+                  <group position={[0, HOURGLASS_HEAD_Y, 0]}>
                     <HourglassMesh color={palette.warn} animated={!reducedMotion} seed={seed} />
                   </group>
                 )}
@@ -709,600 +717,172 @@ export function CharacterSeatGroup({
           />
           {/* A short rain cloud over a fresh failure, above the slumped head. */}
           {rainAt !== null && !reducedMotion && (
-            <group position={[0, 1.02, 0]}>
+            <group position={[0, RAIN_CLOUD_Y, 0]}>
               <RainCloud3D startedAt={rainAt} palette={palette} />
             </group>
           )}
         </group>
       )}
 
-      {/* One label per desk: name, status badge, approval, and quota note move and hide together. */}
-      {!away && <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />}
-      {!away && (
-        <Billboard position={[0, DESK_LABEL_Y * scale, chairOffsetZ]}>
-          <Html center transform={false} zIndexRange={[12, 0]} pointerEvents="none">
-            {/* The outer box takes the collision shift; the inner one shows or hides the chip.
-                A hidden chip stays in the page for the keyboard and screen readers. */}
-            <div ref={stackRef} className="pointer-events-none">
+      {mergeAnim && <MergePopDriver anim={mergeAnim} targetRef={mergeRef} reducedMotion={reducedMotion} />}
+      {incomingVisit && !reducedMotion && <VisitCheckDriver incoming={incomingVisit} targetRef={checkRef} />}
+      <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />
+      {/* One pill per desk, above the head: name, and for a wait or a failure the state
+          ("Architect - waiting 6 min"). The pill's bottom edge sits on the anchor, so the face,
+          the waving hand and the hourglass stay clear below it. The Html root stays mounted for
+          the life of the desk; away from the desk the pill is simply not drawn. */}
+      <Billboard position={[0, DESK_LABEL_Y * scale, chairOffsetZ]}>
+        <Html transform={false} zIndexRange={[12, 0]} pointerEvents="none">
+          {/* The outer box takes the collision shift; the inner one anchors the bottom center. */}
+          <div ref={stackRef} className="pointer-events-none">
             <div
-              data-testid={`desk3d-chip-${member.id}`}
-              data-shown={chipShown ? "true" : "false"}
-              onPointerEnter={() => onHover?.(member.id, true)}
-              onPointerLeave={() => onHover?.(member.id, false)}
+              data-testid={`desk3d-stack-${member.id}`}
               className={cx(
-                "relative flex flex-col items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
-                chipShown
-                  ? "pointer-events-auto opacity-100"
-                  : "opacity-0 focus-within:pointer-events-auto focus-within:opacity-100",
+                "-translate-x-1/2 -translate-y-full flex-col items-center gap-1",
+                showLabel ? "flex" : "hidden",
               )}
             >
-              {waitBubble && pose.showApprovalCard && (
-                <WaitBubble memberId={member.id} bubble={waitBubble} reducedMotion={reducedMotion} />
-              )}
-              <button
-                type="button"
-                data-testid={`desk3d-${member.id}`}
-                data-pose={pose.pose}
-                data-cli={identity.cli}
-                data-role-pin={identity.rolePin ?? undefined}
-                data-focused={focused ? "true" : "false"}
-                data-whereabouts={seating}
-                data-wait-stage={waitStage}
-                aria-label={`${label}, ${desk.stateLabel}${waitStage ? `, ${WAIT_STAGE_LABEL[waitStage]}` : ""}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onSelect(desk)
-                }}
-                className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
+              {incomingVisit && (
                 <span
-                  data-testid={`desk3d-label-${member.id}`}
+                  ref={checkRef}
+                  data-testid={`visit3d-check-${incomingVisit.visit.runId}`}
+                  role="img"
+                  aria-label={
+                    incomingVisit.visit.ok
+                      ? `${label} got the result`
+                      : `${label} heard the run did not finish`
+                  }
                   className={cx(
-                    "inline-flex max-w-36 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs",
-                    dimmed && "opacity-60",
+                    "pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-opacity duration-300 motion-reduce:transition-none",
+                    incomingVisit.visit.ok ? "border-ok bg-ok-soft text-ok" : "border-danger bg-danger-soft text-danger",
                   )}
+                  style={{ opacity: reducedMotion ? 1 : 0 }}
                 >
-                  <span
-                    data-status={desk.state}
-                    className={cx(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      statusDotClass(desk.state, dimmed),
-                      desk.state === "working" && !reducedMotion && "animate-pulse motion-reduce:animate-none",
+                  <svg viewBox="0 0 12 12" className="h-4 w-4" fill="none" aria-hidden="true">
+                    {incomingVisit.visit.ok ? (
+                      <path
+                        d="M2.5 6.2 5 8.7 9.5 3.5"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                     )}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{label}</span>
+                  </svg>
                 </span>
-              </button>
-              {pose.showApprovalCard && (
+              )}
+              {mergeAnim && (
+                <span
+                  ref={mergeRef}
+                  data-testid={`merge-check3d-${member.id}`}
+                  role="img"
+                  aria-label="Merged"
+                  className="pointer-events-none inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft text-ok shadow-xs"
+                >
+                  <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+                    <path
+                      d="M2.5 6.2 5 8.7 9.5 3.5"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
+              )}
+              {/* A hidden pill stays in the page for the keyboard and screen readers. */}
+              <div
+                data-testid={`desk3d-chip-${member.id}`}
+                data-shown={chipShown ? "true" : "false"}
+                onPointerEnter={() => onHover?.(member.id, true)}
+                onPointerLeave={() => onHover?.(member.id, false)}
+                className={cx(
+                  "flex flex-col items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+                  chipShown
+                    ? "pointer-events-auto opacity-100"
+                    : "opacity-0 focus-within:pointer-events-auto focus-within:opacity-100",
+                )}
+              >
                 <button
                   type="button"
-                  data-testid={`approval-card3d-${member.id}`}
+                  data-testid={`desk3d-${member.id}`}
+                  data-pose={pose.pose}
+                  data-cli={identity.cli}
+                  data-role-pin={identity.rolePin ?? undefined}
+                  data-focused={focused ? "true" : "false"}
+                  data-whereabouts={seating}
+                  data-wait-stage={waitStage}
+                  aria-label={ariaLabel}
+                  title={waiting ? `${label}: open the approval` : label}
                   onClick={(event) => {
                     event.stopPropagation()
                     onSelect(desk)
-                    onOpenApproval?.(desk)
+                    if (pose.showApprovalCard) onOpenApproval?.(desk)
                   }}
-                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-warn bg-warn-soft px-1.5 py-0.5 font-sans text-[11px] font-medium text-warn shadow-xs hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />
-                  Waiting
+                  <span
+                    data-testid={`desk3d-label-${member.id}`}
+                    data-state={desk.state}
+                    className={cx(
+                      "inline-flex max-w-60 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 font-sans text-[12px] font-semibold shadow-xs",
+                      pillClass(desk.state),
+                      dimmed && "opacity-60",
+                    )}
+                  >
+                    <span
+                      data-status={desk.state}
+                      className={cx(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        statusDotClass(desk.state, dimmed),
+                        desk.state === "working" && !reducedMotion && "animate-pulse motion-reduce:animate-none",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{label}</span>
+                    {waiting && (
+                      <span className="shrink-0 font-medium" aria-hidden="true">
+                        - waiting
+                        {waitBubble && (
+                          <span
+                            data-testid={`wait-bubble3d-${member.id}`}
+                            data-visible={ageShown ? "true" : "false"}
+                            className="inline-block max-w-0 overflow-hidden align-bottom tabular-nums opacity-0 data-[visible=true]:max-w-28 data-[visible=true]:opacity-100"
+                            style={{
+                              transition: reducedMotion
+                                ? "none"
+                                : `opacity ${ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out, max-width ${
+                                    ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS
+                                  }ms ease-out`,
+                            }}
+                          >
+                            &nbsp;{waitBubble.age}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {failed && (
+                      <span className="shrink-0 font-medium" aria-hidden="true">
+                        - failed
+                      </span>
+                    )}
+                  </span>
                 </button>
-              )}
-              {!pose.seated && pose.quotaNote && (
-                <span
-                  data-testid={`quota-note3d-${member.id}`}
-                  className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-danger"
-                >
-                  {pose.quotaNote}
-                </span>
-              )}
-            </div>
-            </div>
-          </Html>
-        </Billboard>
-      )}
-    </group>
-  )
-}
-
-// Height of the standing pelvis above the floor; CharacterRig uses the same number.
-// Walkers draw the rig at FIGURE_SCALE, so their pelvis is this high in the world.
-const STAND_HIP = 0.31
-const STAND_HIP_WORLD = STAND_HIP * FIGURE_SCALE
-
-// One character drawn at the walkers' size, with its contact shadow.
-function StandingFigure({
-  shadowRef,
-  shadowY = 0.006,
-  children,
-}: {
-  shadowRef?: RefObject<Mesh | null>
-  shadowY?: number
-  children: ReactNode
-}) {
-  return (
-    <>
-      <mesh
-        ref={shadowRef}
-        geometry={GEO.disc}
-        material={CONTACT_SHADOW_MAT}
-        position={[0, shadowY, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        scale={[0.5 * FIGURE_SCALE, 0.5 * FIGURE_SCALE, 1]}
-      />
-      <group scale={FIGURE_SCALE}>{children}</group>
-    </>
-  )
-}
-
-function headingText(heading: "lounge" | "desk", arrived: boolean): string {
-  if (heading === "desk") return "walking back to the desk"
-  return arrived ? "in the lounge" : "walking to the lounge"
-}
-
-// An agent on its way to or from the lounge, or sitting there. The walk runs in the
-// frame loop: eased start and stop along a path around the desks, legs and arms in
-// opposite phase at a stride matched to the speed, and a damped turn into each leg.
-export function RoamingAgent3D({
-  identity,
-  slot,
-  from,
-  desks,
-  reducedMotion,
-  label,
-  memberId,
-  stateLabel,
-  onSelect,
-  desk,
-  cheerAt = null,
-  heading = "lounge",
-  selected = false,
-  onArrived,
-  walkIn = false,
-  chat = null,
-}: {
-  identity: CharacterIdentity
-  slot: LoungeSlot
-  from: { x: number; z: number }
-  desks: readonly WorldRect[]
-  reducedMotion: boolean
-  label: string
-  memberId: string
-  stateLabel: string
-  onSelect: (desk: DeskInfo) => void
-  desk: DeskInfo
-  cheerAt?: number | null
-  heading?: "lounge" | "desk"
-  selected?: boolean
-  onArrived?: ((memberId: string) => void) | undefined
-  // True when the agent just left its desk: it walks over instead of already being there.
-  walkIn?: boolean
-  // This figure's line in a lounge gathering, shown while it is its turn.
-  chat?: ChatTurn | null
-}) {
-  const rootRef = useRef<Group>(null)
-  const compact = useCompactCanvas()
-  const seed = useMemo(() => seedFromId(memberId), [memberId])
-  const speed = WALK_SPEED_M_S * walkSpeedFactor(seed)
-  const lane = laneOffset(seed)
-  const destKey = `${heading}:${slot.id}:${slot.x}:${slot.z}`
-  const path = useMemo(
-    () =>
-      heading === "desk"
-        ? loungePath({ x: slot.x, z: slot.z }, { x: from.x, z: from.z }, desks)
-        : loungePath({ x: from.x, z: from.z }, { x: slot.x, z: slot.z }, desks),
-    [from.x, from.z, slot.x, slot.z, desks, heading],
-  )
-  const invalidate = useThree((state) => state.invalidate)
-  // A figure that mounts in the lounge is already there, unless it just left its desk;
-  // a new destination starts a walk.
-  const [walkKey, setWalkKey] = useState(destKey)
-  const [arrived, setArrived] = useState(reducedMotion || (heading === "lounge" && !walkIn))
-  if (walkKey !== destKey) {
-    setWalkKey(destKey)
-    setArrived(reducedMotion)
-  }
-  const sitsHere = heading === "lounge" && slot.seated
-  const walkRef = useRef<WalkDrive>({ mode: arrived && sitsHere ? "seated" : "standing", phase: 0, speed: 0 })
-  const startRef = useRef<number | null>(null)
-  const lastDistance = useRef(0)
-  const reportedRef = useRef(false)
-  // The path of the walk under way. The first walk starts at the desk (or the lounge
-  // spot, going back); a later one starts where the figure stands, so a new spot in
-  // the lounge never snaps it back to its desk first.
-  const livePath = useRef<Vec2[]>(path)
-  const liveDuration = useRef(walkDurationMs(path, speed))
-  const firstWalk = useRef(true)
-  const fromHere = useRef(false)
-  useEffect(() => {
-    startRef.current = null
-    lastDistance.current = 0
-    reportedRef.current = false
-    if (firstWalk.current) firstWalk.current = false
-    else fromHere.current = true
-    invalidate()
-  }, [walkKey, arrived, invalidate])
-  useEffect(() => {
-    if (!arrived || reportedRef.current) return
-    reportedRef.current = true
-    onArrived?.(memberId)
-  }, [arrived, memberId, onArrived])
-
-  const end = path[path.length - 1] ?? slot
-  const first = path[0] ?? end
-  const restY = arrived && sitsHere ? slot.y - STAND_HIP_WORLD : 0
-  const restYaw = arrived && heading === "lounge" ? slot.yaw : 0
-  // The transform props are read once: after mount the frame loop owns the figure, so a
-  // change of destination never snaps it to a new place or heading.
-  const [initial] = useState(() => ({
-    x: arrived ? end.x : first.x,
-    y: restY,
-    z: arrived ? end.z : first.z,
-    yaw: restYaw,
-  }))
-  const shadowRef = useRef<Mesh>(null)
-
-  useFrame((state, delta) => {
-    const root = rootRef.current
-    if (!root) return
-    // The contact shadow stays on the floor while the figure sits up on the sofa.
-    if (shadowRef.current) shadowRef.current.position.y = 0.006 - root.position.y
-    const dt = Math.min(delta, 0.25)
-    const drive = walkRef.current
-    if (!arrived && !reducedMotion) {
-      const t = performance.now()
-      if (startRef.current === null) {
-        startRef.current = t
-        const walk = fromHere.current
-          ? loungePath({ x: root.position.x, z: root.position.z }, end, desks)
-          : path
-        livePath.current = walk
-        liveDuration.current = walkDurationMs(walk, speed)
-      }
-      const walk = livePath.current
-      const live = sampleLoungeWalk(walk, startRef.current, t, false, liveDuration.current)
-      drive.phase += walkPhaseDelta(Math.max(0, live.distance - lastDistance.current))
-      lastDistance.current = live.distance
-      drive.speed = live.speed
-      drive.mode = live.arrived ? (sitsHere ? "seated" : "standing") : "walking"
-      // Each agent keeps to its own side of the path, eased in and out at the ends.
-      const point = live.arrived ? live : pointWithLane(walk, live.progress, lane)
-      root.position.x = point.x
-      root.position.z = point.z
-      if (live.walking) root.rotation.y = dampAngle(root.rotation.y, live.yaw, 10, dt)
-      if (live.arrived) setArrived(true)
-      state.invalidate()
-      return
-    }
-    // Arrived: turn to face the room and sit down, then rest.
-    drive.speed = 0
-    drive.mode = sitsHere ? "seated" : "standing"
-    if (reducedMotion) {
-      // No walk and no turn: the figure is simply where it belongs.
-      root.position.set(end.x, restY, end.z)
-      root.rotation.y = restYaw
-      return
-    }
-    root.position.x = damp(root.position.x, end.x, 12, dt)
-    root.position.z = damp(root.position.z, end.z, 12, dt)
-    root.position.y = damp(root.position.y, restY, 8, dt)
-    root.rotation.y = dampAngle(root.rotation.y, restYaw, 6, dt)
-    const settling =
-      Math.abs(root.position.y - restY) > 0.002 ||
-      Math.abs(root.rotation.y - restYaw) > 0.003 ||
-      Math.abs(root.position.x - end.x) > 0.002
-    if (settling) state.invalidate()
-  })
-
-  const showChip = !compact || selected
-  return (
-    <group ref={rootRef} position={[initial.x, initial.y, initial.z]} rotation={[0, initial.yaw, 0]} dispose={null}>
-      <StandingFigure shadowRef={shadowRef} shadowY={0.006 - initial.y}>
-        <CharacterRig
-          identity={identity}
-          seed={seed}
-          pose={desk.state === "failed" ? "failed" : "idle"}
-          animated={!reducedMotion}
-          seated={false}
-          walkRef={walkRef}
-          cheerAt={cheerAt}
-        />
-      </StandingFigure>
-      {/* A quiet head chip rides on the figure (no collision shift, so it never drifts); the full
-          name shows on hover, focus, and when selected. On a phone canvas the chips would overlap,
-          so the room overlay carries the lounge names and buttons instead. */}
-      {showChip && (
-        <Billboard position={[0, (arrived && sitsHere ? 1.15 : 1.22) * FIGURE_SCALE, 0]}>
-          <Html center transform={false} zIndexRange={[12, 0]}>
-            <div className="group relative flex flex-col items-center">
-              {chat && arrived && (
-                <span
-                  data-testid={`lounge-chat3d-${memberId}`}
-                  data-visible={chat.visible ? "true" : "false"}
-                  aria-hidden={chat.visible ? undefined : true}
-                  aria-label={`${label} says: ${chat.line}`}
-                  className="pointer-events-none absolute bottom-full mb-7 select-none whitespace-nowrap rounded-xl border border-line bg-surface px-2 py-0.5 font-sans text-[11px] text-ink shadow-xs"
-                  style={{
-                    opacity: chat.visible ? 1 : 0,
-                    transition: `opacity ${chat.visible ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out`,
-                  }}
-                >
-                  {chat.line}
-                </span>
-              )}
-              <button
-                type="button"
-                data-testid={`desk3d-${memberId}`}
-                data-whereabouts={heading === "desk" ? "returning" : "lounge"}
-                aria-label={`${label}, ${stateLabel}, ${headingText(heading, arrived)}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onSelect(desk)
-                }}
-                className="rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                <span
-                  data-testid={`desk3d-label-${memberId}`}
-                  data-selected={selected ? "true" : undefined}
-                  title={label}
-                  className="flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 bg-surface font-sans text-[10px] font-bold leading-none text-ink shadow-xs"
-                  style={{ borderColor: identity.mainColor }}
-                >
-                  {label.trim().charAt(0).toUpperCase() || "?"}
-                </span>
-              </button>
-              <span
-                data-testid={`lounge-name-${memberId}`}
-                className={cx(
-                  "pointer-events-none absolute bottom-full mb-1 max-w-36 truncate whitespace-nowrap rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs group-focus-within:opacity-100 group-hover:opacity-100",
-                  selected ? "opacity-100" : "opacity-0",
+                {!pose.seated && pose.quotaNote && (
+                  <span
+                    data-testid={`quota-note3d-${member.id}`}
+                    className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-danger"
+                  >
+                    {pose.quotaNote}
+                  </span>
                 )}
-              >
-                {label}
-              </span>
+              </div>
             </div>
-          </Html>
-        </Billboard>
-      )}
-    </group>
-  )
-}
-
-// An agent carrying a paper to another desk and walking back. Stamped and sampled in
-// wall time (the animation queue's clock), along a path that goes around the desks.
-export function WalkingHandoffActor3D({
-  anim,
-  fromSeat,
-  toSeat,
-  roomWidth,
-  roomHeight,
-  theme,
-  desks,
-  reducedMotion,
-}: {
-  anim: HandoffAnimation
-  fromSeat: Seat
-  toSeat: Seat
-  roomWidth: number
-  roomHeight: number
-  theme: "light" | "dark"
-  desks: readonly WorldRect[]
-  reducedMotion: boolean
-}) {
-  const fromCoords = seatWorldCoords(fromSeat, roomWidth, roomHeight)
-  const toCoords = seatWorldCoords(toSeat, roomWidth, roomHeight)
-  const fromX = fromCoords.x
-  const fromZ = fromCoords.z + fromCoords.chairOffsetZ
-  const toX = toCoords.x
-  const toZ = toCoords.z + toCoords.chairOffsetZ
-  const identity = useMemo(() => deriveCharacterIdentity(fromSeat.desk, theme), [fromSeat.desk, theme])
-  const seed = useMemo(() => seedFromId(fromSeat.desk.member.id), [fromSeat.desk.member.id])
-  const lane = laneOffset(seed)
-  const path = useMemo(
-    () => loungePath({ x: fromX, z: fromZ }, { x: toX, z: toZ }, desks),
-    [fromX, fromZ, toX, toZ, desks],
-  )
-  const rootRef = useRef<Group>(null)
-  const paperRef = useRef<Group>(null)
-  const walkRef = useRef<WalkDrive>({ mode: "standing", phase: 0, speed: 0, carrying: true })
-  const last = useRef<{ x: number; z: number } | null>(null)
-
-  useFrame((state, delta) => {
-    const root = rootRef.current
-    if (!root) return
-    const dt = Math.max(1e-3, Math.min(delta, 0.25))
-    const sample = sampleHandoffWalk(anim, [fromX, 0, fromZ], [toX, 0, toZ], Date.now(), reducedMotion)
-    const point = pointWithLane(path, sample.travel, reducedMotion ? 0 : lane)
-    const prev = last.current ?? point
-    const moved = Math.hypot(point.x - prev.x, point.z - prev.z)
-    last.current = point
-    const drive = walkRef.current
-    const walking = sample.phase === "walk_out" || sample.phase === "walk_back"
-    drive.mode = walking ? "walking" : "standing"
-    drive.phase += walkPhaseDelta(moved)
-    drive.speed = walking ? Math.min(1, moved / dt / WALK_SPEED_M_S) : 0
-    drive.carrying = sample.hasPaper
-    root.position.set(point.x, 0, point.z)
-    if (moved > 1e-4) {
-      const yaw = Math.atan2(point.x - prev.x, point.z - prev.z)
-      root.rotation.y = reducedMotion ? yaw : dampAngle(root.rotation.y, yaw, 12, dt)
-    } else if (sample.phase === "deliver") {
-      root.rotation.y = dampAngle(root.rotation.y, Math.atan2(toX - fromX, toZ - fromZ), 8, dt)
-    }
-    if (paperRef.current) paperRef.current.visible = sample.hasPaper
-    if (sample.progress < 1 && !reducedMotion) state.invalidate()
-  })
-
-  return (
-    <group ref={rootRef} position={[fromX, 0, fromZ]} dispose={null}>
-      <StandingFigure>
-        <CharacterRig
-          identity={identity}
-          seed={seed}
-          pose="working"
-          animated={!reducedMotion}
-          seated={false}
-          walkRef={walkRef}
-          carrying
-          armExtra={<CarriedPapers paperRef={paperRef} color={identity.mainColor} />}
-        />
-      </StandingFigure>
-    </group>
-  )
-}
-
-// A small stack of papers held in the right hand, with a stripe in the carrier's color.
-function CarriedPapers({ paperRef, color }: { paperRef: RefObject<Group | null>; color: string }) {
-  return (
-    <group ref={paperRef} position={[0, -0.26, 0.05]} rotation={[1.2, 0, 0]}>
-      <mesh geometry={GEO.paper} material={basicMat("#ffffff")} />
-      <mesh geometry={GEO.paper} material={basicMat("#e8edf0")} position={[0.015, -0.012, -0.014]} rotation={[0, 0, 0.12]} />
-      <mesh geometry={GEO.paperStripe} material={basicMat(color)} position={[0, 0.05, 0.01]} />
-    </group>
-  )
-}
-
-function visitBubbleText(visit: DeliveryVisit): string {
-  return visit.ok ? `Delivering: ${visit.title}` : `Could not finish: ${visit.title}`
-}
-
-// Delivery by a visit: the delegate walks from its chair to the asker's desk with the
-// papers, says what it brings, the asker answers with a check (or a cross when the run
-// did not finish), and the delegate walks home. Timed on the scene clock from the end of
-// the run, so a replay shows it too. Under reduced motion nobody walks: the asker's desk
-// shows the answer, still, for as long as the visit would last.
-export function DeliveryVisit3D({
-  visit,
-  fromDesk,
-  path,
-  timeline,
-  asker,
-  askerName,
-  delegateName,
-  theme,
-  reducedMotion,
-}: {
-  visit: DeliveryVisit
-  fromDesk: DeskInfo
-  path: readonly Vec2[]
-  timeline: VisitTimeline
-  // The asker's chair, where the check shows.
-  asker: { x: number; z: number; scale: number }
-  askerName: string
-  delegateName: string
-  theme: "light" | "dark"
-  reducedMotion: boolean
-}) {
-  const clock = useContext(SceneClockContext)
-  const identity = useMemo(() => deriveCharacterIdentity(fromDesk, theme), [fromDesk, theme])
-  const seed = useMemo(() => seedFromId(fromDesk.member.id), [fromDesk.member.id])
-  const lane = laneOffset(seed)
-  const rootRef = useRef<Group>(null)
-  const paperRef = useRef<Group>(null)
-  const bubbleRef = useRef<HTMLSpanElement>(null)
-  const checkRef = useRef<HTMLSpanElement>(null)
-  const walkRef = useRef<WalkDrive>({ mode: "standing", phase: 0, speed: 0, carrying: true })
-  const last = useRef<Vec2 | null>(null)
-  const shown = useRef<VisitPhase | null>(null)
-  const start = path[0] ?? { x: asker.x, z: asker.z }
-  const checkPos: [number, number, number] = [asker.x + 0.34 * asker.scale, 1.5 * asker.scale, asker.z]
-  // A visit starts from the scene clock, not from an input: ask for the first frame here,
-  // and the frame loop keeps asking until the visit is over.
-  const invalidate = useThree((state) => state.invalidate)
-  useEffect(() => {
-    invalidate()
-  }, [invalidate, visit.runId])
-
-  useFrame((state, delta) => {
-    if (reducedMotion) return
-    const root = rootRef.current
-    if (!root) return
-    const dt = Math.max(1e-3, Math.min(delta, 0.25))
-    const age = sceneNowAt(clock.current, performance.now()) - visit.endedAt
-    const sample = sampleVisit(timeline, age)
-    const point = pointWithLane(path, sample.travel, lane)
-    const prev = last.current ?? point
-    const moved = Math.hypot(point.x - prev.x, point.z - prev.z)
-    last.current = point
-    const walking = sample.phase === "out" || sample.phase === "back"
-    const drive = walkRef.current
-    drive.mode = walking && sample.speed > 0.02 ? "walking" : "standing"
-    drive.phase += walkPhaseDelta(moved)
-    drive.speed = walking ? sample.speed : 0
-    drive.carrying = sample.phase === "out" || sample.phase === "deliver"
-    root.position.set(point.x, 0, point.z)
-    if (moved > 1e-4) {
-      root.rotation.y = dampAngle(root.rotation.y, Math.atan2(point.x - prev.x, point.z - prev.z), 12, dt)
-    } else if (sample.phase === "deliver" || sample.phase === "check") {
-      root.rotation.y = dampAngle(root.rotation.y, Math.atan2(asker.x - point.x, asker.z - point.z), 8, dt)
-    }
-    if (paperRef.current) paperRef.current.visible = drive.carrying
-    if (shown.current !== sample.phase) {
-      shown.current = sample.phase
-      if (bubbleRef.current) bubbleRef.current.style.opacity = sample.phase === "deliver" ? "1" : "0"
-      if (checkRef.current) checkRef.current.style.opacity = sample.phase === "check" ? "1" : "0"
-    }
-    if (sample.phase !== "done") state.invalidate()
-  })
-
-  const check = (
-    <Billboard position={checkPos}>
-      <Html center transform={false} zIndexRange={[16, 0]}>
-        <span
-          ref={checkRef}
-          data-testid={`visit3d-check-${visit.runId}`}
-          role="img"
-          aria-label={visit.ok ? `${askerName} got it from ${delegateName}` : `${askerName} heard back from ${delegateName}`}
-          className={cx(
-            "pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-opacity duration-300 motion-reduce:transition-none",
-            visit.ok ? "border-ok bg-ok-soft text-ok" : "border-danger bg-danger-soft text-danger",
-          )}
-          style={{ opacity: reducedMotion ? 1 : 0 }}
-        >
-          <svg viewBox="0 0 12 12" className="h-4 w-4" fill="none" aria-hidden="true">
-            {visit.ok ? (
-              <path d="M2.5 6.2 5 8.7 9.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-            ) : (
-              <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            )}
-          </svg>
-        </span>
-      </Html>
-    </Billboard>
-  )
-
-  if (reducedMotion) return check
-
-  return (
-    <group>
-      {check}
-      <group ref={rootRef} position={[start.x, 0, start.z]} dispose={null}>
-        <StandingFigure>
-          <CharacterRig
-            identity={identity}
-            seed={seed}
-            pose="idle"
-            animated
-            seated={false}
-            walkRef={walkRef}
-            carrying
-            armExtra={<CarriedPapers paperRef={paperRef} color={identity.mainColor} />}
-          />
-        </StandingFigure>
-        <Billboard position={[0, 1.62 * FIGURE_SCALE, 0]}>
-          <Html center transform={false} zIndexRange={[16, 0]}>
-            <span
-              ref={bubbleRef}
-              data-testid={`visit3d-bubble-${visit.runId}`}
-              className="pointer-events-none block max-w-56 select-none truncate whitespace-nowrap rounded-xl border border-accent bg-surface px-2 py-0.5 font-sans text-[11px] font-medium text-ink shadow-xs transition-opacity duration-150"
-              style={{ opacity: 0 }}
-            >
-              {visitBubbleText(visit)}
-            </span>
-          </Html>
-        </Billboard>
-      </group>
+          </div>
+        </Html>
+      </Billboard>
     </group>
   )
 }

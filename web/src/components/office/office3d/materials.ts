@@ -14,6 +14,7 @@ import {
   MeshStandardMaterial,
   SphereGeometry,
 } from "three"
+import { RIG } from "./motion"
 
 const standard = new Map<string, MeshStandardMaterial>()
 const basic = new Map<string, MeshBasicMaterial>()
@@ -50,9 +51,9 @@ export const CONTACT_SHADOW_MAT: Material = new MeshBasicMaterial({
 export const GEO = {
   unitBox: new BoxGeometry(1, 1, 1),
   disc: new CircleGeometry(0.5, 20),
-  torso: new BoxGeometry(0.32, 0.34, 0.24),
-  arm: new CapsuleGeometry(0.04, 0.17, 3, 6),
-  leg: new CapsuleGeometry(0.045, 0.19, 3, 6),
+  torso: new BoxGeometry(RIG.torsoW, RIG.torsoH, RIG.torsoD),
+  arm: new CapsuleGeometry(RIG.armRadius, RIG.armLength, 3, 6),
+  leg: new CapsuleGeometry(RIG.legRadius, RIG.legLength, 3, 6),
   eye: new SphereGeometry(0.026, 6, 5),
   eyeSmall: new SphereGeometry(0.021, 6, 5),
   eyeBig: new SphereGeometry(0.068, 10, 8),

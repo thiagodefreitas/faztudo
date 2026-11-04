@@ -21,7 +21,6 @@ import {
   type Office3DSceneProps,
   pruneAnimationQueue,
   SCENE_PALETTES,
-  sampleHandoffWalk,
   sampleMergePop,
   toWorld,
 } from "./scene3d"
@@ -407,17 +406,6 @@ describe("Office3DScene", () => {
       expect(handoffAnim.toMemberId).toBe("m-coder")
       expect(handoffAnim.durationMs).toBeGreaterThanOrEqual(2000)
       expect(handoffAnim.durationMs).toBeLessThanOrEqual(3000)
-
-      // Walk out carries paper towards target desk
-      const outSample = sampleHandoffWalk(handoffAnim, [-2, 0, -1], [2, 0, 1], start + 700, false)
-      expect(outSample.phase).toBe("walk_out")
-      expect(outSample.hasPaper).toBe(true)
-      expect(outSample.position[0]).toBeGreaterThan(-2)
-
-      // Walk back returns without paper
-      const backSample = sampleHandoffWalk(handoffAnim, [-2, 0, -1], [2, 0, 1], start + 1900, false)
-      expect(backSample.phase).toBe("walk_back")
-      expect(backSample.hasPaper).toBe(false)
     }
 
     // Duplicate message.posted for the same handoff is deduplicated
