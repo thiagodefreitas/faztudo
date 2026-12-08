@@ -75,6 +75,7 @@ export function useRoomView({
   const move = useCallback((next: ViewState, animate: boolean) => {
     const { geometry: g, sig: key, state: from, reducedMotion: still } = latest.current
     const target = clampState(next, g)
+    if (raf.current === null && target.zoom === from.zoom && target.cx === from.cx && target.cy === from.cy) return
     if (raf.current !== null) cancelAnimationFrame(raf.current)
     raf.current = null
     saveView(sessionStore(), key, target)
@@ -181,6 +182,7 @@ export function useRoomGestures(ref: RefObject<HTMLElement | null>, view: RoomVi
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === "mouse" && event.button !== 0) return
       if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
+      if (pointers.size >= 2) return
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
       if (pointers.size === 1) {
         origin = { x: event.clientX, y: event.clientY }
@@ -192,25 +194,27 @@ export function useRoomGestures(ref: RefObject<HTMLElement | null>, view: RoomVi
       const point = pointers.get(event.pointerId)
       if (!point) return
       const { view: v } = viewRef.current
-      const before = [...pointers.values()].map((p) => ({ ...p }))
+      const dx = event.clientX - point.x
+      const dy = event.clientY - point.y
       point.x = event.clientX
       point.y = event.clientY
       const box = el.getBoundingClientRect()
       if (box.width <= 0 || box.height <= 0) return
 
-      if (pointers.size >= 2) {
-        const [a0, b0] = before
-        const [a1, b1] = [...pointers.values()]
-        if (!a0 || !b0 || !a1 || !b1) return
-        const d0 = Math.hypot(a0.x - b0.x, a0.y - b0.y)
-        const d1 = Math.hypot(a1.x - b1.x, a1.y - b1.y)
-        const m0 = { x: (a0.x + b0.x) / 2, y: (a0.y + b0.y) / 2 }
-        const m1 = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 }
+      if (pointers.size === 2) {
+        const pair = pointers.values()
+        const first = pair.next().value
+        const other = first === point ? pair.next().value : first
+        if (!other) return
+        const d0 = Math.hypot(point.x - dx - other.x, point.y - dy - other.y)
+        const d1 = Math.hypot(point.x - other.x, point.y - other.y)
+        const { fx, fy } = fractions((point.x - dx + other.x) / 2, (point.y - dy + other.y) / 2)
         dragging = true
-        const { fx, fy } = fractions(m1.x, m1.y)
-        if (d0 > 0 && d1 > 0) v.adjust((s, g) => zoomAround(s, g, d1 / d0, fx, fy))
-        const r = viewRef.current.view.rect
-        v.adjust((s, g) => panState(s, g, (-(m1.x - m0.x) / box.width) * r.w, (-(m1.y - m0.y) / box.height) * r.h))
+        v.adjust((state, g) => {
+          const zoomed = d0 > 0 && d1 > 0 ? zoomAround(state, g, d1 / d0, fx, fy) : state
+          const rect = viewRect(zoomed, g)
+          return panState(zoomed, g, (-dx * rect.w) / (2 * box.width), (-dy * rect.h) / (2 * box.height))
+        })
         return
       }
 
@@ -224,12 +228,10 @@ export function useRoomGestures(ref: RefObject<HTMLElement | null>, view: RoomVi
           // The pointer may already be gone; the drag still works from move events.
         }
       }
-      const prev = before[0]
-      if (!prev) return
-      const r = v.rect
-      v.adjust((s, g) =>
-        panState(s, g, (-(event.clientX - prev.x) / box.width) * r.w, (-(event.clientY - prev.y) / box.height) * r.h),
-      )
+      v.adjust((s, g) => {
+        const rect = viewRect(s, g)
+        return panState(s, g, (-dx * rect.w) / box.width, (-dy * rect.h) / box.height)
+      })
     }
 
     const onPointerEnd = (event: PointerEvent) => {
@@ -263,6 +265,8 @@ export function useRoomGestures(ref: RefObject<HTMLElement | null>, view: RoomVi
     el.addEventListener("pointermove", onPointerMove)
     el.addEventListener("pointerup", onPointerEnd)
     el.addEventListener("pointercancel", onPointerEnd)
+    el.addEventListener("pointerleave", onPointerEnd)
+    el.addEventListener("lostpointercapture", onPointerEnd)
     el.addEventListener("click", onClickCapture, true)
     el.addEventListener("touchmove", onTouchMove, { passive: false })
     return () => {
@@ -271,6 +275,8 @@ export function useRoomGestures(ref: RefObject<HTMLElement | null>, view: RoomVi
       el.removeEventListener("pointermove", onPointerMove)
       el.removeEventListener("pointerup", onPointerEnd)
       el.removeEventListener("pointercancel", onPointerEnd)
+      el.removeEventListener("pointerleave", onPointerEnd)
+      el.removeEventListener("lostpointercapture", onPointerEnd)
       el.removeEventListener("click", onClickCapture, true)
       el.removeEventListener("touchmove", onTouchMove)
     }

@@ -1,3 +1,4 @@
+import { useId } from "react"
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
 import type { PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
 import { LOUNGE_LABEL_W, layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
@@ -5,12 +6,10 @@ import type { DayPhase } from "./life"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
 const ZONE_TINTS = [
-  "var(--color-accent-soft)",
-  "var(--color-agent-2-soft)",
-  "var(--color-agent-5-soft)",
-  "var(--color-agent-4-soft)",
-  "var(--color-agent-1-soft)",
-  "var(--color-ok-soft)",
+  "var(--office-sage)",
+  "var(--office-sand)",
+  "var(--office-blue)",
+  "var(--office-rose)",
 ]
 
 // The room around the desks: floor, wall, task board, lane meter strip, rug
@@ -226,12 +225,11 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
         width={lounge.w}
         height={lounge.h}
         rx="16"
-        fill="var(--color-agent-5-soft)"
-        fillOpacity="0.8"
+        fill="var(--office-blue)"
         stroke="var(--color-line)"
         {...(onClick ? { onClick: () => onClick(lounge), style: AREA_CLICK_STYLE } : {})}
       />
-      <text x={lounge.x + 14} y={lounge.y + 20} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
+      <text x={lounge.x + 14} y={lounge.y + 20} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
         Lounge
       </text>
       <text data-testid="lounge-free" x={lounge.x + 14} y={lounge.y + 37} fontSize="12" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
@@ -239,12 +237,12 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
       </text>
       {/* A warm corner: a long sofa for the figures to sit on, and a cushion. */}
       <g aria-hidden="true">
-        <ellipse cx={sx + sw / 2} cy={base + 6} rx={sw / 2 + 6} ry="22" fill="#ffd9a0" fillOpacity="0.25" />
-        <rect x={sx} y={base - 50} width={sw} height="42" rx="13" fill="var(--color-agent-2-soft)" stroke="var(--color-line)" />
-        <rect x={sx - 6} y={base - 32} width="14" height="40" rx="7" fill="var(--color-agent-2)" fillOpacity="0.6" stroke="var(--color-line)" />
-        <rect x={sx + sw - 8} y={base - 32} width="14" height="40" rx="7" fill="var(--color-agent-2)" fillOpacity="0.6" stroke="var(--color-line)" />
-        <rect x={sx + 6} y={base - 8} width={sw - 12} height="16" rx="8" fill="var(--color-agent-2)" fillOpacity="0.45" stroke="var(--color-line)" strokeOpacity="0.7" />
-        <rect x={sx + sw - 30} y={base - 44} width="16" height="16" rx="5" fill="var(--color-warn)" fillOpacity="0.55" transform={`rotate(10 ${sx + sw - 22} ${base - 36})`} />
+        <rect x={sx - 2} y={base - 46} width={sw + 4} height="57" rx="16" fill="#233647" opacity="0.18" />
+        <rect x={sx} y={base - 50} width={sw} height="55" rx="16" fill="var(--office-sofa-edge)" />
+        <rect x={sx + 5} y={base - 46} width={sw - 10} height="35" rx="10" fill="var(--office-sofa)" />
+        <rect x={sx + 8} y={base - 11} width={sw - 16} height="13" rx="6" fill="var(--office-sofa)" />
+        <rect x={sx + sw - 35} y={base - 43} width="18" height="15" rx="4" fill="var(--office-sand)" transform={`rotate(13 ${sx + sw - 26} ${base - 35})`} />
+        <path d={`M${sx + 19} ${base - 42}H${sx + sw - 19}`} stroke="white" strokeOpacity="0.22" strokeWidth="1.1" strokeLinecap="round" />
       </g>
     </g>
   )
@@ -306,18 +304,19 @@ export function RoomBackdrop({
     onAreaClick ? { onClick: () => onAreaClick(area), style: AREA_CLICK_STYLE } : {}
   const compact = width < 640
   const fixtures = layoutWallFixtures(width, taskNotes, laneBars)
+  const floorPattern = useId()
   return (
     <g>
       <defs>
-        <pattern id="office-grid" width="48" height="48" patternUnits="userSpaceOnUse">
-          <path d="M48 0H0V48" fill="none" stroke="var(--color-line)" strokeWidth="1" strokeOpacity="0.22" />
+        <pattern id={floorPattern} width="136" height="48" patternUnits="userSpaceOnUse">
+          <path d="M0 0H136M0 24H136M41 0V24M109 24V48" fill="none" stroke="var(--office-seam)" strokeWidth="0.8" />
         </pattern>
       </defs>
-      <rect width={width} height={height} fill="var(--color-canvas)" />
-      <rect width={width} height={height} fill="url(#office-grid)" />
+      <rect width={width} height={height} fill="var(--office-floor)" />
+      <rect width={width} height={height} fill={`url(#${floorPattern})`} />
 
-      <rect width={width} height={WALL_H} fill="var(--color-sidebar)" />
-      <rect y={WALL_H - 3} width={width} height="3" fill="var(--color-line)" />
+      <rect width={width} height={WALL_H} fill="var(--office-wall)" />
+      <rect y={WALL_H - 3} width={width} height="3" fill="var(--office-seam)" />
       {fixtures.windows.map((x) => (
         <Window key={x} x={x} />
       ))}
@@ -335,13 +334,12 @@ export function RoomBackdrop({
             y={zone.y}
             width={zone.w}
             height={zone.h}
-            rx="16"
+            rx="18"
             fill={ZONE_TINTS[index % ZONE_TINTS.length]}
-            fillOpacity="0.85"
-            stroke="var(--color-line)"
+            stroke="var(--office-seam)"
             {...areaProps(zone)}
           />
-          <text x={zone.x + 14} y={zone.y + 16} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
+          <text x={zone.x + 14} y={zone.y + 19} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
             {zone.label}
           </text>
           {alarmZoneIds?.has(zone.id) && (
@@ -365,9 +363,8 @@ export function RoomBackdrop({
                 width={pod.w}
                 height={pod.h}
                 rx="12"
-                fill="var(--color-surface)"
-                fillOpacity="0.92"
-                stroke="var(--color-line)"
+                fill="var(--office-paper)"
+                fillOpacity="0.19"
                 {...areaProps(pod)}
               />
             </g>
@@ -387,9 +384,7 @@ export function RoomBackdrop({
       {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} onClick={onAreaClick} />}
       <DayTint width={width} height={height} phase={phase} />
 
-      {/* With a lounge the floor keeps a clear band; one plant stands in it, away from the legend. */}
-      <Plant x={width - (compact ? 26 : 40)} y={lounge ? height - 8 : height - 22} size={lounge ? 0.95 : 1.2} />
-      {!lounge && <Plant x={compact ? 26 : 40} y={height - 22} size={1.2} />}
+      {!compact && <Plant x={width - 30} y={WALL_H - 6} size={0.85} />}
     </g>
   )
 }

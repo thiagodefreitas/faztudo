@@ -1,4 +1,4 @@
-import { Billboard, Html } from "@react-three/drei"
+import { SceneLabel } from "./scene-label"
 import { useFrame, useThree } from "@react-three/fiber"
 import { type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Group, Mesh } from "three"
@@ -95,9 +95,7 @@ function CarriedPapers({ paperRef, color }: { paperRef: RefObject<Group | null>;
 // The frame loop owns the figure's transform: the group gets no position or rotation
 // props, so a re-render never snaps it anywhere, and every walk starts from where the
 // figure stands at that moment. A new lounge spot (the headcount changed) is a short walk
-// from here to there, never a jump back to the desk. The label is an Html root that stays
-// mounted too, and only its content changes: tearing an Html root down inside a render
-// is what logged "Attempted to synchronously unmount a root" before.
+// from here to there.
 export function AwayFigure3D({
   mode,
   identity,
@@ -355,73 +353,71 @@ export function AwayFigure3D({
           </group>
         </>
       )}
-      <Billboard position={[0, chipY * FIGURE_SCALE, 0]}>
-        <Html center transform={false} zIndexRange={[14, 0]}>
-          {visiting && visit ? (
-            <span
-              ref={bubbleRef}
-              data-testid={`visit3d-bubble-${visit.visit.runId}`}
-              role="status"
-              aria-label={`${label}: ${visitBubbleText(visit.visit)}`}
-              className="pointer-events-none block max-w-56 select-none truncate whitespace-nowrap rounded-xl border border-accent bg-surface px-2 py-0.5 font-sans text-[11px] font-medium text-ink shadow-xs transition-opacity duration-150"
-              style={{ opacity: 0 }}
-            >
-              {visitBubbleText(visit.visit)}
-            </span>
-          ) : showChip ? (
-            // A quiet head chip rides on the figure (no collision shift, so it never drifts);
-            // the full name shows on hover, focus, and when selected. On a phone canvas the
-            // chips would overlap, so the room overlay carries the lounge names instead.
-            <div className="group relative flex flex-col items-center">
-              {chat && arrived && (
-                <span
-                  data-testid={`lounge-chat3d-${memberId}`}
-                  data-visible={chat.visible ? "true" : "false"}
-                  aria-hidden={chat.visible ? undefined : true}
-                  aria-label={`${label} says: ${chat.line}`}
-                  className="pointer-events-none absolute bottom-full mb-7 select-none whitespace-nowrap rounded-xl border border-line bg-surface px-2 py-0.5 font-sans text-[11px] text-ink shadow-xs"
-                  style={{
-                    opacity: chat.visible ? 1 : 0,
-                    transition: `opacity ${chat.visible ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out`,
-                  }}
-                >
-                  {chat.line}
-                </span>
-              )}
-              <button
-                type="button"
-                data-testid={`desk3d-${memberId}`}
-                data-whereabouts={mode === "returning" ? "returning" : "lounge"}
-                aria-label={`${label}, ${stateLabel}, ${headingText(mode, arrived)}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onSelect(desk)
-                }}
-                className="rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              >
-                <span
-                  data-testid={`desk3d-label-${memberId}`}
-                  data-selected={selected ? "true" : undefined}
-                  title={label}
-                  className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 bg-surface px-0.5 font-sans text-[9px] font-bold leading-none text-ink shadow-xs"
-                  style={{ borderColor: identity.mainColor }}
-                >
-                  {monogram || "?"}
-                </span>
-              </button>
+      <SceneLabel position={[0, chipY * FIGURE_SCALE, 0]} center layer={14}>
+        {visiting && visit ? (
+          <span
+            ref={bubbleRef}
+            data-testid={`visit3d-bubble-${visit.visit.runId}`}
+            role="status"
+            aria-label={`${label}: ${visitBubbleText(visit.visit)}`}
+            className="pointer-events-none block max-w-56 select-none truncate whitespace-nowrap rounded-xl border border-accent bg-surface px-2 py-0.5 font-sans text-[11px] font-medium text-ink shadow-xs transition-opacity duration-150"
+            style={{ opacity: 0 }}
+          >
+            {visitBubbleText(visit.visit)}
+          </span>
+        ) : showChip ? (
+          // A quiet head chip rides on the figure (no collision shift, so it never drifts);
+          // the full name shows on hover, focus, and when selected. On a phone canvas the
+          // chips would overlap, so the room overlay carries the lounge names instead.
+          <div className="group relative flex flex-col items-center">
+            {chat && arrived && (
               <span
-                data-testid={`lounge-name-${memberId}`}
-                className={
-                  "pointer-events-none absolute bottom-full mb-1 max-w-36 truncate whitespace-nowrap rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs group-focus-within:opacity-100 group-hover:opacity-100 " +
-                  (selected ? "opacity-100" : "opacity-0")
-                }
+                data-testid={`lounge-chat3d-${memberId}`}
+                data-visible={chat.visible ? "true" : "false"}
+                aria-hidden={chat.visible ? undefined : true}
+                aria-label={`${label} says: ${chat.line}`}
+                className="pointer-events-none absolute bottom-full mb-7 select-none whitespace-nowrap rounded-xl border border-line bg-surface px-2 py-0.5 font-sans text-[11px] text-ink shadow-xs"
+                style={{
+                  opacity: chat.visible ? 1 : 0,
+                  transition: `opacity ${chat.visible ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out`,
+                }}
               >
-                {label}
+                {chat.line}
               </span>
-            </div>
-          ) : null}
-        </Html>
-      </Billboard>
+            )}
+            <button
+              type="button"
+              data-testid={`desk3d-${memberId}`}
+              data-whereabouts={mode === "returning" ? "returning" : "lounge"}
+              aria-label={`${label}, ${stateLabel}, ${headingText(mode, arrived)}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                onSelect(desk)
+              }}
+              className="rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <span
+                data-testid={`desk3d-label-${memberId}`}
+                data-selected={selected ? "true" : undefined}
+                title={label}
+                className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 bg-surface px-0.5 font-sans text-[9px] font-bold leading-none text-ink shadow-xs"
+                style={{ borderColor: identity.mainColor }}
+              >
+                {monogram || "?"}
+              </span>
+            </button>
+            <span
+              data-testid={`lounge-name-${memberId}`}
+              className={
+                "pointer-events-none absolute bottom-full mb-1 max-w-36 truncate whitespace-nowrap rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs group-focus-within:opacity-100 group-hover:opacity-100 " +
+                (selected ? "opacity-100" : "opacity-0")
+              }
+            >
+              {label}
+            </span>
+          </div>
+        ) : null}
+      </SceneLabel>
     </group>
   )
 }

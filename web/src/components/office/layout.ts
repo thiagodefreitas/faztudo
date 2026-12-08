@@ -6,7 +6,7 @@ import type { DeskInfo } from "./state"
 // The room is one SVG. Everything here is in its user units, so the picture
 // scales with the viewport and the layout stays plain arithmetic.
 export const ROOM_W = 1200
-export const COMPACT_ROOM_W = 390
+export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
 export const DESK_W = 120
 export const DESK_H = 108
@@ -24,9 +24,6 @@ const DESK_GAP_Y = 6
 const POD_COLS = 2
 const POD_SIZE = 4
 const BOTTOM = 12
-// With a lounge the floor keeps a clear band at the bottom, so the legend and the zoom
-// controls that float over the room never cover the lounge or the rug.
-const BOTTOM_CLEAR = 52
 
 export const POD_W = POD_COLS * DESK_W + DESK_GAP_X + 2 * POD_PAD
 
@@ -208,19 +205,23 @@ export function layoutRoom(desks: DeskInfo[], options?: LayoutRoomOptions): Room
   let best: RoomLayout | null = null
   let bestScale = 0
   for (const width of WIDE_ROOM_WIDTHS) {
-    const room = layoutRoomAt(desks, options, width)
-    if (room.zones.some((zone) => zone.x + zone.w > width - MARGIN + 0.5)) continue
-    // The scale at which the room fits the container: the tighter axis wins.
-    const scale = Math.min(aspect / room.width, 1 / room.height)
-    if (scale > bestScale * 1.0001) {
-      best = room
-      bestScale = scale
+    // The 2D floor can place small departments above each other beside a large one.
+    // That keeps characters larger when the workspace sidebar takes some width.
+    const arrangements = options?.lounge ? [false, true] : [false]
+    for (const stacked of arrangements) {
+      const room = layoutRoomAt(desks, options, width, stacked)
+      if (room.zones.some((zone) => zone.x + zone.w > width - MARGIN + 0.5)) continue
+      const scale = Math.min(aspect / room.width, 1 / room.height)
+      if (scale > bestScale * 1.0001) {
+        best = room
+        bestScale = scale
+      }
     }
   }
   return best ?? layoutRoomAt(desks, options, ROOM_W)
 }
 
-function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined, roomWidth: number): RoomLayout {
+function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined, roomWidth: number, stacked = false): RoomLayout {
   const compact = Boolean(options?.compact)
   const margin = compact ? COMPACT_MARGIN : MARGIN
   const specs = zonesOf(desks, options?.departments)
@@ -245,17 +246,37 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
   const zones: PlacedZone[] = []
   const seats: Seat[] = []
   let y = WALL_H + 8
-  for (const row of rows) {
-    const total = row.reduce((sum, box) => sum + box.w, 0) + (row.length - 1) * ZONE_GAP
-    let x = Math.max(margin, (roomWidth - total) / 2)
-    let tallest = 0
-    for (const box of row) {
-      zones.push({ id: box.id, label: box.label, x, y, w: box.w, h: box.h, pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + y })) })
-      for (const seat of box.seats) seats.push({ ...seat, x: seat.x + x, y: seat.y + y })
-      x += box.w + ZONE_GAP
-      tallest = Math.max(tallest, box.h)
+  function placeBox(box: ZoneBox, x: number, top: number) {
+    zones.push({ id: box.id, label: box.label, x, y: top, w: box.w, h: box.h,
+      pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + top })) })
+    for (const seat of box.seats) seats.push({ ...seat, x: seat.x + x, y: seat.y + top })
+  }
+
+  const anchor = boxes.at(-1)
+  const column = boxes.slice(0, -1)
+  const columnWidth = Math.max(0, ...column.map((box) => box.w))
+  if (stacked && anchor && column.length >= 2 && anchor.w > columnWidth &&
+      columnWidth + ZONE_GAP + anchor.w <= roomWidth - 2 * margin) {
+    const x = (roomWidth - columnWidth - ZONE_GAP - anchor.w) / 2
+    let top = y
+    for (const box of column) {
+      placeBox(box, x, top)
+      top += box.h + ZONE_GAP
     }
-    y += tallest + ZONE_GAP
+    placeBox(anchor, x + columnWidth + ZONE_GAP, y)
+    y = Math.max(top, y + anchor.h + ZONE_GAP)
+  } else {
+    for (const row of rows) {
+      const total = row.reduce((sum, box) => sum + box.w, 0) + (row.length - 1) * ZONE_GAP
+      let x = Math.max(margin, (roomWidth - total) / 2)
+      let tallest = 0
+      for (const box of row) {
+        placeBox(box, x, y)
+        x += box.w + ZONE_GAP
+        tallest = Math.max(tallest, box.h)
+      }
+      y += tallest + ZONE_GAP
+    }
   }
 
   const directors = desks.filter((desk) => desk.isDirector)
@@ -300,7 +321,7 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     }
   }
 
-  return cropToContent({ width: roomWidth, height: y + (lounge ? BOTTOM_CLEAR : BOTTOM), zones, seats, rug, lounge }, compact)
+  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug, lounge }, compact)
 }
 
 export interface LoungeSlot {
@@ -392,14 +413,14 @@ const BAR_H = 32
 const BAR_GAP = 6
 const BOARD_GAP = 10
 
-function boardWidthForNotes(count: number): number {
+function boardWidthForNotes(count: number, label: number, note: number): number {
   if (count <= 0) return 0
-  return BOARD_LABEL_W + BOARD_PAD * 2 + count * NOTE_W + (count - 1) * NOTE_GAP
+  return label + BOARD_PAD * 2 + count * note + (count - 1) * NOTE_GAP
 }
 
-function stripWidthForBars(count: number): number {
+function stripWidthForBars(count: number, label: number, bar: number): number {
   if (count <= 0) return 0
-  return BOARD_LABEL_W + BOARD_PAD * 2 + count * BAR_W + (count - 1) * BAR_GAP
+  return label + BOARD_PAD * 2 + count * bar + (count - 1) * BAR_GAP
 }
 
 function overlapsRange(aStart: number, aEnd: number, bStart: number, bEnd: number, pad = 8): boolean {
@@ -422,9 +443,12 @@ export function layoutWallFixtures(
   const minWallX = compact ? 52 : 12
   const maxWallX = width - (compact ? 16 : 12)
   const availW = maxWallX - minWallX
+  const labelWidth = compact ? 40 : BOARD_LABEL_W
+  const noteWidth = compact ? 82 : NOTE_W
+  const barWidth = compact ? 60 : BAR_W
 
-  const minOneNote = boardWidthForNotes(1)
-  const minOneBar = stripWidthForBars(1)
+  const minOneNote = boardWidthForNotes(1, labelWidth, noteWidth)
+  const minOneBar = stripWidthForBars(1, labelWidth, barWidth)
   if (availW < Math.min(minOneNote, minOneBar)) {
     return { taskBoard: null, laneStrip: null, windows: [], shelves: [] }
   }
@@ -437,8 +461,8 @@ export function layoutWallFixtures(
 
   // Shrink counts until the combined width fits inside availW.
   while (noteCount > 0 || barCount > 0) {
-    const nw = boardWidthForNotes(noteCount)
-    const bw = stripWidthForBars(barCount)
+    const nw = boardWidthForNotes(noteCount, labelWidth, noteWidth)
+    const bw = stripWidthForBars(barCount, labelWidth, barWidth)
     const gap = noteCount > 0 && barCount > 0 ? BOARD_GAP : 0
     if (nw + gap + bw <= availW) break
     if (barCount > noteCount && barCount > 1) {
@@ -452,8 +476,8 @@ export function layoutWallFixtures(
     }
   }
 
-  const nw = boardWidthForNotes(noteCount)
-  const bw = stripWidthForBars(barCount)
+  const nw = boardWidthForNotes(noteCount, labelWidth, noteWidth)
+  const bw = stripWidthForBars(barCount, labelWidth, barWidth)
   const gap = noteCount > 0 && barCount > 0 ? BOARD_GAP : 0
   const totalW = nw + gap + bw
   const startX = compact
@@ -465,9 +489,9 @@ export function layoutWallFixtures(
   if (noteCount > 0) {
     const placedNotes: PlacedTaskNote[] = notes.slice(0, noteCount).map((note, i) => ({
       note,
-      x: cursorX + BOARD_LABEL_W + BOARD_PAD + i * (NOTE_W + NOTE_GAP),
+      x: cursorX + labelWidth + BOARD_PAD + i * (noteWidth + NOTE_GAP),
       y: BOARD_Y + 6,
-      w: NOTE_W,
+      w: noteWidth,
       h: NOTE_H,
     }))
     taskBoard = {
@@ -484,9 +508,9 @@ export function layoutWallFixtures(
   if (barCount > 0) {
     const placedBars: PlacedLaneBar[] = bars.slice(0, barCount).map((bar, i) => ({
       bar,
-      x: cursorX + BOARD_LABEL_W + BOARD_PAD + i * (BAR_W + BAR_GAP),
+      x: cursorX + labelWidth + BOARD_PAD + i * (barWidth + BAR_GAP),
       y: BOARD_Y + 7,
-      w: BAR_W,
+      w: barWidth,
       h: BAR_H,
       fillH: Math.max(4, Math.round(BAR_H * bar.fillRatio)),
     }))

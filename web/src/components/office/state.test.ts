@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { Approval, Department, Lane, Member, Run } from "../../types"
 import { derive2DCharacterView, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { runLineOf } from "./desk"
-import { layoutRoom, layoutWallFixtures } from "./layout"
+import { COMPACT_ROOM_W, layoutRoom, layoutWallFixtures } from "./layout"
 import {
   deriveMemberDesk,
   deriveOfficeDesks,
@@ -525,12 +525,12 @@ describe("derive2DCharacterView and layoutWallFixtures", () => {
     expect(desktopWall.laneStrip).not.toBeNull()
     expect(desktopWall.laneStrip?.bars).toHaveLength(2)
 
-    const compactWall = layoutWallFixtures(390, notes, bars)
+    const compactWall = layoutWallFixtures(COMPACT_ROOM_W, notes, bars)
     expect(compactWall.taskBoard).not.toBeNull()
     expect(compactWall.laneStrip).not.toBeNull()
     expect(
       (compactWall.taskBoard?.w ?? 0) + (compactWall.laneStrip?.w ?? 0),
-    ).toBeLessThanOrEqual(390)
+    ).toBeLessThanOrEqual(COMPACT_ROOM_W)
 
     const tinyWall = layoutWallFixtures(180, notes, bars)
     expect(tinyWall.taskBoard).toBeNull()

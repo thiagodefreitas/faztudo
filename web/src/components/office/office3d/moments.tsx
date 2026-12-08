@@ -1,4 +1,4 @@
-import { Billboard, Html } from "@react-three/drei"
+import { SceneLabel } from "./scene-label"
 import { useFrame, useThree } from "@react-three/fiber"
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import {
@@ -92,21 +92,18 @@ export function LoungeSet3D({
       <mesh position={[layout.plant.x, 0.28, layout.plant.z]} material={stdMat(palette.accent, 0.85)}>
         <sphereGeometry args={[0.16, 10, 8]} />
       </mesh>
-      {/* Always mounted: an Html root torn down during a render logs a React error. */}
-      <Billboard position={[layout.x, 1.55, layout.z]}>
-        <Html center transform={false} zIndexRange={[11, 0]}>
-          {compactNames && compactNames.length > 0 ? (
-            <span
-              data-testid="lounge3d-count"
-              aria-hidden="true"
-              title={compactNames.join(", ")}
-              className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted shadow-xs"
-            >
-              Lounge {compactNames.length}
-            </span>
-          ) : null}
-        </Html>
-      </Billboard>
+      <SceneLabel position={[layout.x, 1.55, layout.z]} center layer={11} interactive={false}>
+        {compactNames && compactNames.length > 0 ? (
+          <span
+            data-testid="lounge3d-count"
+            aria-hidden="true"
+            title={compactNames.join(", ")}
+            className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted shadow-xs"
+          >
+            Lounge {compactNames.length}
+          </span>
+        ) : null}
+      </SceneLabel>
     </group>
   )
 }

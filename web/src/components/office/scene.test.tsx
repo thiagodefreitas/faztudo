@@ -123,7 +123,7 @@ const approvals: Approval[] = [
     channel_id: "ch-ship",
     requested_by: "m-codex",
     title: "Approve migration commit",
-    detail: "Adds office route",
+    detail: "Adds office route. Run `npm test`.",
     commit_message: "feat: add office route",
     options: [
       { key: "merge", label: "Merge", style: "primary" },
@@ -242,6 +242,7 @@ describe("OfficeScene", () => {
     expect(onOpenApproval.mock.calls[0]?.[0]?.approvalChannelId).toBe("ch-ship")
 
     const miniCard = screen.getByTestId("mini-approval-card")
+    expect(miniCard.querySelector("code")).toHaveTextContent("npm test")
     expect(miniCard).toHaveTextContent("Approve migration commit")
     fireEvent.click(within(miniCard).getByRole("button", { name: "Merge" }))
     expect(onResolveApproval).toHaveBeenCalledWith(

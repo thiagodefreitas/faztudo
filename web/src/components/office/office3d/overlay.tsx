@@ -179,7 +179,7 @@ export function RoomOverlay({
               Reset view
             </button>
             <span className="text-[11px] text-muted max-sm:hidden">
-              Arrows orbit, +/- zoom, Tab cycles desks, F fits the room
+              Arrows orbit, +/- zoom, [ and ] cycle desks, F fits the room
             </span>
           </div>
 

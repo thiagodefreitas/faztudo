@@ -225,10 +225,10 @@ export function sampleRig(input: RigInput, t: number, seed: number): RigTargets 
   const breathRate = input.pose === "failed" ? 0.55 : input.wait?.dozing ? 0.8 : 1.6
   out.breath = Math.sin(tt * breathRate) * (input.wait?.dozing ? 0.03 : 0.016)
 
-  // Blinks: every 3 to 5.5 s per agent, about 130 ms with the eyes almost shut.
+  // Each blink eases shut and open, with a different rhythm for each agent.
   const blinkEvery = 3 + hash01(seed, 1) * 2.5
   const blinkLocal = ((tt % blinkEvery) + blinkEvery) % blinkEvery
-  out.blink = blinkLocal < 0.13 && !input.wait?.dozing ? 0.1 : input.wait?.dozing ? 0.15 : 1
+  out.blink = input.wait?.dozing ? 0.15 : 1 - 0.9 * envelope(blinkLocal / 0.18) ** 2
 
   if (isCheering(input.cheerAgeMs)) {
     // The success beat: stand up, stretch with one hand raised high, sit back down.
@@ -259,9 +259,9 @@ export function sampleRig(input: RigInput, t: number, seed: number): RigTargets 
     out.armLZ = -0.08
     out.armRZ = 0.08
     // Body is highest as the legs pass each other, twice per cycle.
-    out.hipY = ((Math.cos(input.walkPhase * 2) + 1) / 2) * 0.035 * s
+    out.hipY = ((Math.cos(input.walkPhase * 2) + 1) / 2) * 0.025 * s
     out.lean = 0.1 * s
-    out.sway = Math.sin(input.walkPhase) * 0.045 * s
+    out.sway = Math.sin(input.walkPhase) * 0.032 * s
     out.headPitch = -0.04 * s
     out.headYaw = -Math.sin(input.walkPhase) * 0.04 * s
     return out

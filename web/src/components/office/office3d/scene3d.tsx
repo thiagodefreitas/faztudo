@@ -1,9 +1,10 @@
+import { SceneLabel } from "./scene-label"
 import * as Dialog from "@radix-ui/react-dialog"
-import { Billboard, Edges, Html } from "@react-three/drei"
+import { Edges } from "@react-three/drei"
 import type { GridHelper, Mesh } from "three"
 import { Canvas, useFrame, useThree } from "@react-three/fiber"
 import { useQueryClient } from "@tanstack/react-query"
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { api } from "../../../api/client"
 import type { ThemeChoice } from "../../../lib/theme"
 import { onStreamEvent } from "../../../state/bus"
@@ -111,6 +112,7 @@ import {
   openingCameraPose,
   type CameraPose,
   type OrbitDelta,
+  ZOOM_STEP,
 } from "./camera"
 
 export * from "./animations"
@@ -166,9 +168,9 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     warn: "#8a4b08",
     danger: "#b42318",
     code: "#eef2f5",
-    deskTop: "#efe2d0",
-    deskBody: "#c9ae90",
-    chair: "#a67c52",
+    deskTop: "#ede7dd",
+    deskBody: "#b0a69a",
+    chair: "#867668",
     directorTop: "#d7efe9",
     floor: "#f2f5f7",
     wall: "#e3e9ee",
@@ -192,9 +194,9 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     code: "#0b0f12",
     // Lighter wood and a mid-grey floor: the room has to stand out from the dark page
     // and the furniture from the floor (the dark theme read as one murky block).
-    deskTop: "#a08667",
-    deskBody: "#6e5a48",
-    chair: "#a3826a",
+    deskTop: "#a69581",
+    deskBody: "#746959",
+    chair: "#9b856f",
     directorTop: "#2f6a60",
     floor: "#465b68",
     wall: "#5f7787",
@@ -211,8 +213,9 @@ export function isWebGLAvailable(): boolean {
   if (typeof window.WebGLRenderingContext === "undefined") return false
   try {
     const canvas = document.createElement("canvas")
-    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl") ?? canvas.getContext("experimental-webgl")
-    return Boolean(gl)
+    const gl = canvas.getContext("webgl2")
+    gl?.getExtension("WEBGL_lose_context")?.loseContext()
+    return gl !== null
   } catch {
     return false
   }
@@ -316,20 +319,18 @@ function FloorName({
   return (
     <group>
       <LabelPlacement id={id} placementsRef={placementsRef} targetRef={ref} />
-      <Billboard position={position}>
-        <Html center transform={false} zIndexRange={[5, 0]}>
-          <button
-            ref={ref}
-            type="button"
-            data-testid={testId}
-            aria-label={`Zoom to ${label}`}
-            onClick={onClick}
-            className={className}
-          >
-            {label}
-          </button>
-        </Html>
-      </Billboard>
+      <SceneLabel position={position} center layer={5}>
+        <button
+          ref={ref}
+          type="button"
+          data-testid={testId}
+          aria-label={`Zoom to ${label}`}
+          onClick={onClick}
+          className={className}
+        >
+          {label}
+        </button>
+      </SceneLabel>
     </group>
   )
 }
@@ -815,8 +816,7 @@ function RoomWorld({
         )
       })}
 
-      {/* Characters seated at desks. Every desk stays mounted, hidden ones included, so
-          no label's Html root is ever torn down in the middle of a render. */}
+      {/* Keep desks mounted so changing a filter preserves their animation state. */}
       {seats.map((seat) => {
         const memberId = seat.desk.member.id
         const stage = waitByMember.get(memberId)
@@ -869,7 +869,7 @@ function RoomWorld({
                 ? "visit"
                 : null
         const coords = seatWorldCoords(seat, width, height)
-        const slot = mode === "lounge" || mode === "returning" ? (loungeSlots.get(memberId) ?? lounge.slots[0] ?? null) : null
+        const slot = mode === "lounge" ? (loungeSlots.get(memberId) ?? lounge.slots[0] ?? null) : null
         return (
           <AwayFigure3D
             key={`away-${memberId}`}
@@ -1203,10 +1203,6 @@ export function Office3DScene({
     }
     return map
   }, [desks, now])
-  const slotCacheRef = useRef(loungeSlots)
-  if (loungeSlots.size > 0) {
-    slotCacheRef.current = new Map([...slotCacheRef.current, ...loungeSlots])
-  }
   // The latest verified run end per agent, for the hop and the cheer.
   const cheerByMember = useMemo(() => {
     const map = new Map<string, number>()
@@ -1264,10 +1260,15 @@ export function Office3DScene({
     })
   }, [])
 
-  const hasWorkingScreens = desks.some((desk) => desk.state === "working")
+  const visibleSeats = useMemo(
+    () => room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)),
+    [room.seats, legendActive],
+  )
+  const visibleIds = useMemo(() => new Set(visibleSeats.map((seat) => seat.desk.member.id)), [visibleSeats])
+  const hasWorkingScreens = visibleSeats.some(({ desk }) => desk.state === "working")
   // Only poses that move all the time keep the loop running: typing, a waving hand.
   // Idle, failed, dozing and done agents are still between life beats.
-  const hasMotion = desks.some((desk) => {
+  const hasMotion = visibleSeats.some(({ desk }) => {
     if (whereaboutsByMember.get(desk.member.id) === "lounge") return false
     const pose = deriveCharacterPose(desk, { reducedMotion })
     return pose.seated && isContinuousPose(pose.pose, waitVisual(waitByMember.get(desk.member.id), reducedMotion))
@@ -1283,23 +1284,17 @@ export function Office3DScene({
   const hasLife =
     !reducedMotion &&
     (hasMotion ||
-      mergesByMember.size > 0 ||
-      mentionIds.size > 0 ||
+      [...mergesByMember.keys()].some((id) => visibleIds.has(id)) ||
+      [...mentionIds].some((id) => visibleIds.has(id)) ||
       cameraMoving ||
       freshCelebration ||
-      returning.size > 0)
+      [...returning].some((id) => visibleIds.has(id)))
   const frameloop = !pageVisible ? "never" : hasLife ? "always" : "demand"
   // The page clock for effects inside the canvas, stamped after each render.
   const sceneClockRef = useRef<SceneClock>({ now, at: 0 })
   useLayoutEffect(() => {
     sceneClockRef.current = { now, at: performance.now() }
   }, [now])
-  const visibleSeats = useMemo(
-    () => room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)),
-    [room.seats, legendActive],
-  )
-  const visibleIds = useMemo(() => new Set(visibleSeats.map((seat) => seat.desk.member.id)), [visibleSeats])
-
   const focusDesk = (memberId: string) => {
     setFocusedId(memberId)
     setCameraTargetId(memberId)
@@ -1337,64 +1332,51 @@ export function Office3DScene({
     target?.focus({ preventScroll: true })
   }
 
-  useEffect(() => {
-    if (!webglAvailable || desks.length === 0) {
-      if (!selectedDesk) return
-      function onEscape(event: KeyboardEvent) {
-        if (event.key !== "Escape") return
-        if (isTypingTarget(event.target)) return
-        closePanel()
-      }
-      window.addEventListener("keydown", onEscape)
-      return () => window.removeEventListener("keydown", onEscape)
-    }
+  function adjustCamera(delta: Partial<OrbitDelta>) {
+    orbitDeltaRef.current.yaw += delta.yaw ?? 0
+    orbitDeltaRef.current.pitch += delta.pitch ?? 0
+    orbitDeltaRef.current.radiusDelta += delta.radiusDelta ?? 0
+    setOrbitNonce((nonce) => nonce + 1)
+  }
 
-    function onKeyDown(event: KeyboardEvent) {
-      if (isTypingTarget(event.target)) return
-      const inPanel = event.target instanceof HTMLElement && Boolean(event.target.closest("aside"))
-      if (inPanel && event.key !== "Escape") return
-      if ((event.key === "Enter" || event.key === " ") && !inPanel && focusedId) {
-        const onControl = event.target instanceof HTMLElement && Boolean(event.target.closest("button, a, [role=button]"))
-        const seat = room.seats.find((item) => item.desk.member.id === focusedId)
-        if (seat && !onControl && !event.metaKey && !event.ctrlKey && !event.altKey) {
-          event.preventDefault()
-          handleSelect(seat.desk)
-          return
-        }
-      }
-      const action = mapOfficeKey(event)
-      if (!action) return
-      if (action.type === "reset") {
-        if (selectedDesk) closePanel()
-        else setSelectedId(null)
-        showOverview("home")
-        return
-      }
-      if (inPanel) return
-      if (action.type === "orbit") {
+  function onSurfaceKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.target !== event.currentTarget) return
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    if ((event.key === "Enter" || event.key === " ") && focusedId) {
+      const seat = visibleSeats.find((item) => item.desk.member.id === focusedId)
+      if (seat) {
         event.preventDefault()
-        orbitDeltaRef.current.yaw += action.yaw
-        orbitDeltaRef.current.pitch += action.pitch
-        setOrbitNonce((nonce) => nonce + 1)
-        return
+        handleSelect(seat.desk)
       }
-      if (action.type === "zoom") {
-        event.preventDefault()
-        orbitDeltaRef.current.radiusDelta += action.radiusDelta
-        setOrbitNonce((nonce) => nonce + 1)
-        return
-      }
-      event.preventDefault()
-      const index = visibleSeats.findIndex((seat) => seat.desk.member.id === focusedId)
-      const next = cycleDeskIndex(visibleSeats.length, index, action.delta)
-      const seat = visibleSeats[next]
-      if (seat) focusDesk(seat.desk.member.id)
+      return
     }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-    // handleSelect and closePanel only touch state setters and refs, so a stale copy is safe.
+    const action = mapOfficeKey(event)
+    if (!action) return
+    event.preventDefault()
+    if (action.type === "reset") {
+      if (selectedDesk) closePanel()
+      else showOverview("home")
+    } else if (action.type === "cycle") {
+      const index = visibleSeats.findIndex((seat) => seat.desk.member.id === focusedId)
+      const seat = visibleSeats[cycleDeskIndex(visibleSeats.length, index, action.delta)]
+      if (seat) focusDesk(seat.desk.member.id)
+    } else {
+      adjustCamera(action)
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedDesk) return
+    function onEscape(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.key !== "Escape" || isTypingTarget(event.target)) return
+      if (document.querySelector('[role="dialog"]')) return
+      event.preventDefault()
+      closePanel()
+    }
+    window.addEventListener("keydown", onEscape)
+    return () => window.removeEventListener("keydown", onEscape)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [webglAvailable, desks.length, selectedDesk, visibleSeats, focusedId])
+  }, [selectedDesk])
 
   function handleSelect(desk: DeskInfo) {
     const active = document.activeElement
@@ -1549,7 +1531,9 @@ export function Office3DScene({
             data-render={frameloop}
             ref={surfaceRef}
             tabIndex={0}
-            aria-label="3D office. Tab cycles desks, Enter opens details."
+            role="region"
+            aria-label="3D office. Bracket keys cycle desks. Enter opens details."
+            onKeyDown={onSurfaceKeyDown}
             className="relative flex min-h-[60dvh] flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:min-h-[420px] sm:rounded-xl sm:border sm:shadow-xs"
           >
             {/* What needs you and the Room toggle sit in a bar above the canvas, never over
@@ -1599,7 +1583,7 @@ export function Office3DScene({
                     onOpenApproval={handleApproval}
                     onFocusArea={focusArea}
                     lounge={lounge}
-                    loungeSlots={slotCacheRef.current.size > 0 ? slotCacheRef.current : loungeSlots}
+                    loungeSlots={loungeSlots}
                     deskRects={deskRects}
                     moments={moments}
                     links={links}
@@ -1622,22 +1606,21 @@ export function Office3DScene({
                 home view frames the room edge to edge, and a box floating in a corner hid
                 the lounge. The canvas aspect is measured on the frame above, so the
                 framing already leaves this bar out. */}
-            {/* On a phone the bar is one row (the legend scrolls sideways), so the canvas
-                keeps its height and stays taller than wide. */}
             <div
               data-testid="office3d-toolbar"
-              className="flex items-center justify-between gap-1.5 border-t border-line bg-surface p-2 sm:flex-wrap"
+              className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line bg-surface p-2"
             >
               <Legend
                 active={legendActive}
                 onToggle={(key) => setLegendOn((current) => toggleLegendKey(current, key))}
-                className="static! min-w-0 max-w-none! max-sm:flex-nowrap max-sm:overflow-x-auto"
               />
               <ZoomControls
                 docked
                 areas={areas}
                 onFit={() => showOverview("fit")}
                 onJump={focusArea}
+                onZoomIn={() => adjustCamera({ radiusDelta: -ZOOM_STEP })}
+                onZoomOut={() => adjustCamera({ radiusDelta: ZOOM_STEP })}
               />
             </div>
           </div>

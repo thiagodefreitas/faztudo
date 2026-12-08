@@ -14,6 +14,8 @@ import {
   MeshStandardMaterial,
   SphereGeometry,
 } from "three"
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import { RIG } from "./motion"
 
 const standard = new Map<string, MeshStandardMaterial>()
@@ -48,29 +50,31 @@ export const CONTACT_SHADOW_MAT: Material = new MeshBasicMaterial({
   depthWrite: false,
 })
 
+// The two eye LEDs move as one and share a single draw call per face.
+const led = new CapsuleGeometry(0.013, 0.024, 2, 6)
+const leftLed = led.clone().translate(-0.049, 0, 0)
+const rightLed = led.clone().translate(0.049, 0, 0)
+const eyePair = mergeGeometries([leftLed, rightLed])
+
 export const GEO = {
   unitBox: new BoxGeometry(1, 1, 1),
   disc: new CircleGeometry(0.5, 20),
-  torso: new BoxGeometry(RIG.torsoW, RIG.torsoH, RIG.torsoD),
+  torso: new RoundedBoxGeometry(RIG.torsoW, RIG.torsoH, RIG.torsoD, 1, 0.052),
   arm: new CapsuleGeometry(RIG.armRadius, RIG.armLength, 3, 6),
   leg: new CapsuleGeometry(RIG.legRadius, RIG.legLength, 3, 6),
-  eye: new SphereGeometry(0.026, 6, 5),
+  eyePair,
   eyeSmall: new SphereGeometry(0.021, 6, 5),
-  eyeBig: new SphereGeometry(0.068, 10, 8),
-  pupil: new SphereGeometry(0.032, 8, 6),
   pin: new CylinderGeometry(0.05, 0.05, 0.012, 10),
-  headRound: new SphereGeometry(0.17, 14, 10),
-  headRoundL: new SphereGeometry(0.18, 14, 10),
+  headRound: new RoundedBoxGeometry(0.32, 0.28, 0.25, 2, 0.09),
   headHuman: new SphereGeometry(0.165, 14, 10),
   hair: new SphereGeometry(0.172, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-  headSquare: new BoxGeometry(0.3, 0.28, 0.27),
-  headWide: new BoxGeometry(0.35, 0.22, 0.26),
-  visor: new BoxGeometry(0.23, 0.11, 0.025),
-  mouth: new BoxGeometry(0.09, 0.018, 0.018),
-  antenna: new CylinderGeometry(0.014, 0.014, 0.1, 6),
-  antennaTip: new SphereGeometry(0.032, 8, 6),
-  ear: new ConeGeometry(0.055, 0.13, 6),
-  bolt: new CylinderGeometry(0.024, 0.024, 0.07, 6),
+  headSquare: new RoundedBoxGeometry(0.31, 0.275, 0.25, 2, 0.06),
+  headWide: new RoundedBoxGeometry(0.35, 0.236, 0.25, 2, 0.062),
+  glass: new SphereGeometry(1, 12, 8),
+  antenna: new CapsuleGeometry(0.011, 0.055, 2, 6),
+  antennaTip: new SphereGeometry(0.022, 8, 6),
+  ear: new CapsuleGeometry(0.031, 0.046, 2, 6),
+  bolt: new CapsuleGeometry(0.028, 0.037, 2, 6),
   paper: new BoxGeometry(0.18, 0.24, 0.015),
   paperStripe: new BoxGeometry(0.12, 0.018, 0.005),
   hourglassCone: new ConeGeometry(0.06, 0.09, 8),

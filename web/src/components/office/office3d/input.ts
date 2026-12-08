@@ -8,13 +8,12 @@ export type OfficeKeyAction =
 
 export interface OfficeKeyInput {
   key: string
-  shiftKey?: boolean
   metaKey?: boolean
   ctrlKey?: boolean
   altKey?: boolean
 }
 
-// Arrow keys orbit, +/- zoom, Tab cycles desks, Escape returns to the overview.
+// Arrow keys orbit, +/- zoom, [ and ] cycle desks, Escape returns to the overview.
 // Modifier chords are left to the browser.
 export function mapOfficeKey(input: OfficeKeyInput): OfficeKeyAction | null {
   if (input.metaKey || input.ctrlKey || input.altKey) return null
@@ -35,8 +34,10 @@ export function mapOfficeKey(input: OfficeKeyInput): OfficeKeyAction | null {
     case "_":
     case "NumpadSubtract":
       return { type: "zoom", radiusDelta: ZOOM_STEP }
-    case "Tab":
-      return { type: "cycle", delta: input.shiftKey ? -1 : 1 }
+    case "[":
+      return { type: "cycle", delta: -1 }
+    case "]":
+      return { type: "cycle", delta: 1 }
     case "Escape":
       return { type: "reset" }
     default:

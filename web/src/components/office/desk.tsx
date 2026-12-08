@@ -5,9 +5,9 @@ import { cx } from "../../lib/cx"
 import {
   type Character2DView,
   derive2DCharacterView,
-  type HeadSilhouette,
   type PinMotif,
 } from "./avatar"
+import { CharacterHead2D } from "./character-head-2d"
 import { DESK_H, DESK_W } from "./layout"
 import { type DayPhase, deskWaitStage, type WaitStage, WAIT_STAGE_LABEL } from "./life"
 import type { DeskInfo, DeskState } from "./state"
@@ -208,149 +208,6 @@ function MotifGlyph({
   )
 }
 
-function HeadEyes({
-  x1 = -3.2,
-  x2 = 3.2,
-  y = 0,
-  color,
-  closed,
-}: {
-  x1?: number
-  x2?: number
-  y?: number
-  color: string
-  closed: boolean
-}) {
-  if (closed) {
-    return (
-      <g stroke={color} strokeWidth="1.4" strokeLinecap="round">
-        <path d={`M${x1 - 1.4} ${y}H${x1 + 1.4}`} />
-        <path d={`M${x2 - 1.4} ${y}H${x2 + 1.4}`} />
-      </g>
-    )
-  }
-  return (
-    <g fill={color}>
-      <circle cx={x1} cy={y} r="1.7" />
-      <circle cx={x2} cy={y} r="1.7" />
-    </g>
-  )
-}
-
-export function CharacterHead2D({
-  silhouette,
-  accent,
-  soft,
-  closed,
-}: {
-  silhouette: HeadSilhouette
-  accent: string
-  soft: string
-  closed: boolean
-}) {
-  switch (silhouette) {
-    case "round_one_antenna":
-      return (
-        <>
-          <path d="M0 -9.5V-13" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="0" cy="-14" r="2" fill={accent} />
-          <circle cx="0" cy="0" r="9.5" fill={accent} />
-          <HeadEyes y={0.5} color={soft} closed={closed} />
-        </>
-      )
-    case "square_visor":
-      return (
-        <>
-          <rect x="-10" y="-9" width="20" height="18" rx="4.5" fill={accent} />
-          <rect x="-7" y="-3" width="14" height="6.8" rx="3" fill={soft} />
-          <HeadEyes x1={-3} x2={3} y={0.4} color={accent} closed={closed} />
-        </>
-      )
-    case "round_pointed_ears":
-      return (
-        <>
-          <path
-            d="M-8.5 -3 -8 -12.5 -2.5 -7.5ZM8.5 -3 8 -12.5 2.5 -7.5Z"
-            fill={accent}
-            stroke={accent}
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <circle cx="0" cy="0.5" r="9.5" fill={accent} />
-          <HeadEyes y={0.8} color={soft} closed={closed} />
-        </>
-      )
-    case "one_big_eye":
-      return (
-        <>
-          <circle cx="0" cy="-0.5" r="9.8" fill={accent} />
-          <circle cx="0" cy="-0.5" r="4.6" fill={soft} />
-          {closed ? (
-            <path d="M-2.4 -0.5H2.4" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
-          ) : (
-            <circle cx="0" cy="-0.5" r="2.1" fill={accent} />
-          )}
-          <path d="M-2.8 6.2H2.8" stroke={soft} strokeWidth="1.4" strokeLinecap="round" />
-        </>
-      )
-    case "square_side_bolts":
-      return (
-        <>
-          <path d="M-12 -3V3M12 -3V3" stroke={accent} strokeWidth="2" strokeLinecap="round" />
-          <rect x="-9.5" y="-9" width="19" height="18" rx="2.5" fill={accent} />
-          <HeadEyes y={-1.5} color={soft} closed={closed} />
-          <path d="M-3.5 4.2H3.5" stroke={soft} strokeWidth="1.5" strokeLinecap="round" />
-        </>
-      )
-    case "wide_two_antennae":
-      return (
-        <>
-          <path d="M-5 -6.5 -7 -12M5 -6.5 7 -12" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="-7.2" cy="-12.5" r="1.8" fill={accent} />
-          <circle cx="7.2" cy="-12.5" r="1.8" fill={accent} />
-          <rect x="-11" y="-6.5" width="22" height="14" rx="6.5" fill={accent} />
-          <HeadEyes x1={-3.6} x2={3.6} y={0.5} color={soft} closed={closed} />
-        </>
-      )
-    case "human":
-      return (
-        <>
-          {/* Back hair crown */}
-          <path d="M-9.6 0C-10 -8.5 10 -8.5 9.6 0Z" fill={accent} />
-          {/* Ears */}
-          <circle cx="-9.2" cy="0.6" r="1.7" fill={soft} stroke={accent} strokeWidth="1.2" />
-          <circle cx="9.2" cy="0.6" r="1.7" fill={soft} stroke={accent} strokeWidth="1.2" />
-          {/* Face */}
-          <circle cx="0" cy="0.5" r="8.8" fill={soft} stroke={accent} strokeWidth="1.5" />
-          {/* Parted front hair */}
-          <path
-            d="M-8.8 -0.8C-8.4 -7.5 8.4 -7.5 8.8 -0.8C5.5 -4.2 1.2 -4.4 -1.8 -2.3C-4.5 -4.2 -7 -3.4 -8.8 -0.8Z"
-            fill={accent}
-          />
-          {/* Brows, eyes, and friendly smile */}
-          <path d="M-4.6 -1.4H-1.8M1.8 -1.4H4.6" stroke={accent} strokeWidth="1.1" strokeLinecap="round" />
-          <HeadEyes x1={-3} x2={3} y={1} color={accent} closed={closed} />
-          <path
-            d={closed ? "M-2 4.6H2" : "M-2.4 4.2Q0 5.9 2.4 4.2"}
-            stroke={accent}
-            strokeWidth="1.3"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </>
-      )
-    case "neutral":
-    default:
-      return (
-        <>
-          <rect x="-9.5" y="-9" width="19" height="18" rx="9" fill={accent} />
-          <HeadEyes y={-1} color={soft} closed={closed} />
-          <path d="M-2.5 3.6Q0 5.2 2.5 3.6" stroke={soft} strokeWidth="1.4" strokeLinecap="round" fill="none" />
-        </>
-      )
-  }
-}
-
 function DeskChair2D({
   faceUp,
   empty,
@@ -486,13 +343,16 @@ function SeatedCharacter2D({
             y={torsoRect.y}
             width={torsoRect.w}
             height={torsoRect.h}
-            rx="6"
-            fill={hue.accent}
+            rx="8"
+            fill={`color-mix(in srgb, ${hue.accent} 74%, #b3c2d4)`}
+            stroke={`color-mix(in srgb, ${hue.accent} 66%, #202e44)`}
+            strokeWidth="1"
           />
           <path
-            d={`M${torsoRect.x + 8} ${torsoRect.y + 1.5}H${torsoRect.x + torsoRect.w - 8}`}
-            stroke={hue.soft}
-            strokeWidth="1.5"
+            d={`M${torsoRect.x + 9} ${torsoRect.y + 3}H${torsoRect.x + torsoRect.w - 9}`}
+            stroke="#f2f7ff"
+            strokeOpacity="0.45"
+            strokeWidth="1.2"
             strokeLinecap="round"
           />
         </>
@@ -546,10 +406,11 @@ function SeatedCharacter2D({
 
           <motion.g
             data-testid={pose.rightArm === "raised" ? `raised-arm-${memberId}` : undefined}
-            animate={pose.rightArm === "raised" && animate ? { y: [0, -2, 0] } : undefined}
+            style={{ transformOrigin: `${rightShoulder.x}px ${rightShoulder.y}px` }}
+            animate={pose.rightArm === "raised" && animate ? { rotate: [0, -9, 0, 0] } : undefined}
             transition={
               pose.rightArm === "raised" && animate
-                ? { duration: 1.1, repeat: Infinity, ease: "easeInOut" }
+                ? { duration: 2.2, repeat: Infinity, ease: "easeInOut", times: [0, 0.25, 0.5, 1] }
                 : undefined
             }
           >
@@ -580,11 +441,11 @@ function SeatedCharacter2D({
           data-testid={`desk-avatar-${memberId}`}
           data-glance={idleGlance ? "true" : "false"}
           data-silhouette={identity.headSilhouette}
-          animate={idleGlance ? { x: [0, 0, -2, 2, 0, 0] } : undefined}
+          animate={idleGlance ? { rotate: [0, 0, -7, 5, 0, 0] } : undefined}
           transition={
             idleGlance
               ? {
-                  duration: 5.2,
+                  duration: 6.4,
                   delay: glanceDelay,
                   repeat: Infinity,
                   ease: "easeInOut",
@@ -593,12 +454,14 @@ function SeatedCharacter2D({
               : undefined
           }
         >
-          <CharacterHead2D
-            silhouette={identity.headSilhouette}
-            accent={hue.accent}
-            soft={hue.soft}
-            closed={eyesClosed || dozing}
-          />
+          <g transform={isHuman ? undefined : "translate(0 1) scale(1.16)"}>
+            <CharacterHead2D
+              silhouette={identity.headSilhouette}
+              accent={hue.accent}
+              soft={hue.soft}
+              expression={eyesClosed || dozing ? "resting" : pose.pose === "working" ? "focused" : "friendly"}
+            />
+          </g>
         </motion.g>
       </g>
     </g>
@@ -676,7 +539,7 @@ export function RoomDesk({
   const hoverTitle = request ? `${baseHover}: ${request}` : baseHover
   const activeRun = state === "working" || state === "queued" || state === "waiting_approval"
   const runLine = activeRun && desk.currentRun ? runLineOf(request) : undefined
-  const ring =
+  const statusColor =
     state === "working"
       ? hue.accent
       : state === "waiting_approval"
@@ -724,21 +587,15 @@ export function RoomDesk({
 
   const deskElement = (
     <g opacity={dimmed ? 0.65 : 1}>
-      {/* A soft top and a warm body. The Director's top uses the accent wash so the lead desk reads apart from the pods. */}
-      <ellipse cx="60" cy={faceUp ? "48" : "70"} rx="48" ry="6" fill="var(--color-ink)" fillOpacity="0.06" />
-      <rect x="10" y={faceUp ? "18" : "40"} width="100" height="26" rx="8" fill="var(--color-agent-2-soft)" />
-      <rect
-        x="8"
-        y={faceUp ? "10" : "32"}
-        width="104"
-        height="28"
-        rx="9"
-        fill={desk.isDirector ? "var(--color-accent-soft)" : "var(--color-surface)"}
-        stroke="var(--color-line)"
-        strokeWidth="1"
-      />
-      <rect x="14" y={faceUp ? "10" : "32"} width="92" height="4" rx="2" fill={hue.accent} />
-      <rect x="16" y={faceUp ? "18" : "42"} width="14" height="16" rx="2.5" fill="var(--color-canvas)" stroke="var(--color-line)" />
+      <ellipse cx="60" cy={faceUp ? 49 : 73} rx="49" ry="5" fill="#18243b" fillOpacity="0.10" />
+      <g transform={`translate(0 ${faceUp ? 11 : 35})`}>
+        <rect x="17" y="23" width="5" height="13" rx="2" fill="var(--office-wood-edge)" />
+        <rect x="98" y="23" width="5" height="13" rx="2" fill="var(--office-wood-edge)" />
+        <rect x="9" y="4" width="102" height="25" rx="8" fill="var(--office-wood-edge)" />
+        <rect x="9" width="102" height="24" rx="8" fill="var(--office-wood)" stroke="var(--office-wood-edge)" strokeWidth="0.65" />
+        <path d="M18 5H40M84 6H103" fill="none" stroke="var(--office-wood-highlight)" strokeWidth="1.4" strokeLinecap="round" />
+        <rect x="19" y="9" width="11" height="10" rx="2" fill="var(--office-paper)" />
+      </g>
       {isHuman ? (
         <g data-testid={`nameplate-${member.id}`}>
           <rect
@@ -763,9 +620,7 @@ export function RoomDesk({
             {initials}
           </text>
         </g>
-      ) : (
-        <circle cx="98" cy={faceUp ? "26" : "50"} r="5" fill={hue.soft} stroke={hue.accent} strokeWidth="1.2" />
-      )}
+      ) : null}
 
       {pose.monitorMode === "glow" && (
         <motion.ellipse
@@ -834,7 +689,7 @@ export function RoomDesk({
         width="32"
         height="16"
         rx="3.5"
-        fill={pose.monitorMode === "persona_badge" ? hue.soft : "var(--color-code)"}
+        fill={pose.monitorMode === "persona_badge" ? hue.soft : "var(--office-monitor)"}
         stroke={screenStroke}
         strokeWidth={lit ? 1.6 : 1.2}
       />
@@ -847,7 +702,7 @@ export function RoomDesk({
             strokeWidth="1.8"
             strokeLinecap="round"
             animate={animate ? { opacity: [0.4, 1, 0.4] } : undefined}
-            transition={animate ? { duration: 1.1, repeat: Infinity, ease: "easeInOut" } : undefined}
+            transition={animate ? { duration: 2.2, repeat: Infinity, ease: "easeInOut" } : undefined}
           />
           <path d={faceUp ? "M49 27H60" : "M49 49H60"} stroke="var(--color-muted)" strokeWidth="1.5" strokeLinecap="round" />
         </g>
@@ -976,14 +831,14 @@ export function RoomDesk({
           {state === "working" && (
             <g data-testid={`typing-hands-${member.id}`} data-animated={animate ? "true" : "false"}>
               <path
-                d={`M${view.leftShoulder.x} ${view.leftShoulder.y}L${view.leftHand.x} ${view.leftHand.y}`}
+                d={`M${view.leftShoulder.x} ${view.leftShoulder.y}Q${view.leftHand.x - 4} ${view.leftHand.y} ${view.leftHand.x} ${view.leftHand.y}`}
                 stroke={hue.accent}
                 strokeWidth="3.4"
                 strokeLinecap="round"
                 strokeOpacity="0.85"
               />
               <path
-                d={`M${view.rightShoulder.x} ${view.rightShoulder.y}L${view.rightHand.x} ${view.rightHand.y}`}
+                d={`M${view.rightShoulder.x} ${view.rightShoulder.y}Q${view.rightHand.x + 4} ${view.rightHand.y} ${view.rightHand.x} ${view.rightHand.y}`}
                 stroke={hue.accent}
                 strokeWidth="3.4"
                 strokeLinecap="round"
@@ -996,8 +851,8 @@ export function RoomDesk({
                 fill={isHuman ? hue.soft : hue.accent}
                 stroke={isHuman ? hue.accent : undefined}
                 strokeWidth={isHuman ? "1.1" : undefined}
-                animate={animate ? { y: [0, -2.5, 0] } : undefined}
-                transition={animate ? { duration: 0.34, repeat: Infinity, ease: "easeInOut" } : undefined}
+                animate={animate ? { y: [0, -1.3, 0] } : undefined}
+                transition={animate ? { duration: 0.52, repeat: Infinity, ease: "easeInOut" } : undefined}
               />
               <motion.circle
                 cx={view.rightHand.x}
@@ -1006,8 +861,8 @@ export function RoomDesk({
                 fill={isHuman ? hue.soft : hue.accent}
                 stroke={isHuman ? hue.accent : undefined}
                 strokeWidth={isHuman ? "1.1" : undefined}
-                animate={animate ? { y: [-2.5, 0, -2.5] } : undefined}
-                transition={animate ? { duration: 0.34, repeat: Infinity, ease: "easeInOut" } : undefined}
+                animate={animate ? { y: [-1.3, 0, -1.3] } : undefined}
+                transition={animate ? { duration: 0.52, repeat: Infinity, ease: "easeInOut" } : undefined}
               />
             </g>
           )}
@@ -1074,19 +929,8 @@ export function RoomDesk({
           data-status={state}
           transform={`translate(${view.headCenter.x} ${view.headCenter.y})`}
         >
-          {/* No ring around an empty chair: with the backrest it would read as a faceless head. */}
-          {!inLounge && (
-          <motion.circle
-            r="18"
-            fill="none"
-            stroke={ring}
-            strokeWidth={state === "idle" || state === "queued" ? 1.4 : 2.4}
-            strokeOpacity={dimmed ? 0.35 : 0.9}
-            animate={state === "working" && animate ? { strokeOpacity: [0.35, 1, 0.35] } : undefined}
-            transition={
-              state === "working" && animate ? { duration: 1.8, repeat: Infinity, ease: "easeInOut" } : undefined
-            }
-          />
+          {!inLounge && state !== "idle" && (
+            <circle cx="24" cy="-7" r="3" fill={statusColor} stroke="var(--office-paper)" strokeWidth="1.4" />
           )}
         </g>
         <g
@@ -1103,7 +947,7 @@ export function RoomDesk({
             {hoverMeta}
           </text>
         </g>
-        <text x="60" y={faceUp ? "91" : "84"} textAnchor="middle" fontSize="16" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
+        <text x="60" y={faceUp ? "91" : "85"} textAnchor="middle" fontSize="18" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
           {clip(member.display_name, 12)}
         </text>
         {runLine && !dimmed && (

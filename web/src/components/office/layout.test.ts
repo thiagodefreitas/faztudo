@@ -125,6 +125,24 @@ describe("layoutRoom", () => {
     }
   })
 
+  it("packs small departments beside a large agent area on a narrower 2D floor", () => {
+    const departments: Department[] = [
+      { handle: "engineering", display_name: "Engineering", lead: "coder", members: ["reviewer"] },
+      { handle: "product", display_name: "Product", lead: "architect", members: ["writer"] },
+    ]
+    const room = layoutRoom(desksFor([...personas, ...clis]), { aspect: 1.8, departments, lounge: true })
+    const [engineering, product, agents] = room.zones
+    expect(engineering).toBeDefined()
+    expect(product).toBeDefined()
+    expect(agents).toBeDefined()
+    if (!engineering || !product || !agents) return
+    expect(product.x).toBe(engineering.x)
+    expect(product.y).toBeGreaterThan(engineering.y + engineering.h)
+    expect(agents.x).toBeGreaterThan(engineering.x + engineering.w)
+    expect(agents.y).toBe(engineering.y)
+    expect(room.seats).toHaveLength(11)
+  })
+
   it("wraps extra pods and handles a room with no agents", () => {
     const many = layoutRoom(desksFor(Array.from({ length: 20 }, (_, i) => `claude-${i}`)))
     expect(many.seats).toHaveLength(21)

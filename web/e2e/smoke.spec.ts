@@ -8,7 +8,7 @@ test("posts a mention, streams a run, and answers the approval", async ({ page }
     httpOnly: true, sameSite: "Strict",
   }])
   await page.goto("/")
-  await page.getByTestId("inbox-list").getByRole("link", { name: /faztudo-dev/ }).click()
+  await page.getByTestId("inbox-list").getByRole("link", { name: /^# faztudo-dev\b/ }).click()
   await expect(page.getByRole("heading", { name: "# faztudo-dev" })).toBeVisible()
   await expect(page.getByText("Building the run card and approvals")).toBeVisible()
   await expect(page.getByText("got exhausted, want conserve").first()).toBeVisible()
@@ -54,7 +54,7 @@ test("switching channels keeps one transcript and one composer", async ({ page }
     httpOnly: true, sameSite: "Strict",
   }])
   await page.goto("/")
-  await page.getByTestId("inbox-list").getByRole("link", { name: /faztudo-dev/ }).click()
+  await page.getByTestId("inbox-list").getByRole("link", { name: /^# faztudo-dev\b/ }).click()
   await expect(page.getByRole("heading", { name: "# faztudo-dev" })).toBeVisible()
   const links = page.locator('aside a[href^="/c/"]')
   const count = await links.count()

@@ -230,7 +230,7 @@ describe("office name labels", () => {
 })
 
 describe("office keyboard map", () => {
-  it("maps arrows to orbit, +/- to zoom, Tab to desk cycle, and Escape to reset", () => {
+  it("maps arrows to orbit, +/- to zoom, brackets to desk cycle, and Escape to reset", () => {
     expect(mapOfficeKey({ key: "ArrowLeft" })).toEqual({ type: "orbit", yaw: -ORBIT_YAW_STEP, pitch: 0 })
     expect(mapOfficeKey({ key: "ArrowRight" })).toEqual({ type: "orbit", yaw: ORBIT_YAW_STEP, pitch: 0 })
     expect(mapOfficeKey({ key: "ArrowUp" })).toEqual({ type: "orbit", yaw: 0, pitch: -ORBIT_PITCH_STEP })
@@ -238,8 +238,9 @@ describe("office keyboard map", () => {
     expect(mapOfficeKey({ key: "+" })).toEqual({ type: "zoom", radiusDelta: -ZOOM_STEP })
     expect(mapOfficeKey({ key: "=" })).toEqual({ type: "zoom", radiusDelta: -ZOOM_STEP })
     expect(mapOfficeKey({ key: "-" })).toEqual({ type: "zoom", radiusDelta: ZOOM_STEP })
-    expect(mapOfficeKey({ key: "Tab" })).toEqual({ type: "cycle", delta: 1 })
-    expect(mapOfficeKey({ key: "Tab", shiftKey: true })).toEqual({ type: "cycle", delta: -1 })
+    expect(mapOfficeKey({ key: "]" })).toEqual({ type: "cycle", delta: 1 })
+    expect(mapOfficeKey({ key: "[" })).toEqual({ type: "cycle", delta: -1 })
+    expect(mapOfficeKey({ key: "Tab" })).toBeNull()
     expect(mapOfficeKey({ key: "Escape" })).toEqual({ type: "reset" })
     expect(mapOfficeKey({ key: "ArrowLeft", metaKey: true })).toBeNull()
     expect(mapOfficeKey({ key: "k" })).toBeNull()

@@ -64,6 +64,9 @@ describe("OfficeScene zoom", () => {
     const [x, y] = viewBox()
     expect([x, y]).toEqual([0, 0])
     expect(screen.getByRole("button", { name: "Zoom out" })).toBeDisabled()
+    const toolbar = screen.getByTestId("office2d-toolbar")
+    expect(toolbar).toContainElement(screen.getByTestId("office-zoom-controls"))
+    expect(toolbar).toContainElement(screen.getByRole("group", { name: "Legend" }))
   })
 
   it("zooms with the buttons and returns with Fit all", async () => {
@@ -150,7 +153,7 @@ describe("OfficeScene zoom", () => {
   function jumpTo(label: string) {
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
-    fireEvent.mouseDown(within(screen.getByRole("listbox", { name: "Areas" })).getByRole("option", { name: label }))
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Areas" })).getByRole("option", { name: label }))
     return menu
   }
 
@@ -161,7 +164,7 @@ describe("OfficeScene zoom", () => {
     const options = within(screen.getByRole("listbox", { name: "Areas" })).getAllByRole("option").map((o) => o.textContent)
     expect(options).toEqual(["Engineering", "Docs", "Director", "Lounge"])
 
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Docs" }))
+    fireEvent.click(screen.getByRole("option", { name: "Docs" }))
     expect(zoom()).toBeGreaterThan(1)
     expect(menu).toHaveValue("")
 

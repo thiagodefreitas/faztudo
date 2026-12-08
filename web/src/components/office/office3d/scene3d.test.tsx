@@ -559,7 +559,8 @@ describe("Office3DScene", () => {
     surface.focus()
     expect(screen.queryByRole("complementary")).toBeNull()
 
-    fireEvent.keyDown(surface, { key: "Tab" })
+    expect(fireEvent.keyDown(surface, { key: "Tab" })).toBe(true)
+    fireEvent.keyDown(surface, { key: "]" })
     fireEvent.keyDown(surface, { key: "Enter" })
     const panel = screen.getByRole("complementary")
     expect(panel).toBeVisible()
@@ -569,7 +570,8 @@ describe("Office3DScene", () => {
     expect(screen.queryByRole("complementary")).toBeNull()
     expect(document.activeElement).toBe(surface)
 
-    fireEvent.keyDown(surface, { key: "Tab" })
+    expect(fireEvent.keyDown(surface, { key: "Tab" })).toBe(true)
+    fireEvent.keyDown(surface, { key: "]" })
     fireEvent.keyDown(surface, { key: " " })
     expect(screen.getByRole("complementary")).toBeVisible()
   })
@@ -596,9 +598,11 @@ describe("Office3DScene", () => {
     const desks = deriveOfficeDesks({ members, runs, approvals: [], lanes: [], now })
     await renderScene3D({ desks, runs, webglAvailable: true, reducedMotion: false })
     expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "always")
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }))
+    expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "demand")
   })
 
-  it("offers the zone menu, Fit all and no zoom buttons next to the 3D canvas, and keeps the orbit keys working", async () => {
+  it("offers the zone menu, Fit all and zoom buttons next to the 3D canvas and keeps the orbit keys working", async () => {
     await renderScene3D({ webglAvailable: true })
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
@@ -606,7 +610,10 @@ describe("Office3DScene", () => {
       "Engineering",
       "Director",
     ])
-    expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeEnabled()
+    expect(fireEvent.keyDown(document.body, { key: "Tab" })).toBe(true)
+    expect(fireEvent.keyDown(document.body, { key: "ArrowLeft" })).toBe(true)
     // The zoom box and the legend sit in the bar under the canvas, never over the room.
     const toolbar = screen.getByTestId("office3d-toolbar")
     const zoomBox = screen.getByTestId("office-zoom-controls")
@@ -621,7 +628,7 @@ describe("Office3DScene", () => {
     expect(screen.getByTestId("office3d-frame")).not.toContainElement(bar)
     expect(bar.compareDocumentPosition(screen.getByTestId("office3d-frame")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Engineering" }))
+    fireEvent.click(screen.getByRole("option", { name: "Engineering" }))
     expect(menu).toHaveValue("")
     fireEvent.click(screen.getByRole("button", { name: "Fit all" }))
     fireEvent.keyDown(screen.getByTestId("office3d-canvas"), { key: "ArrowLeft" })

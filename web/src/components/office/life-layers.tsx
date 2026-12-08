@@ -4,7 +4,8 @@ import { useContext, useMemo, useState } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
 import { deriveCharacterIdentity } from "./avatar"
-import { CharacterHead2D, hueVars } from "./desk"
+import { CharacterHead2D } from "./character-head-2d"
+import { hueVars } from "./desk"
 import { LOUNGE_LABEL_W, LOUNGE_SLOT_W, type LoungeSlot, type PlacedZone, type Rect, type Seat } from "./layout"
 import {
   ACTIVITY_LABEL,
@@ -101,7 +102,7 @@ function LoungeFigure({
         <motion.g
           {...(reducedMotion ? {} : { animate: { y: [0, -0.8, 0] }, transition: { duration: 3.4 + (bob % 5) * 0.3, repeat: Infinity, ease: "easeInOut", delay: (bob % 7) * 0.25 } })}
         >
-          <CharacterHead2D silhouette={silhouette} accent={hue.accent} soft={hue.soft} closed={false} />
+          <CharacterHead2D silhouette={silhouette} accent={hue.accent} soft={hue.soft} expression="friendly" />
         </motion.g>
       </g>
       <text x="0" y="19" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">

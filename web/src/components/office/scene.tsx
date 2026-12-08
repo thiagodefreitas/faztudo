@@ -17,6 +17,7 @@ import { useAllMessages, useRuns } from "../../state/queries"
 import type { Approval, Channel, Department, ID, Lane, Member, Run, RunState } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 import { HealthBadge } from "../lanes"
+import { Markdown } from "../markdown"
 import { WorkspaceNav } from "../sidebar"
 import { avatarState, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { DeskStateBadge, RoomDesk } from "./desk"
@@ -106,20 +107,15 @@ export function useCompactRoom(): boolean {
 export function Legend({
   active,
   onToggle,
-  className,
 }: {
   active: ReadonlySet<LegendKey>
   onToggle: (key: LegendKey) => void
-  className?: string
 }) {
   return (
     <div
       role="group"
       aria-label="Legend"
-      className={cx(
-        "absolute bottom-2 left-2 z-10 flex max-w-[calc(100%-8.75rem)] flex-wrap gap-1",
-        className,
-      )}
+      className="flex min-w-0 flex-wrap gap-1"
     >
       {LEGEND.map((item) => {
         const pressed = active.has(item.key)
@@ -387,13 +383,8 @@ function OfficeSceneBody({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 overflow-x-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="inline-block h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
-            <span className="font-medium text-ink">Studio floor</span>
-            <span className="tabular-nums text-faint">{desks.length} desks</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums">
+        {!empty && (
+          <div aria-label="Office status" className="flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-0.5 text-accent">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
               {counts.working} working
@@ -423,9 +414,9 @@ function OfficeSceneBody({
               </span>
             )}
           </div>
-        </div>
+        )}
 
-        {desks.length === 0 ? (
+        {empty ? (
           <p className="py-12 text-center text-[13px] text-muted">No workspace members yet.</p>
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-xs">
@@ -447,7 +438,7 @@ function OfficeSceneBody({
               }}
               style={{ touchAction: compact && !view.active ? "pan-y" : "none" }}
               className={cx(
-                "min-h-0 flex-1 overflow-x-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                "office-floor-viewport min-h-0 flex-1 overflow-x-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
                 view.active ? "overflow-y-hidden" : "overflow-y-auto",
               )}
             >
@@ -519,13 +510,13 @@ function OfficeSceneBody({
                 <AreaLabelTargets zones={room.zones} rug={room.rug} onSelect={view.focusRect} />
               </svg>
             </div>
-            <div className="max-sm:flex max-sm:flex-col max-sm:gap-1.5 max-sm:border-t max-sm:border-line max-sm:bg-surface max-sm:p-2 sm:contents">
+            <div data-testid="office2d-toolbar" className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-line bg-surface p-2">
               <Legend
                 active={legendActive}
                 onToggle={(key) => setLegendOn((current) => toggleLegendKey(current, key))}
-                className="max-sm:static max-sm:max-w-none"
               />
               <ZoomControls
+                docked
                 areas={areas}
                 onFit={view.fit}
                 onJump={view.focusRect}
@@ -533,7 +524,6 @@ function OfficeSceneBody({
                 onZoomOut={() => view.zoomBy(1 / ZOOM_STEP)}
                 canZoomIn={view.canZoomIn}
                 canZoomOut={view.canZoomOut}
-                className="max-sm:static max-sm:max-w-none max-sm:self-end"
               />
             </div>
           </div>
@@ -666,7 +656,9 @@ export function DeskDetailPanel({
               <>
                 <p className="mt-1 text-[13px] font-medium text-ink">{plainPreview(pendingApproval.title)}</p>
                 {pendingApproval.detail && (
-                  <p className="mt-0.5 text-[12px] text-muted">{plainPreview(pendingApproval.detail)}</p>
+                  <div className="mt-1 min-w-0 text-[12px] text-muted">
+                    <Markdown text={pendingApproval.detail} />
+                  </div>
                 )}
                 {pendingApproval.state === "pending" && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">

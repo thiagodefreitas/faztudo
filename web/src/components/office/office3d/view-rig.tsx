@@ -1,7 +1,7 @@
 import { OrbitControls } from "@react-three/drei"
 import { useFrame, useThree } from "@react-three/fiber"
-import { useEffect, useMemo, useRef, type RefObject } from "react"
-import { Vector3 } from "three"
+import { useEffect, useRef, type RefObject } from "react"
+import { Matrix4, Vector3 } from "three"
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib"
 import {
   applyCameraOrbit,
@@ -169,12 +169,29 @@ export function NameLabelDriver({
   anchors: readonly LabelAnchor[]
   placementsRef: RefObject<Map<string, NameLabelPlacement>>
 }) {
-  const scratch = useMemo(() => ({ world: new Vector3(), ndc: new Vector3() }), [])
+  const cache = useRef({
+    world: new Vector3(),
+    ndc: new Vector3(),
+    view: new Matrix4(),
+    projection: new Matrix4(),
+    anchors: null as readonly LabelAnchor[] | null,
+    width: 0,
+    height: 0,
+  })
   const lastSignature = useRef("")
 
   useFrame(({ camera, size, invalidate }) => {
     const map = placementsRef.current
     if (!map) return
+    const scratch = cache.current
+    // Typing and idle animations leave the desk anchors and camera unchanged.
+    if (scratch.anchors === anchors && scratch.width === size.width && scratch.height === size.height &&
+      scratch.view.equals(camera.matrixWorldInverse) && scratch.projection.equals(camera.projectionMatrix)) return
+    scratch.anchors = anchors
+    scratch.width = size.width
+    scratch.height = size.height
+    scratch.view.copy(camera.matrixWorldInverse)
+    scratch.projection.copy(camera.projectionMatrix)
     const boxes: NameLabelBox[] = anchors.map((anchor) => {
       scratch.world.set(anchor.x, anchor.y, anchor.z)
       const depth = camera.position.distanceTo(scratch.world) + (anchor.yield ? 800 : 0)
@@ -207,8 +224,7 @@ export function NameLabelDriver({
   return null
 }
 
-// Applies the collision shift from inside the canvas. The label DOM is portaled by Html,
-// so this hook must run on a canvas child, not inside that portal.
+// Apply collision shifts in the canvas frame loop after the DOM label mounts.
 export function LabelPlacement<T extends HTMLElement>({
   id,
   placementsRef,
@@ -218,10 +234,13 @@ export function LabelPlacement<T extends HTMLElement>({
   placementsRef: RefObject<Map<string, NameLabelPlacement>>
   targetRef: RefObject<T | null>
 }) {
+  const last = useRef<{ element: T; place: NameLabelPlacement | undefined } | null>(null)
   useFrame(() => {
     const el = targetRef.current
     if (!el) return
     const place = placementsRef.current?.get(id)
+    if (last.current?.element === el && last.current.place === place) return
+    last.current = { element: el, place }
     if (!place) {
       // Not in the collision set (a chip that only shows on hover): no shift, no fade.
       if (el.style.visibility || el.style.transform) {

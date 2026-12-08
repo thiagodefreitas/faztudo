@@ -1,4 +1,5 @@
-import { Billboard, Edges, Html } from "@react-three/drei"
+import { SceneLabel } from "./scene-label"
+import { Edges } from "@react-three/drei"
 import { useFrame, useThree } from "@react-three/fiber"
 import { type RefObject, useContext, useLayoutEffect, useMemo, useRef } from "react"
 import { Color, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, Object3D } from "three"
@@ -389,7 +390,7 @@ function MentionPulseRing({ color }: { color: string }) {
 
 // The merge check pops over the desk's pill. Sampled in the frame loop against wall time,
 // which is the clock merge animations are stamped in. The check is in the desk's label
-// (an Html root of its own, where frame hooks do not run), so this driver runs on the
+// (a DOM root of its own, where frame hooks do not run), so this driver runs on the
 // canvas side and moves it through a ref.
 function MergePopDriver({
   anim,
@@ -488,7 +489,7 @@ export function CharacterSeatGroup({
   waitBubble?: WaitBubbleState | null
   // Scene time of a fresh failure, for the rain cloud; null when there is none.
   rainAt?: number | null
-  // Filtered out by the legend: drawn as nothing, but kept mounted, so its label (an Html
+  // Filtered out by the legend: drawn as nothing, but kept mounted, so its label (a DOM
   // root) is never torn down in the middle of a render.
   hidden?: boolean
   // A delivery visit to this desk, for the asker's check.
@@ -729,59 +730,36 @@ export function CharacterSeatGroup({
       <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />
       {/* One pill per desk, above the head: name, and for a wait or a failure the state
           ("Architect - waiting 6 min"). The pill's bottom edge sits on the anchor, so the face,
-          the waving hand and the hourglass stay clear below it. The Html root stays mounted for
+          the waving hand and the hourglass stay clear below it. The label stays mounted for
           the life of the desk; away from the desk the pill is simply not drawn. */}
-      <Billboard position={[0, DESK_LABEL_Y * scale, chairOffsetZ]}>
-        <Html transform={false} zIndexRange={[12, 0]} pointerEvents="none">
-          {/* The outer box takes the collision shift; the inner one anchors the bottom center. */}
-          <div ref={stackRef} className="pointer-events-none">
-            <div
-              data-testid={`desk3d-stack-${member.id}`}
-              className={cx(
-                "-translate-x-1/2 -translate-y-full flex-col items-center gap-1",
-                showLabel ? "flex" : "hidden",
-              )}
-            >
-              {incomingVisit && (
-                <span
-                  ref={checkRef}
-                  data-testid={`visit3d-check-${incomingVisit.visit.runId}`}
-                  role="img"
-                  aria-label={
-                    incomingVisit.visit.ok
-                      ? `${label} got the result`
-                      : `${label} heard the run did not finish`
-                  }
-                  className={cx(
-                    "pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-opacity duration-300 motion-reduce:transition-none",
-                    incomingVisit.visit.ok ? "border-ok bg-ok-soft text-ok" : "border-danger bg-danger-soft text-danger",
-                  )}
-                  style={{ opacity: reducedMotion ? 1 : 0 }}
-                >
-                  <svg viewBox="0 0 12 12" className="h-4 w-4" fill="none" aria-hidden="true">
-                    {incomingVisit.visit.ok ? (
-                      <path
-                        d="M2.5 6.2 5 8.7 9.5 3.5"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    ) : (
-                      <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                    )}
-                  </svg>
-                </span>
-              )}
-              {mergeAnim && (
-                <span
-                  ref={mergeRef}
-                  data-testid={`merge-check3d-${member.id}`}
-                  role="img"
-                  aria-label="Merged"
-                  className="pointer-events-none inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft text-ok shadow-xs"
-                >
-                  <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+      <SceneLabel position={[0, DESK_LABEL_Y * scale, chairOffsetZ]} layer={12} interactive={false}>
+        {/* The outer box takes the collision shift; the inner one anchors the bottom center. */}
+        <div ref={stackRef} className="pointer-events-none">
+          <div
+            data-testid={`desk3d-stack-${member.id}`}
+            className={cx(
+              "-translate-x-1/2 -translate-y-full flex-col items-center gap-1",
+              showLabel ? "flex" : "hidden",
+            )}
+          >
+            {incomingVisit && (
+              <span
+                ref={checkRef}
+                data-testid={`visit3d-check-${incomingVisit.visit.runId}`}
+                role="img"
+                aria-label={
+                  incomingVisit.visit.ok
+                    ? `${label} got the result`
+                    : `${label} heard the run did not finish`
+                }
+                className={cx(
+                  "pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-opacity duration-300 motion-reduce:transition-none",
+                  incomingVisit.visit.ok ? "border-ok bg-ok-soft text-ok" : "border-danger bg-danger-soft text-danger",
+                )}
+                style={{ opacity: reducedMotion ? 1 : 0 }}
+              >
+                <svg viewBox="0 0 12 12" className="h-4 w-4" fill="none" aria-hidden="true">
+                  {incomingVisit.visit.ok ? (
                     <path
                       d="M2.5 6.2 5 8.7 9.5 3.5"
                       stroke="currentColor"
@@ -789,100 +767,121 @@ export function CharacterSeatGroup({
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
-                  </svg>
-                </span>
-              )}
-              {/* A hidden pill stays in the page for the keyboard and screen readers. */}
-              <div
-                data-testid={`desk3d-chip-${member.id}`}
-                data-shown={chipShown ? "true" : "false"}
-                onPointerEnter={() => onHover?.(member.id, true)}
-                onPointerLeave={() => onHover?.(member.id, false)}
-                className={cx(
-                  "flex flex-col items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
-                  chipShown
-                    ? "pointer-events-auto opacity-100"
-                    : "opacity-0 focus-within:pointer-events-auto focus-within:opacity-100",
-                )}
+                  ) : (
+                    <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  )}
+                </svg>
+              </span>
+            )}
+            {mergeAnim && (
+              <span
+                ref={mergeRef}
+                data-testid={`merge-check3d-${member.id}`}
+                role="img"
+                aria-label="Merged"
+                className="pointer-events-none inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft text-ok shadow-xs"
               >
-                <button
-                  type="button"
-                  data-testid={`desk3d-${member.id}`}
-                  data-pose={pose.pose}
-                  data-cli={identity.cli}
-                  data-role-pin={identity.rolePin ?? undefined}
-                  data-focused={focused ? "true" : "false"}
-                  data-whereabouts={seating}
-                  data-wait-stage={waitStage}
-                  aria-label={ariaLabel}
-                  title={waiting ? `${label}: open the approval` : label}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onSelect(desk)
-                    if (pose.showApprovalCard) onOpenApproval?.(desk)
-                  }}
-                  className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 6.2 5 8.7 9.5 3.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+            )}
+            {/* A hidden pill stays in the page for the keyboard and screen readers. */}
+            <div
+              data-testid={`desk3d-chip-${member.id}`}
+              data-shown={chipShown ? "true" : "false"}
+              onPointerEnter={() => onHover?.(member.id, true)}
+              onPointerLeave={() => onHover?.(member.id, false)}
+              className={cx(
+                "flex flex-col items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+                chipShown
+                  ? "pointer-events-auto opacity-100"
+                  : "opacity-0 focus-within:pointer-events-auto focus-within:opacity-100",
+              )}
+            >
+              <button
+                type="button"
+                data-testid={`desk3d-${member.id}`}
+                data-pose={pose.pose}
+                data-cli={identity.cli}
+                data-role-pin={identity.rolePin ?? undefined}
+                data-focused={focused ? "true" : "false"}
+                data-whereabouts={seating}
+                data-wait-stage={waitStage}
+                aria-label={ariaLabel}
+                title={waiting ? `${label}: open the approval` : label}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onSelect(desk)
+                  if (pose.showApprovalCard) onOpenApproval?.(desk)
+                }}
+                className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <span
+                  data-testid={`desk3d-label-${member.id}`}
+                  data-state={desk.state}
+                  className={cx(
+                    "inline-flex max-w-60 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 font-sans text-[12px] font-semibold shadow-xs",
+                    pillClass(desk.state),
+                    dimmed && "opacity-60",
+                  )}
                 >
                   <span
-                    data-testid={`desk3d-label-${member.id}`}
-                    data-state={desk.state}
+                    data-status={desk.state}
                     className={cx(
-                      "inline-flex max-w-60 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 font-sans text-[12px] font-semibold shadow-xs",
-                      pillClass(desk.state),
-                      dimmed && "opacity-60",
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      statusDotClass(desk.state, dimmed),
+                      desk.state === "working" && !reducedMotion && "animate-pulse motion-reduce:animate-none",
                     )}
-                  >
-                    <span
-                      data-status={desk.state}
-                      className={cx(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        statusDotClass(desk.state, dimmed),
-                        desk.state === "working" && !reducedMotion && "animate-pulse motion-reduce:animate-none",
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{label}</span>
+                  {waiting && (
+                    <span className="shrink-0 font-medium" aria-hidden="true">
+                      - waiting
+                      {waitBubble && (
+                        <span
+                          data-testid={`wait-bubble3d-${member.id}`}
+                          data-visible={ageShown ? "true" : "false"}
+                          className="inline-block max-w-0 overflow-hidden align-bottom tabular-nums opacity-0 data-[visible=true]:max-w-28 data-[visible=true]:opacity-100"
+                          style={{
+                            transition: reducedMotion
+                              ? "none"
+                              : `opacity ${ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out, max-width ${
+                                  ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS
+                                }ms ease-out`,
+                          }}
+                        >
+                          &nbsp;{waitBubble.age}
+                        </span>
                       )}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{label}</span>
-                    {waiting && (
-                      <span className="shrink-0 font-medium" aria-hidden="true">
-                        - waiting
-                        {waitBubble && (
-                          <span
-                            data-testid={`wait-bubble3d-${member.id}`}
-                            data-visible={ageShown ? "true" : "false"}
-                            className="inline-block max-w-0 overflow-hidden align-bottom tabular-nums opacity-0 data-[visible=true]:max-w-28 data-[visible=true]:opacity-100"
-                            style={{
-                              transition: reducedMotion
-                                ? "none"
-                                : `opacity ${ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out, max-width ${
-                                    ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS
-                                  }ms ease-out`,
-                            }}
-                          >
-                            &nbsp;{waitBubble.age}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    {failed && (
-                      <span className="shrink-0 font-medium" aria-hidden="true">
-                        - failed
-                      </span>
-                    )}
-                  </span>
-                </button>
-                {!pose.seated && pose.quotaNote && (
-                  <span
-                    data-testid={`quota-note3d-${member.id}`}
-                    className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-danger"
-                  >
-                    {pose.quotaNote}
-                  </span>
-                )}
-              </div>
+                    </span>
+                  )}
+                  {failed && (
+                    <span className="shrink-0 font-medium" aria-hidden="true">
+                      - failed
+                    </span>
+                  )}
+                </span>
+              </button>
+              {!pose.seated && pose.quotaNote && (
+                <span
+                  data-testid={`quota-note3d-${member.id}`}
+                  className="pointer-events-none select-none whitespace-nowrap rounded-md border border-line bg-surface px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-danger"
+                >
+                  {pose.quotaNote}
+                </span>
+              )}
             </div>
           </div>
-        </Html>
-      </Billboard>
+        </div>
+      </SceneLabel>
     </group>
   )
 }
