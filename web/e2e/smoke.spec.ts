@@ -22,9 +22,18 @@ test("posts a mention, streams a run, and answers the approval", async ({ page }
   await box.pressSequentially("add a lane health chip")
   await box.press("Enter")
 
-  await expect(page.getByText("diff ready, asking before push").first()).toBeVisible()
-  const approval = page.getByRole("article", { name: /Push branch/ })
-  await expect(approval).toBeVisible()
+  const pendingApproval = page
+    .locator('[data-testid="run-card"][data-state="waiting_approval"]')
+    .getByRole("article", { name: /^Push branch / })
+  await expect(pendingApproval).toBeVisible()
+  // Keep the new approval's identity after the run leaves the waiting state.
+  const approvalTitle = await pendingApproval.getAttribute("aria-label")
+  if (!approvalTitle) throw new Error("The new approval has no accessible title")
+  const approval = page.getByRole("article", { name: approvalTitle, exact: true })
+  const run = page.getByTestId("run-card").filter({ has: approval })
+  const output = run.getByTestId("run-output")
+  await output.getByText("Show output", { exact: true }).click()
+  await expect(output.getByText("diff ready, asking before push")).toBeVisible()
 
   await page.screenshot({ path: "docs-shots/channel-light.png" })
   // The theme button cycles System, Light, Dark.
@@ -36,9 +45,10 @@ test("posts a mention, streams a run, and answers the approval", async ({ page }
   await approval.focus()
   await approval.press("Enter")
   // A passing verification is folded under Details on the run card.
-  await page.locator("summary", { hasText: "Details" }).last().click()
-  await expect(page.getByText("ok: pushed and verified").first()).toBeVisible()
-  await page.getByRole("button", { name: /View diff/ }).last().click()
+  await expect(run).toHaveAttribute("data-state", "done")
+  await run.getByText("Details", { exact: true }).click()
+  await expect(run.getByText("ok: pushed and verified")).toBeVisible()
+  await run.getByRole("button", { name: /View diff/ }).click()
   await expect(page.getByText("shown on the run card")).toBeVisible()
   await page.getByRole("button", { name: "Close" }).click()
 
