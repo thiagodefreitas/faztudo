@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef } from "react"
-import { notificationFor } from "../lib/notify"
+import { agentNotify, notificationFor } from "../lib/notify"
 import { getNotifyPrefs, setNotificationsEnabled, toggleChannelMute, useNotifyPrefs } from "../lib/notify-prefs"
 import { onStreamEvent } from "../state/bus"
 import { useChannels, useMe, useMembers } from "../state/queries"
@@ -30,7 +30,14 @@ export function Notifier() {
       const current = getNotifyPrefs()
       if (!current.enabled || !notificationsSupported() || Notification.permission !== "granted") return
       if (!meId || !list || !people || seen.current.has(event.id)) return
-      const item = notificationFor(event, { meId, members: people, channels: list, muted: new Set(current.muted), now: Date.now() })
+      const item = notificationFor(event, {
+        meId,
+        members: people,
+        channels: list,
+        muted: new Set(current.muted),
+        now: Date.now(),
+        agentPref: agentNotify,
+      })
       if (!item) return
       seen.current.add(event.id)
       // Someone looking at the page does not need a pop-up.

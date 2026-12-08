@@ -33,10 +33,12 @@ type Task struct {
 	Order      float64    `json:"order"`
 	// MessageID is the message that started the task. RunIDs and ApprovalID
 	// are derived from it as the runs report back.
-	MessageID  ID        `json:"message_id,omitempty"`
-	RunIDs     []ID      `json:"run_ids"`
-	ApprovalID ID        `json:"approval_id,omitempty"`
-	CreatedBy  ID        `json:"created_by"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	MessageID   ID         `json:"message_id,omitempty"`
+	RunIDs      []ID       `json:"run_ids"`
+	ApprovalID  ID         `json:"approval_id,omitempty"`
+	CreatedBy   ID         `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	DismissedAt *time.Time `json:"dismissed_at,omitempty"`
+	DismissedBy ID         `json:"dismissed_by,omitempty"`
 }

@@ -9,6 +9,7 @@ import { ulid } from "../lib/id"
 import { formatClock } from "../lib/time"
 import { cx } from "../lib/cx"
 import { noticeWhy } from "../lib/notice-why"
+import { switchedWhy } from "../lib/run-timeline"
 import { qk } from "../state/keys"
 import { mergeById } from "../state/merge"
 import { sortMessages } from "../state/reduce"
@@ -122,7 +123,16 @@ export function MessageList({
     if (!mine) return true
     return !messages.some((message) => message.author_id === mine && message.body === item.body)
   }), [pendingList, me.data?.id, messages])
-  const channelNotices = useMemo(() => noticeList.filter((notice) => notice.channel_id === channelId), [noticeList, channelId])
+  // A lane-switch notice for a run whose card is in this channel is already on
+  // that card ("codex/default skipped: busy"), so the channel does not print it twice.
+  const channelNotices = useMemo(() => {
+    const carded = new Set(messages.flatMap((message) => (message.run_id ? [message.run_id] : [])))
+    return noticeList.filter(
+      (notice) =>
+        notice.channel_id === channelId &&
+        !(notice.run_id && carded.has(notice.run_id) && switchedWhy(notice.text) !== undefined),
+    )
+  }, [noticeList, channelId, messages])
 
   const approvals = useApprovals()
   const summary = useChannelSummary(channelId, unread > 0)

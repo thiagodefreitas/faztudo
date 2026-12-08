@@ -88,16 +88,43 @@ describe("RunCardView sentence and details", () => {
     expect(details).not.toContainElement(screen.getByText("FAIL TestLogin"))
   })
 
-  it("shows the last three output lines of a live run only", () => {
+  it("folds the last two output lines of a live run under Show output", () => {
     const lines = ["one", "two", "three", "four"].map((text, i) => ({ seq: i + 1, stream: "stdout" as const, text: `${text}\n` }))
     const view = renderCard({ ...waiting, state: "running" }, { lines })
-    // The folded output holds all four lines; the peek repeats the last three.
-    expect(screen.getAllByText("four")).toHaveLength(2)
-    expect(screen.getAllByText("two")).toHaveLength(2)
-    expect(screen.getAllByText("one")).toHaveLength(1)
+    const fold = screen.getByTestId("run-output") as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(fold).toHaveTextContent("Show output")
+    // The Details tail holds all four lines; the fold repeats the last two,
+    // and the activity line shows the newest one.
+    expect(screen.getAllByText("four")).toHaveLength(3)
+    expect(screen.getAllByText("three")).toHaveLength(2)
+    expect(screen.getAllByText("two")).toHaveLength(1)
     view.unmount()
     renderCard({ ...waiting, state: "done" }, { lines })
+    expect(screen.queryByTestId("run-output")).not.toBeInTheDocument()
     expect(screen.getAllByText("four")).toHaveLength(1)
+  })
+
+  it("says what a running agent is doing, with elapsed time and a progress bar without a percentage", () => {
+    const lines = [{ seq: 1, stream: "stdout" as const, text: "$ go test ./...\n" }]
+    renderCard({ ...waiting, state: "running" }, { lines })
+    expect(screen.getByTestId("run-sentence")).toHaveTextContent("Coder is running tests.")
+    expect(screen.getByTestId("run-activity")).toHaveTextContent("$ go test ./...")
+    expect(screen.getByTestId("run-elapsed")).toHaveAttribute("aria-label", expect.stringMatching(/^Elapsed /))
+    const bar = screen.getByRole("progressbar")
+    expect(bar).not.toHaveAttribute("aria-valuenow")
+    expect(bar).toHaveAttribute("aria-label", expect.stringContaining("no percentage"))
+  })
+
+  it("has no progress bar or activity once the run has ended", () => {
+    renderCard({ ...waiting, state: "done" })
+    expect(screen.queryByTestId("run-progress")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("run-activity")).not.toBeInTheDocument()
+  })
+
+  it("makes a card that waits on the person loud", () => {
+    renderCard(waiting, { approval })
+    expect(screen.getByTestId("run-card").className).toContain("border-warn")
   })
 
   it("offers the one action that fits: Cancel while working, Retry when failed", () => {

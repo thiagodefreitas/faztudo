@@ -96,6 +96,7 @@ export interface Api {
   /** The server answers with an acknowledgement; the run itself arrives through the stream. */
   cancelRun: (id: ID) => Promise<{ ok: boolean }>
   retryRun: (id: ID, body?: RetryBody) => Promise<Run>
+  dismissRun: (id: ID) => Promise<Run>
   approvals: (state?: Approval["state"]) => Promise<Approval[]>
   resolveApproval: (id: ID, body: ResolveBody) => Promise<Approval>
   approvalRules: (channelId?: ID) => Promise<ApprovalRule[]>
@@ -127,6 +128,7 @@ export interface Api {
   patchTask: (id: ID, body: TaskPatch) => Promise<Task>
   startTask: (id: ID) => Promise<Task>
   cancelTask: (id: ID) => Promise<Task>
+  dismissTask: (id: ID) => Promise<Task>
   lanes: () => Promise<Lane[]>
   channelSummary: (channelId: ID) => Promise<ChannelSummary>
   patchLane: (id: string, body: LanePatch) => Promise<Lane>
@@ -210,6 +212,7 @@ export function createApi(options: ApiOptions = {}): Api {
     diff: (id) => request("GET", `/runs/${encodeURIComponent(id)}/diff`),
     cancelRun: (id) => request("POST", `/runs/${encodeURIComponent(id)}/cancel`),
     retryRun: (id, body = {}) => request("POST", `/runs/${encodeURIComponent(id)}/retry`, body),
+    dismissRun: (id) => request("POST", `/runs/${encodeURIComponent(id)}/dismiss`),
     approvals: (state) => request("GET", query("/approvals", { state })),
     resolveApproval: (id, body) => request("POST", `/approvals/${encodeURIComponent(id)}/resolve`, body),
     approvalRules: (channelId) => request("GET", query("/approval-rules", { channel_id: channelId })),
@@ -242,6 +245,7 @@ export function createApi(options: ApiOptions = {}): Api {
     patchTask: (id, body) => request("PATCH", `/tasks/${encodeURIComponent(id)}`, body),
     startTask: (id) => request("POST", `/tasks/${encodeURIComponent(id)}/start`),
     cancelTask: (id) => request("POST", `/tasks/${encodeURIComponent(id)}/cancel`),
+    dismissTask: (id) => request("POST", `/tasks/${encodeURIComponent(id)}/dismiss`),
     lanes: () => request("GET", "/lanes"),
     channelSummary: (channelId) => request("GET", `/lanes/channel-summary/${encodeURIComponent(channelId)}`),
     patchLane: (id, body) => request("PATCH", `/lanes/${encodeURIComponent(id)}`, body),

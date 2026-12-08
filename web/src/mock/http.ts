@@ -66,6 +66,9 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
   if (method === "GET" && parts[0] === "tasks" && parts.length === 1) {
     return { status: 200, body: world.getTasks(url.searchParams.get("channel_id") ?? undefined, url.searchParams.get("project") ?? undefined) }
   }
+  if (method === "POST" && parts[0] === "tasks" && parts[2] === "dismiss" && parts.length === 3) {
+    return send(world.dismissTask(parts[1] ?? ""))
+  }
 
   if (method === "GET" && parts[0] === "search" && parts.length === 1) {
     return send(world.search(url.searchParams.get("q") ?? "", url.searchParams.get("channel_id") ?? undefined))
@@ -196,6 +199,9 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
     const id = parts[1]
     if (!id) return send(err(404, "not_found", "run not found"))
     return send(world.retryRun(id, text(body.lane_id) ? { lane_id: text(body.lane_id) } : {}))
+  }
+  if (parts[0] === "runs" && parts[2] === "dismiss" && method === "POST") {
+    return send(world.dismissRun(parts[1] ?? ""))
   }
 
   if (parts[0] === "approvals" && parts.length === 1 && method === "GET") {

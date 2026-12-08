@@ -3,6 +3,7 @@ import { displayPct } from "../../../lib/lane-format"
 import { primaryWindow } from "../../../lib/lanes"
 import type { ThemeChoice } from "../../../lib/theme"
 import type { ID, Lane, LaneHealth } from "../../../types"
+import { dayPhase, type DayPhase } from "../life"
 import { AGENT_HUES, type AgentHueKey, type DeskInfo, formatResetTime } from "../state"
 
 export type CharacterCli = Cli | "unknown" | "director"
@@ -318,6 +319,7 @@ export function deriveCharacterPose(desk: DeskInfo, options?: DeriveCharacterPos
   }
 }
 
+// The 2D avatar still samples this; the 3D rig uses sampleRig in motion.ts.
 export interface CharacterFrameSample {
   torsoLean: number
   headPitch: number
@@ -499,7 +501,7 @@ export function deriveLaneMeterBars(lanes: Lane[], theme: ThemeChoice = "light")
   })
 }
 
-export type DayPeriod = "day" | "twilight" | "night"
+export type DayPeriod = DayPhase
 
 export interface TimeOfDayLighting {
   period: DayPeriod
@@ -511,92 +513,137 @@ export interface TimeOfDayLighting {
   keyIntensity: number
   sunPosition: [number, number, number]
   windowGlow: string
+  deskLamps: boolean
+  monitorsLit: boolean
+}
+
+function withFixtures(
+  lighting: Omit<TimeOfDayLighting, "deskLamps" | "monitorsLit">,
+  night: boolean,
+): TimeOfDayLighting {
+  return { ...lighting, deskLamps: night, monitorsLit: night }
 }
 
 export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light"): TimeOfDayLighting {
   const date = new Date(now)
   const hour = Number.isNaN(date.getTime()) ? 12 : date.getHours()
-  let period: DayPeriod = "day"
-  if (hour < 6 || hour >= 20) {
-    period = "night"
-  } else if (hour < 8 || hour >= 18) {
-    period = "twilight"
-  }
+  const period = Number.isNaN(date.getTime()) ? "day" : dayPhase(now)
+  const dark = theme === "dark"
 
   if (period === "day") {
-    return theme === "dark"
-      ? {
-          period: "day",
-          hour,
-          hemiSky: "#d7e6f0",
-          hemiGround: "#1f2a32",
-          keyLight: "#f4f9fc",
-          hemiIntensity: 1.55,
-          keyIntensity: 1.3,
-          sunPosition: [7, 15, 9],
-          windowGlow: "#7dd3fc",
-        }
-      : {
-          period: "day",
-          hour,
-          hemiSky: "#ffffff",
-          hemiGround: "#dfe6eb",
-          keyLight: "#fffdf8",
-          hemiIntensity: 1.38,
-          keyIntensity: 1.18,
-          sunPosition: [7, 15, 9],
-          windowGlow: "#bae6fd",
-        }
+    return withFixtures(
+      dark
+        ? {
+            period,
+            hour,
+            hemiSky: "#d7e6f0",
+            hemiGround: "#1f2a32",
+            keyLight: "#f4f9fc",
+            hemiIntensity: 1.55,
+            keyIntensity: 1.3,
+            sunPosition: [7, 15, 9],
+            windowGlow: "#7dd3fc",
+          }
+        : {
+            period,
+            hour,
+            hemiSky: "#ffffff",
+            hemiGround: "#dfe6eb",
+            keyLight: "#fffdf8",
+            hemiIntensity: 1.38,
+            keyIntensity: 1.18,
+            sunPosition: [7, 15, 9],
+            windowGlow: "#bae6fd",
+          },
+      false,
+    )
   }
 
-  if (period === "twilight") {
-    return theme === "dark"
+  if (period === "dawn") {
+    return withFixtures(
+      dark
+        ? {
+            period,
+            hour,
+            hemiSky: "#f3c9a0",
+            hemiGround: "#1e272e",
+            keyLight: "#f6c28a",
+            hemiIntensity: 1.28,
+            keyIntensity: 1.05,
+            sunPosition: [10, 9, 6],
+            windowGlow: "#fb923c",
+          }
+        : {
+            period,
+            hour,
+            hemiSky: "#ffe8d0",
+            hemiGround: "#dce4ea",
+            keyLight: "#ffd7b0",
+            hemiIntensity: 1.18,
+            keyIntensity: 0.98,
+            sunPosition: [10, 9, 6],
+            windowGlow: "#fdba74",
+          },
+      false,
+    )
+  }
+
+  if (period === "dusk") {
+    return withFixtures(
+      dark
+        ? {
+            period,
+            hour,
+            hemiSky: "#f6c18b",
+            hemiGround: "#1e272e",
+            keyLight: "#fdba74",
+            hemiIntensity: 1.35,
+            keyIntensity: 1.1,
+            sunPosition: [-9, 11, 8],
+            windowGlow: "#fb923c",
+          }
+        : {
+            period,
+            hour,
+            hemiSky: "#fff1e0",
+            hemiGround: "#dce4ea",
+            keyLight: "#fed7aa",
+            hemiIntensity: 1.25,
+            keyIntensity: 1.02,
+            sunPosition: [-9, 11, 8],
+            windowGlow: "#fdba74",
+          },
+      false,
+    )
+  }
+
+  // Night: dim ambient, warm desk lamps and lit monitors keep the floor readable.
+  return withFixtures(
+    dark
       ? {
-          period: "twilight",
+          period,
           hour,
-          hemiSky: "#f6c18b",
-          hemiGround: "#1e272e",
-          keyLight: "#fdba74",
-          hemiIntensity: 1.35,
+          // Dark theme at night: a dark canvas already, so the room keeps most of its light
+          // and reads as night from the cool tint, the lamps and the lit screens.
+          hemiSky: "#b4c6dc",
+          hemiGround: "#3a4652",
+          keyLight: "#dde5ee",
+          hemiIntensity: 2.1,
           keyIntensity: 1.1,
-          sunPosition: [-9, 11, 8],
-          windowGlow: "#fb923c",
+          sunPosition: [-5, 13, -7],
+          windowGlow: "#1e3a8a",
         }
       : {
-          period: "twilight",
+          period,
           hour,
-          hemiSky: "#fff1e0",
-          hemiGround: "#dce4ea",
-          keyLight: "#fed7aa",
-          hemiIntensity: 1.25,
-          keyIntensity: 1.02,
-          sunPosition: [-9, 11, 8],
-          windowGlow: "#fdba74",
-        }
-  }
-
-  // Night: cooler sky, warm studio interior fill so desks remain readable.
-  return theme === "dark"
-    ? {
-        period: "night",
-        hour,
-        hemiSky: "#93b4d4",
-        hemiGround: "#18222a",
-        keyLight: "#cbd5e1",
-        hemiIntensity: 1.22,
-        keyIntensity: 0.88,
-        sunPosition: [-5, 13, -7],
-        windowGlow: "#1e3a8a",
-      }
-    : {
-        period: "night",
-        hour,
-        hemiSky: "#dbeafe",
-        hemiGround: "#d5dee6",
-        keyLight: "#e2e8f0",
-        hemiIntensity: 1.15,
-        keyIntensity: 0.9,
-        sunPosition: [-5, 13, -7],
-        windowGlow: "#3b82f6",
-      }
+          hemiSky: "#c5d4e4",
+          hemiGround: "#c8d0d8",
+          keyLight: "#d7dee6",
+          hemiIntensity: 0.68,
+          keyIntensity: 0.48,
+          sunPosition: [-5, 13, -7],
+          windowGlow: "#3b82f6",
+        },
+    true,
+  )
 }

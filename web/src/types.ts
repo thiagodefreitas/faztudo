@@ -100,6 +100,8 @@ export interface Task {
   created_by: ID
   created_at: string
   updated_at: string
+  dismissed_at?: string
+  dismissed_by?: ID
 }
 
 /** What the task builder sends. start also runs it at once. */
@@ -184,6 +186,8 @@ export interface Run {
   exit_code?: number
   failure_class?: FailureClass
   failure_reason?: string
+  dismissed_at?: string
+  dismissed_by?: ID
   /** The failed run this one retried on the next lane. */
   retry_of?: ID
   verification?: Verification

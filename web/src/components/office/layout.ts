@@ -6,7 +6,7 @@ import type { DeskInfo } from "./state"
 // The room is one SVG. Everything here is in its user units, so the picture
 // scales with the viewport and the layout stays plain arithmetic.
 export const ROOM_W = 1200
-export const COMPACT_ROOM_W = 390
+export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
 export const DESK_W = 120
 export const DESK_H = 108
@@ -119,9 +119,21 @@ export interface RoomLayout {
   // then the Director at the front of the room.
   seats: Seat[]
   rug: Rect | null
+  // The lounge strip where agents with nothing to do wait. Only the 2D room asks for it.
+  lounge: Rect | null
 }
 
+export const LOUNGE_H = 76
+export const LOUNGE_MIN_W = 300
+export const LOUNGE_LABEL_W = 84
+const LOUNGE_GAP = 16
+const LOUNGE_MAX_W = 460
+const LOUNGE_BESIDE_H = 104
+export const LOUNGE_SLOT_W = 58
+
 export interface LayoutRoomOptions {
+  // Reserve the lounge strip under the Director's rug (the 2D room; 3D has its own).
+  lounge?: boolean | undefined
   departments?: readonly Department[] | undefined
   compact?: boolean | undefined
   // Width over height of the box the room is drawn in. Without it the room is ROOM_W wide.
@@ -193,19 +205,23 @@ export function layoutRoom(desks: DeskInfo[], options?: LayoutRoomOptions): Room
   let best: RoomLayout | null = null
   let bestScale = 0
   for (const width of WIDE_ROOM_WIDTHS) {
-    const room = layoutRoomAt(desks, options, width)
-    if (room.zones.some((zone) => zone.x + zone.w > width - MARGIN + 0.5)) continue
-    // The scale at which the room fits the container: the tighter axis wins.
-    const scale = Math.min(aspect / room.width, 1 / room.height)
-    if (scale > bestScale * 1.0001) {
-      best = room
-      bestScale = scale
+    // The 2D floor can place small departments above each other beside a large one.
+    // That keeps characters larger when the workspace sidebar takes some width.
+    const arrangements = options?.lounge ? [false, true] : [false]
+    for (const stacked of arrangements) {
+      const room = layoutRoomAt(desks, options, width, stacked)
+      if (room.zones.some((zone) => zone.x + zone.w > width - MARGIN + 0.5)) continue
+      const scale = Math.min(aspect / room.width, 1 / room.height)
+      if (scale > bestScale * 1.0001) {
+        best = room
+        bestScale = scale
+      }
     }
   }
   return best ?? layoutRoomAt(desks, options, ROOM_W)
 }
 
-function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined, roomWidth: number): RoomLayout {
+function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined, roomWidth: number, stacked = false): RoomLayout {
   const compact = Boolean(options?.compact)
   const margin = compact ? COMPACT_MARGIN : MARGIN
   const specs = zonesOf(desks, options?.departments)
@@ -230,17 +246,37 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
   const zones: PlacedZone[] = []
   const seats: Seat[] = []
   let y = WALL_H + 8
-  for (const row of rows) {
-    const total = row.reduce((sum, box) => sum + box.w, 0) + (row.length - 1) * ZONE_GAP
-    let x = Math.max(margin, (roomWidth - total) / 2)
-    let tallest = 0
-    for (const box of row) {
-      zones.push({ id: box.id, label: box.label, x, y, w: box.w, h: box.h, pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + y })) })
-      for (const seat of box.seats) seats.push({ ...seat, x: seat.x + x, y: seat.y + y })
-      x += box.w + ZONE_GAP
-      tallest = Math.max(tallest, box.h)
+  function placeBox(box: ZoneBox, x: number, top: number) {
+    zones.push({ id: box.id, label: box.label, x, y: top, w: box.w, h: box.h,
+      pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + top })) })
+    for (const seat of box.seats) seats.push({ ...seat, x: seat.x + x, y: seat.y + top })
+  }
+
+  const anchor = boxes.at(-1)
+  const column = boxes.slice(0, -1)
+  const columnWidth = Math.max(0, ...column.map((box) => box.w))
+  if (stacked && anchor && column.length >= 2 && anchor.w > columnWidth &&
+      columnWidth + ZONE_GAP + anchor.w <= roomWidth - 2 * margin) {
+    const x = (roomWidth - columnWidth - ZONE_GAP - anchor.w) / 2
+    let top = y
+    for (const box of column) {
+      placeBox(box, x, top)
+      top += box.h + ZONE_GAP
     }
-    y += tallest + ZONE_GAP
+    placeBox(anchor, x + columnWidth + ZONE_GAP, y)
+    y = Math.max(top, y + anchor.h + ZONE_GAP)
+  } else {
+    for (const row of rows) {
+      const total = row.reduce((sum, box) => sum + box.w, 0) + (row.length - 1) * ZONE_GAP
+      let x = Math.max(margin, (roomWidth - total) / 2)
+      let tallest = 0
+      for (const box of row) {
+        placeBox(box, x, y)
+        x += box.w + ZONE_GAP
+        tallest = Math.max(tallest, box.h)
+      }
+      y += tallest + ZONE_GAP
+    }
   }
 
   const directors = desks.filter((desk) => desk.isDirector)
@@ -259,7 +295,59 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     y += rug.h
   }
 
-  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug }, compact)
+  let lounge: Rect | null = null
+  if (options?.lounge && desks.some((desk) => !desk.isDirector)) {
+    const boxes: Rect[] = rug ? [...zones, rug] : [...zones]
+    const minX = boxes.length > 0 ? Math.min(...boxes.map((box) => box.x)) : margin
+    const maxX = boxes.length > 0 ? Math.max(...boxes.map((box) => box.x + box.w)) : roomWidth - margin
+    const span = Math.min(roomWidth - 2 * margin, maxX - minX)
+    // Beside the rug when there is room: the pair shares one row, so the room grows less and
+    // the lounge stays clear of the corner controls. Otherwise it goes under the rug.
+    const beside = rug !== null && span - rug.w - LOUNGE_GAP >= LOUNGE_MIN_W
+    if (rug && beside) {
+      const w = Math.min(LOUNGE_MAX_W, span - rug.w - LOUNGE_GAP)
+      const left = Math.max(margin, Math.min(roomWidth - margin - (rug.w + LOUNGE_GAP + w), (minX + maxX) / 2 - (rug.w + LOUNGE_GAP + w) / 2))
+      const dx = left - rug.x
+      rug = { ...rug, x: rug.x + dx }
+      for (const seat of seats) if (seat.desk.isDirector) seat.x += dx
+      const h = Math.min(rug.h, LOUNGE_BESIDE_H)
+      lounge = { x: rug.x + rug.w + LOUNGE_GAP, y: rug.y + rug.h - h, w, h }
+    } else {
+      const w = Math.min(roomWidth - 2 * margin, Math.max(LOUNGE_MIN_W, maxX - minX))
+      const x = Math.max(margin, Math.min(roomWidth - margin - w, (minX + maxX) / 2 - w / 2))
+      if (rug) y += ZONE_GAP
+      lounge = { x, y, w, h: LOUNGE_H }
+      y += LOUNGE_H
+    }
+  }
+
+  return cropToContent({ width: roomWidth, height: y + BOTTOM, zones, seats, rug, lounge }, compact)
+}
+
+export interface LoungeSlot {
+  id: string
+  x: number
+  y: number
+}
+
+export interface LoungeSlots {
+  slots: LoungeSlot[]
+  // Agents that did not fit in the strip; they stay reachable at their desks.
+  hidden: number
+}
+
+// Where each lounging agent stands: one row after the label, left to right. `y` is the
+// feet line of a figure. When the row overflows the last slot becomes the "+N" marker.
+export function loungeSlots(lounge: Rect, ids: readonly string[]): LoungeSlots {
+  const room = Math.max(0, lounge.w - LOUNGE_LABEL_W - 8)
+  const fit = Math.max(0, Math.floor(room / LOUNGE_SLOT_W))
+  const shown = ids.length > fit ? Math.max(0, fit - 1) : ids.length
+  const slots = ids.slice(0, shown).map((id, i) => ({
+    id,
+    x: lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2 + i * LOUNGE_SLOT_W,
+    y: lounge.y + lounge.h - 28,
+  }))
+  return { slots, hidden: ids.length - shown }
 }
 
 // Drops the empty side margins of a wide room so the desks fill the viewBox.
@@ -268,6 +356,7 @@ function cropToContent(layout: RoomLayout, compact: boolean): RoomLayout {
   if (compact) return layout
   const boxes: Rect[] = [...layout.zones]
   if (layout.rug) boxes.push(layout.rug)
+  if (layout.lounge) boxes.push(layout.lounge)
   if (boxes.length === 0) return layout
   const pad = 16
   const minX = Math.min(...boxes.map((box) => box.x))
@@ -284,6 +373,7 @@ function cropToContent(layout: RoomLayout, compact: boolean): RoomLayout {
     zones: layout.zones.map((zone) => ({ ...move(zone), pods: zone.pods.map(move) })),
     seats: layout.seats.map((seat) => ({ ...seat, x: seat.x + shift })),
     rug: layout.rug ? move(layout.rug) : null,
+    lounge: layout.lounge ? move(layout.lounge) : null,
   }
 }
 
@@ -323,14 +413,14 @@ const BAR_H = 32
 const BAR_GAP = 6
 const BOARD_GAP = 10
 
-function boardWidthForNotes(count: number): number {
+function boardWidthForNotes(count: number, label: number, note: number): number {
   if (count <= 0) return 0
-  return BOARD_LABEL_W + BOARD_PAD * 2 + count * NOTE_W + (count - 1) * NOTE_GAP
+  return label + BOARD_PAD * 2 + count * note + (count - 1) * NOTE_GAP
 }
 
-function stripWidthForBars(count: number): number {
+function stripWidthForBars(count: number, label: number, bar: number): number {
   if (count <= 0) return 0
-  return BOARD_LABEL_W + BOARD_PAD * 2 + count * BAR_W + (count - 1) * BAR_GAP
+  return label + BOARD_PAD * 2 + count * bar + (count - 1) * BAR_GAP
 }
 
 function overlapsRange(aStart: number, aEnd: number, bStart: number, bEnd: number, pad = 8): boolean {
@@ -353,9 +443,12 @@ export function layoutWallFixtures(
   const minWallX = compact ? 52 : 12
   const maxWallX = width - (compact ? 16 : 12)
   const availW = maxWallX - minWallX
+  const labelWidth = compact ? 40 : BOARD_LABEL_W
+  const noteWidth = compact ? 82 : NOTE_W
+  const barWidth = compact ? 60 : BAR_W
 
-  const minOneNote = boardWidthForNotes(1)
-  const minOneBar = stripWidthForBars(1)
+  const minOneNote = boardWidthForNotes(1, labelWidth, noteWidth)
+  const minOneBar = stripWidthForBars(1, labelWidth, barWidth)
   if (availW < Math.min(minOneNote, minOneBar)) {
     return { taskBoard: null, laneStrip: null, windows: [], shelves: [] }
   }
@@ -368,8 +461,8 @@ export function layoutWallFixtures(
 
   // Shrink counts until the combined width fits inside availW.
   while (noteCount > 0 || barCount > 0) {
-    const nw = boardWidthForNotes(noteCount)
-    const bw = stripWidthForBars(barCount)
+    const nw = boardWidthForNotes(noteCount, labelWidth, noteWidth)
+    const bw = stripWidthForBars(barCount, labelWidth, barWidth)
     const gap = noteCount > 0 && barCount > 0 ? BOARD_GAP : 0
     if (nw + gap + bw <= availW) break
     if (barCount > noteCount && barCount > 1) {
@@ -383,8 +476,8 @@ export function layoutWallFixtures(
     }
   }
 
-  const nw = boardWidthForNotes(noteCount)
-  const bw = stripWidthForBars(barCount)
+  const nw = boardWidthForNotes(noteCount, labelWidth, noteWidth)
+  const bw = stripWidthForBars(barCount, labelWidth, barWidth)
   const gap = noteCount > 0 && barCount > 0 ? BOARD_GAP : 0
   const totalW = nw + gap + bw
   const startX = compact
@@ -396,9 +489,9 @@ export function layoutWallFixtures(
   if (noteCount > 0) {
     const placedNotes: PlacedTaskNote[] = notes.slice(0, noteCount).map((note, i) => ({
       note,
-      x: cursorX + BOARD_LABEL_W + BOARD_PAD + i * (NOTE_W + NOTE_GAP),
+      x: cursorX + labelWidth + BOARD_PAD + i * (noteWidth + NOTE_GAP),
       y: BOARD_Y + 6,
-      w: NOTE_W,
+      w: noteWidth,
       h: NOTE_H,
     }))
     taskBoard = {
@@ -415,9 +508,9 @@ export function layoutWallFixtures(
   if (barCount > 0) {
     const placedBars: PlacedLaneBar[] = bars.slice(0, barCount).map((bar, i) => ({
       bar,
-      x: cursorX + BOARD_LABEL_W + BOARD_PAD + i * (BAR_W + BAR_GAP),
+      x: cursorX + labelWidth + BOARD_PAD + i * (barWidth + BAR_GAP),
       y: BOARD_Y + 7,
-      w: BAR_W,
+      w: barWidth,
       h: BAR_H,
       fillH: Math.max(4, Math.round(BAR_H * bar.fillRatio)),
     }))
@@ -450,8 +543,9 @@ export interface RoomArea extends Rect {
 }
 
 // The named areas a person can jump to: each zone, then the Director's rug.
-export function roomAreas(room: Pick<RoomLayout, "zones" | "rug">): RoomArea[] {
+export function roomAreas(room: Pick<RoomLayout, "zones" | "rug"> & { lounge?: Rect | null }): RoomArea[] {
   const areas: RoomArea[] = room.zones.map((zone) => ({ id: zone.id, label: zone.label, x: zone.x, y: zone.y, w: zone.w, h: zone.h }))
   if (room.rug) areas.push({ id: "director", label: "Director", ...room.rug })
+  if (room.lounge) areas.push({ id: "lounge", label: "Lounge", ...room.lounge })
   return areas
 }

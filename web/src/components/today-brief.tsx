@@ -35,7 +35,7 @@ const ROW =
 // finished since the last visit, what runs now and which lanes are short. It
 // reads the queries the rest of the app already loads. Empty sections fold
 // away; only "Needs you" always answers, so a quiet day reads as quiet.
-export function TodayBrief() {
+export function TodayBrief({ summaryOnly = false }: { summaryOnly?: boolean }) {
   const now = useNow()
   const approvals = useApprovals()
   const channels = useChannels()
@@ -97,11 +97,19 @@ export function TodayBrief() {
   const waiting = today.needs.length
   const memberOf = (handle: string) => people.find((member) => member.handle === handle)
   const laneList = lanes.data ?? []
-  const finishedShown = shownFinished(today.finished, allFinished)
+  const finishedForDisplay = summaryOnly
+    ? today.finished.map((group) => ({ ...group, items: group.items.filter((item) => item.outcome !== "failed" && item.outcome !== "waiting") })).filter((group) => group.items.length > 0)
+    : today.finished
+  const summaryFinished = shownFinished(finishedForDisplay, allFinished, summaryOnly ? 3 : 6)
   const more = hiddenFinished(today.finished, allFinished)
   return (
-    <section ref={root} aria-label="Today" className="scroll-mt-2 px-4 pb-2 pt-1" data-testid="today">
-      <div className="flex items-center gap-2">
+    <section ref={root} aria-label={summaryOnly ? "Done since last visit" : "Today"} className="scroll-mt-2 px-4 pb-2 pt-1" data-testid="today">
+      {summaryOnly ? (
+        summaryFinished.length > 0 && <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 text-[12px] font-semibold">Done since you were last here</h2>
+          <button type="button" onClick={markSeen} className="min-h-9 rounded-md px-2 text-[12px] text-muted hover:bg-sidebar">Mark as seen</button>
+        </div>
+      ) : <div className="flex items-center gap-2">
         <button
           type="button"
           aria-expanded={open}
@@ -132,10 +140,10 @@ export function TodayBrief() {
             Mark as seen
           </button>
         )}
-      </div>
-      {open && (
+      </div>}
+      {(summaryOnly || open) && (
         <div className="flex flex-col gap-4 pb-1 pt-1">
-          <Group title="Needs you">
+          {!summaryOnly && <Group title="Needs you">
             {today.needs.length === 0 ? (
               <p className="flex min-h-8 items-center gap-2 text-[13px] text-muted">
                 <svg
@@ -183,11 +191,11 @@ export function TodayBrief() {
                 })}
               </ul>
             )}
-          </Group>
-          {today.finished.length > 0 && (
-            <Group title="Finished since you were last here">
+          </Group>}
+          {summaryFinished.length > 0 && (
+            <Group title={summaryOnly ? undefined : "Finished since you were last here"}>
               <ul className="flex flex-col gap-1.5">
-                {finishedShown.flatMap((group) =>
+                {summaryFinished.flatMap((group) =>
                   group.items.map((item) => (
                     <li key={item.run.id}>
                       <Link to="/c/$channelId" params={{ channelId: item.run.channel_id }} search={{ run: item.run.id }} className={ROW}>
@@ -216,7 +224,7 @@ export function TodayBrief() {
                   )),
                 )}
               </ul>
-              {more > 0 && (
+              {!summaryOnly && more > 0 && (
                 <button
                   type="button"
                   onClick={() => setAllFinished(true)}
@@ -227,7 +235,7 @@ export function TodayBrief() {
               )}
             </Group>
           )}
-          {today.running.length > 0 && (
+          {!summaryOnly && today.running.length > 0 && (
             <Group title="Running now">
               <ul className="flex flex-col gap-1.5">
                 {today.running.map((item) => (
@@ -251,7 +259,7 @@ export function TodayBrief() {
               </ul>
             </Group>
           )}
-          {today.lanes.length > 0 ? (
+          {!summaryOnly && (today.lanes.length > 0 ? (
             <Group title="Lanes">
               <ul className="flex flex-col gap-1.5">
                 {today.lanes.map((item) => {
@@ -289,7 +297,7 @@ export function TodayBrief() {
                 </span>
               </Link>
             )
-          )}
+          ))}
         </div>
       )}
     </section>
@@ -300,9 +308,9 @@ export function TodayBrief() {
 // failures come first, so they stay in view.
 const FINISHED_SHOWN = 6
 
-function shownFinished(groups: FinishedGroup[], all: boolean): FinishedGroup[] {
+function shownFinished(groups: FinishedGroup[], all: boolean, limit = FINISHED_SHOWN): FinishedGroup[] {
   if (all) return groups
-  let left = FINISHED_SHOWN
+  let left = limit
   const out: FinishedGroup[] = []
   for (const group of groups) {
     if (left <= 0) break
@@ -318,10 +326,10 @@ function hiddenFinished(groups: FinishedGroup[], all: boolean): number {
   return Math.max(0, total - FINISHED_SHOWN)
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <h2 className="text-[11px] font-medium uppercase tracking-wide text-faint">{title}</h2>
+      {title && <h2 className="text-[11px] font-medium uppercase tracking-wide text-faint">{title}</h2>}
       {children}
     </div>
   )

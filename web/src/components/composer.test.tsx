@@ -112,7 +112,7 @@ describe("Composer", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
     render(<Composer members={members} channelName="dev" onSend={vi.fn()} attach onTask={vi.fn()} />)
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Message")
-    expect(screen.getByRole("textbox", { name: "Message" }).closest("label")).toHaveClass("max-[420px]:basis-full")
+    expect(screen.getByRole("textbox", { name: "Message" }).closest("label")).toHaveClass("max-[340px]:basis-full")
     Object.defineProperty(window, "innerWidth", { configurable: true, value: old })
   })
 

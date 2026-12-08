@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -61,7 +62,7 @@ const waiting: Approval = {
 
 let lastClient: QueryClient
 
-function renderStrip(unread: number, data: { runs?: Run[]; approvals?: Approval[]; lanes?: Lane[]; summary?: string } = {}, onOpenRun = vi.fn()) {
+async function renderStrip(unread: number, data: { runs?: Run[]; approvals?: Approval[]; lanes?: Lane[]; summary?: string } = {}, onOpenRun = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   lastClient = client
   client.setQueryData(qk.runs, data.runs ?? [])
@@ -70,9 +71,15 @@ function renderStrip(unread: number, data: { runs?: Run[]; approvals?: Approval[
   client.setQueryData(qk.members, [coder])
   client.setQueryData(qk.messages("c1"), [{ id: "m1", channel_id: "c1", author_id: "h", body: "@coder Fix the login check", mentions: [], created_at: "2026-10-18T10:00:00.000Z" } as Message])
   client.setQueryData(qk.summary("c1"), { channel_id: "c1", text: data.summary ?? "" })
+  const rootRoute = createRootRoute({ component: () => <ActivityStrip channel={channel(unread)} onOpenRun={onOpenRun} /> })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([createRoute({ getParentRoute: () => rootRoute, path: "/approvals" })]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  })
+  await router.load()
   render(
     <QueryClientProvider client={client}>
-      <ActivityStrip channel={channel(unread)} onOpenRun={onOpenRun} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return onOpenRun
@@ -81,13 +88,13 @@ function renderStrip(unread: number, data: { runs?: Run[]; approvals?: Approval[
 describe("ActivityStrip", () => {
   afterEach(() => vi.restoreAllMocks())
 
-  it("renders nothing for a quiet, fully read channel", () => {
-    renderStrip(0)
+  it("renders nothing for a quiet, fully read channel", async () => {
+    await renderStrip(0)
     expect(screen.queryByRole("region", { name: "Channel activity" })).not.toBeInTheDocument()
   })
 
-  it("stays hidden for runs that ended or belong to another channel", () => {
-    renderStrip(0, {
+  it("stays hidden for runs that ended or belong to another channel", async () => {
+    await renderStrip(0, {
       runs: [
         { ...running, id: "r2", state: "done" },
         { ...running, id: "r3", state: "waiting_approval" },
@@ -100,7 +107,7 @@ describe("ActivityStrip", () => {
 
   it("shows who works on what, with the handle and the time, and opens the run", async () => {
     const user = userEvent.setup()
-    const open = renderStrip(0, { runs: [running, { ...running, id: "r6", state: "queued" }, { ...running, id: "r7", state: "verifying" }] })
+    const open = await renderStrip(0, { runs: [running, { ...running, id: "r6", state: "queued" }, { ...running, id: "r7", state: "verifying" }] })
     const button = screen.getAllByRole("button", { name: /Coder.*Fix the login check/ })[0]!
     expect(button).toHaveTextContent("@coder")
     expect(button).toHaveTextContent("2m")
@@ -116,7 +123,7 @@ describe("ActivityStrip", () => {
     const user = userEvent.setup()
     const cancel = vi.spyOn(api, "cancelRun").mockResolvedValue({ ok: true })
     const refetch = vi.spyOn(api, "runs").mockResolvedValue([running])
-    renderStrip(0, { runs: [running] })
+    await renderStrip(0, { runs: [running] })
     await user.click(screen.getByRole("button", { name: "Stop the run of @coder" }))
     expect(cancel).toHaveBeenCalledWith("r1")
     await waitFor(() => expect(refetch).toHaveBeenCalled())
@@ -135,16 +142,16 @@ describe("ActivityStrip", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Channel activity" })).not.toBeInTheDocument())
   })
 
-  it("shows approvals waiting and lanes in trouble", () => {
-    renderStrip(0, { approvals: [waiting], lanes: [trouble] })
-    expect(screen.getByRole("button", { name: "1 approval waiting for you" })).toBeInTheDocument()
+  it("shows approvals waiting and lanes in trouble", async () => {
+    await renderStrip(0, { approvals: [waiting], lanes: [trouble] })
+    expect(screen.getByRole("link", { name: "1 approval waiting for you" })).toHaveAttribute("href", "/approvals?a=ap1")
     expect(screen.getByText("kimi/default")).toBeInTheDocument()
     expect(screen.getByText(/unavailable/)).toBeInTheDocument()
   })
 
   it("catches up from the channel summary and can be dismissed", async () => {
     const user = userEvent.setup()
-    renderStrip(4, { summary: "Coder merged the login fix. Reviewer is next.", approvals: [waiting] })
+    await renderStrip(4, { summary: "Coder merged the login fix. Reviewer is next.", approvals: [waiting] })
     const region = screen.getByRole("region", { name: "Channel activity" })
     expect(region).toHaveTextContent("Since you were away: 4 new messages. Earlier: Coder merged the login fix. 1 waiting for you.")
     await user.click(screen.getByRole("button", { name: "Dismiss" }))

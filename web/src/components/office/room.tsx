@@ -1,15 +1,15 @@
+import { useId } from "react"
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
 import type { PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
-import { layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
+import { LOUNGE_LABEL_W, layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
+import type { DayPhase } from "./life"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
 const ZONE_TINTS = [
-  "var(--color-accent-soft)",
-  "var(--color-agent-2-soft)",
-  "var(--color-agent-5-soft)",
-  "var(--color-agent-4-soft)",
-  "var(--color-agent-1-soft)",
-  "var(--color-ok-soft)",
+  "var(--office-sage)",
+  "var(--office-sand)",
+  "var(--office-blue)",
+  "var(--office-rose)",
 ]
 
 // The room around the desks: floor, wall, task board, lane meter strip, rug
@@ -211,6 +211,67 @@ export function AreaLabelTargets({
   )
 }
 
+// The strip where agents with nothing to do wait. It says how many are free, so the number
+// reads at a glance; the figures themselves are drawn by LoungeFigures after the desks.
+function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number; onClick: ((area: Rect) => void) | undefined }) {
+  const base = lounge.y + lounge.h - 28
+  const sx = lounge.x + LOUNGE_LABEL_W + 2
+  const sw = Math.max(0, lounge.w - LOUNGE_LABEL_W - 16)
+  return (
+    <g data-testid="lounge" role="group" aria-label={`Lounge, ${free} free`}>
+      <rect
+        x={lounge.x}
+        y={lounge.y}
+        width={lounge.w}
+        height={lounge.h}
+        rx="16"
+        fill="var(--office-blue)"
+        stroke="var(--color-line)"
+        {...(onClick ? { onClick: () => onClick(lounge), style: AREA_CLICK_STYLE } : {})}
+      />
+      <text x={lounge.x + 14} y={lounge.y + 20} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
+        Lounge
+      </text>
+      <text data-testid="lounge-free" x={lounge.x + 14} y={lounge.y + 37} fontSize="12" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
+        Free: {free}
+      </text>
+      {/* A warm corner: a long sofa for the figures to sit on, and a cushion. */}
+      <g aria-hidden="true">
+        <rect x={sx - 2} y={base - 46} width={sw + 4} height="57" rx="16" fill="#233647" opacity="0.18" />
+        <rect x={sx} y={base - 50} width={sw} height="55" rx="16" fill="var(--office-sofa-edge)" />
+        <rect x={sx + 5} y={base - 46} width={sw - 10} height="35" rx="10" fill="var(--office-sofa)" />
+        <rect x={sx + 8} y={base - 11} width={sw - 16} height="13" rx="6" fill="var(--office-sofa)" />
+        <rect x={sx + sw - 35} y={base - 43} width="18" height="15" rx="4" fill="var(--office-sand)" transform={`rotate(13 ${sx + sw - 26} ${base - 35})`} />
+        <path d={`M${sx + 19} ${base - 42}H${sx + sw - 19}`} stroke="white" strokeOpacity="0.22" strokeWidth="1.1" strokeLinecap="round" />
+      </g>
+    </g>
+  )
+}
+
+// Faint washes: the hour should be felt, never muddy the floor. Dark canvases take a bit more.
+const PHASE_TINT: Record<DayPhase, { fill: string; light: number; dark: number } | null> = {
+  dawn: { fill: "#f6b26b", light: 0.04, dark: 0.07 },
+  day: null,
+  dusk: { fill: "#e8845a", light: 0.05, dark: 0.08 },
+  night: { fill: "#2a3f7a", light: 0.06, dark: 0.12 },
+}
+
+// A soft wash over the floor for the hour of the day. The desks are drawn after it, so
+// nothing that needs a person is dimmed.
+function DayTint({ width, height, phase }: { width: number; height: number; phase: DayPhase }) {
+  const tint = PHASE_TINT[phase]
+  return (
+    <g data-testid="day-tint" data-phase={phase} aria-hidden="true">
+      {tint && (
+        <>
+          <rect className="dark:hidden" width={width} height={height} fill={tint.fill} fillOpacity={tint.light} pointerEvents="none" />
+          <rect className="hidden dark:block" width={width} height={height} fill={tint.fill} fillOpacity={tint.dark} pointerEvents="none" />
+        </>
+      )}
+    </g>
+  )
+}
+
 export function RoomBackdrop({
   width = ROOM_W,
   height,
@@ -218,6 +279,10 @@ export function RoomBackdrop({
   rug,
   taskNotes = [],
   laneBars = [],
+  lounge = null,
+  loungeFree = 0,
+  phase = "day",
+  alarmZoneIds,
   onAreaClick,
 }: {
   width?: number
@@ -226,6 +291,12 @@ export function RoomBackdrop({
   rug: Rect | null
   taskNotes?: readonly TaskBoardNote[]
   laneBars?: readonly LaneMeterBar[]
+  lounge?: Rect | null
+  // Agents standing in the lounge, for the "Free: N" count.
+  loungeFree?: number
+  phase?: DayPhase
+  // Zones whose floor is tinted red while a failed check has not cleared.
+  alarmZoneIds?: ReadonlySet<string>
   // Clicking bare floor of a zone, a pod or the Director rug zooms to it.
   onAreaClick?: (area: Rect) => void
 }) {
@@ -233,18 +304,19 @@ export function RoomBackdrop({
     onAreaClick ? { onClick: () => onAreaClick(area), style: AREA_CLICK_STYLE } : {}
   const compact = width < 640
   const fixtures = layoutWallFixtures(width, taskNotes, laneBars)
+  const floorPattern = useId()
   return (
     <g>
       <defs>
-        <pattern id="office-grid" width="48" height="48" patternUnits="userSpaceOnUse">
-          <path d="M48 0H0V48" fill="none" stroke="var(--color-line)" strokeWidth="1" strokeOpacity="0.22" />
+        <pattern id={floorPattern} width="136" height="48" patternUnits="userSpaceOnUse">
+          <path d="M0 0H136M0 24H136M41 0V24M109 24V48" fill="none" stroke="var(--office-seam)" strokeWidth="0.8" />
         </pattern>
       </defs>
-      <rect width={width} height={height} fill="var(--color-canvas)" />
-      <rect width={width} height={height} fill="url(#office-grid)" />
+      <rect width={width} height={height} fill="var(--office-floor)" />
+      <rect width={width} height={height} fill={`url(#${floorPattern})`} />
 
-      <rect width={width} height={WALL_H} fill="var(--color-sidebar)" />
-      <rect y={WALL_H - 3} width={width} height="3" fill="var(--color-line)" />
+      <rect width={width} height={WALL_H} fill="var(--office-wall)" />
+      <rect y={WALL_H - 3} width={width} height="3" fill="var(--office-seam)" />
       {fixtures.windows.map((x) => (
         <Window key={x} x={x} />
       ))}
@@ -262,15 +334,27 @@ export function RoomBackdrop({
             y={zone.y}
             width={zone.w}
             height={zone.h}
-            rx="16"
+            rx="18"
             fill={ZONE_TINTS[index % ZONE_TINTS.length]}
-            fillOpacity="0.85"
-            stroke="var(--color-line)"
+            stroke="var(--office-seam)"
             {...areaProps(zone)}
           />
-          <text x={zone.x + 14} y={zone.y + 16} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
+          <text x={zone.x + 14} y={zone.y + 19} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
             {zone.label}
           </text>
+          {alarmZoneIds?.has(zone.id) && (
+            <rect
+              data-testid={`alarm-floor-${zone.id}`}
+              x={zone.x}
+              y={zone.y}
+              width={zone.w}
+              height={zone.h}
+              rx="16"
+              fill="var(--color-danger)"
+              fillOpacity="0.14"
+              pointerEvents="none"
+            />
+          )}
           {zone.pods.map((pod) => (
             <g key={`${pod.x}-${pod.y}`} aria-hidden="true">
               <rect
@@ -279,9 +363,8 @@ export function RoomBackdrop({
                 width={pod.w}
                 height={pod.h}
                 rx="12"
-                fill="var(--color-surface)"
-                fillOpacity="0.92"
-                stroke="var(--color-line)"
+                fill="var(--office-paper)"
+                fillOpacity="0.19"
                 {...areaProps(pod)}
               />
             </g>
@@ -298,8 +381,10 @@ export function RoomBackdrop({
         </g>
       )}
 
-      <Plant x={width - (compact ? 26 : 40)} y={height - 22} size={1.2} />
-      <Plant x={compact ? 26 : 40} y={height - 22} size={1.2} />
+      {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} onClick={onAreaClick} />}
+      <DayTint width={width} height={height} phase={phase} />
+
+      {!compact && <Plant x={width - 30} y={WALL_H - 6} size={0.85} />}
     </g>
   )
 }

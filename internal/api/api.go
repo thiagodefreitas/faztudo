@@ -176,6 +176,7 @@ func (a *API) authenticated() http.Handler {
 	m.HandleFunc("PATCH /api/v1/tasks/{id}", a.patchTask)
 	m.HandleFunc("POST /api/v1/tasks/{id}/start", a.taskAction(true))
 	m.HandleFunc("POST /api/v1/tasks/{id}/cancel", a.taskAction(false))
+	m.HandleFunc("POST /api/v1/tasks/{id}/dismiss", a.dismissTask)
 	m.HandleFunc("GET /api/v1/channels", a.channels)
 	m.HandleFunc("POST /api/v1/channels", a.createChannel)
 	m.HandleFunc("PATCH /api/v1/channels/{id}", a.patchChannel)
@@ -196,6 +197,7 @@ func (a *API) authenticated() http.Handler {
 	m.HandleFunc("GET /api/v1/runs/{id}/diff", a.diff)
 	m.HandleFunc("POST /api/v1/runs/{id}/cancel", a.cancel)
 	m.HandleFunc("POST /api/v1/runs/{id}/retry", a.retry)
+	m.HandleFunc("POST /api/v1/runs/{id}/dismiss", a.dismissRun)
 	m.HandleFunc("GET /api/v1/approvals", a.approvals)
 	m.HandleFunc("POST /api/v1/approvals/{id}/resolve", a.resolve)
 	m.HandleFunc("GET /api/v1/channels/{id}/bridge-bindings", a.bridgeBindings)
@@ -1059,6 +1061,27 @@ func (a *API) retry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 202, map[string]bool{"ok": true})
+}
+func (a *API) dismissRun(w http.ResponseWriter, r *http.Request) {
+	if !humanOnly(w, r, "dismiss runs") {
+		return
+	}
+	run, ok := a.visibleRun(w, r)
+	if !ok {
+		return
+	}
+	if run.State != domain.RunFailed {
+		fail(w, 409, "conflict", "only a failed run can be dismissed")
+		return
+	}
+	if run.DismissedAt == nil {
+		now := a.now().UTC()
+		run.DismissedAt, run.DismissedBy = &now, current(r).ID
+		if _, ok := a.append(w, r, events.Human(current(r).ID), events.RunUpdated, run.ChannelID, "", run); !ok {
+			return
+		}
+	}
+	respond(w, 200, run)
 }
 func (a *API) approvals(w http.ResponseWriter, r *http.Request) {
 	v, e := a.Store.Approvals(r.Context(), r.URL.Query().Get("state"))

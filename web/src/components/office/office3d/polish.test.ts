@@ -20,8 +20,31 @@ import {
 import { monitorScreenYaw, seatFacingYaw, seatWorldCoords } from "./coords"
 import { cycleDeskIndex, mapOfficeKey } from "./input"
 import { FLOOR_LABEL_CLEAR_Y, floorLabelAnchor, layoutNameLabels } from "./labels"
-import { activeMentionIds, approvalCardOffsetY, MENTION_PULSE_MS, mentionRecordsFromEvents, nextCodeScroll } from "./life"
-import { deriveCharacterPose, sampleCharacterFrame } from "./poses"
+import { DESK_H, DESK_W } from "../layout"
+import {
+  activeMentionIds,
+  approvalCardOffsetY,
+  assignLoungeSlots,
+  authorMap,
+  beaconRotation,
+  celebrateHopY,
+  CONFETTI_MAX,
+  lastMessageTimes,
+  loungePath,
+  LOUNGE_WALK_MS,
+  MENTION_PULSE_MS,
+  mentionRecordsFromEvents,
+  nextCodeScroll,
+  placeLounge,
+  rectsOverlap,
+  sampleArc,
+  sampleConfetti,
+  sampleLoungeWalk,
+  waitVisual,
+} from "./life"
+import { deriveCharacterPose, deriveTimeOfDayLighting, type CharacterPose } from "./poses"
+import { sampleRig } from "./motion"
+import { SCALE_3D, toWorld } from "./coords"
 
 const now = Date.parse("2026-10-18T12:00:00.000Z")
 
@@ -39,11 +62,18 @@ function worldAxis(yaw: number, local: [number, number, number]): Vector3 {
 }
 
 describe("office camera", () => {
-  it("pulls the overview back on a narrow canvas", () => {
+  it("pulls the overview back on a narrower canvas, and turns it on a phone held upright", () => {
     const wide = defaultCameraPose(1200, 800, 1.6)
+    const square = defaultCameraPose(1200, 800, 1)
+    expect(poseRadius(square)).toBeGreaterThan(poseRadius(wide))
+    // Same pivot across the room and at desk height; how deep it sits follows the
+    // centered fit, which differs with the aspect.
+    expect(square.target[0]).toBe(wide.target[0])
+    expect(square.target[1]).toBe(wide.target[1])
+    // Upright, the camera looks along the room's long side, from its right.
     const phone = defaultCameraPose(1200, 800, 0.55)
-    expect(poseRadius(phone)).toBeGreaterThan(poseRadius(wide))
-    expect(phone.target).toEqual(wide.target)
+    expect(phone.position[0] - phone.target[0]).toBeGreaterThan(0)
+    expect(Math.abs(phone.position[2] - phone.target[2])).toBeLessThan(0.01)
   })
   it("pulls the intro back from the overview and skips it under reduced motion", () => {
     const settled = defaultCameraPose(1200, 800)
@@ -200,7 +230,7 @@ describe("office name labels", () => {
 })
 
 describe("office keyboard map", () => {
-  it("maps arrows to orbit, +/- to zoom, Tab to desk cycle, and Escape to reset", () => {
+  it("maps arrows to orbit, +/- to zoom, brackets to desk cycle, and Escape to reset", () => {
     expect(mapOfficeKey({ key: "ArrowLeft" })).toEqual({ type: "orbit", yaw: -ORBIT_YAW_STEP, pitch: 0 })
     expect(mapOfficeKey({ key: "ArrowRight" })).toEqual({ type: "orbit", yaw: ORBIT_YAW_STEP, pitch: 0 })
     expect(mapOfficeKey({ key: "ArrowUp" })).toEqual({ type: "orbit", yaw: 0, pitch: -ORBIT_PITCH_STEP })
@@ -208,8 +238,9 @@ describe("office keyboard map", () => {
     expect(mapOfficeKey({ key: "+" })).toEqual({ type: "zoom", radiusDelta: -ZOOM_STEP })
     expect(mapOfficeKey({ key: "=" })).toEqual({ type: "zoom", radiusDelta: -ZOOM_STEP })
     expect(mapOfficeKey({ key: "-" })).toEqual({ type: "zoom", radiusDelta: ZOOM_STEP })
-    expect(mapOfficeKey({ key: "Tab" })).toEqual({ type: "cycle", delta: 1 })
-    expect(mapOfficeKey({ key: "Tab", shiftKey: true })).toEqual({ type: "cycle", delta: -1 })
+    expect(mapOfficeKey({ key: "]" })).toEqual({ type: "cycle", delta: 1 })
+    expect(mapOfficeKey({ key: "[" })).toEqual({ type: "cycle", delta: -1 })
+    expect(mapOfficeKey({ key: "Tab" })).toBeNull()
     expect(mapOfficeKey({ key: "Escape" })).toEqual({ type: "reset" })
     expect(mapOfficeKey({ key: "ArrowLeft", metaKey: true })).toBeNull()
     expect(mapOfficeKey({ key: "k" })).toBeNull()
@@ -224,13 +255,26 @@ describe("office keyboard map", () => {
 describe("office life", () => {
   it("breathes and turns the idle head, and holds still under reduced motion", () => {
     const desk = deriveMemberDesk({ member: members[1]!, runs: [], approvals: [], lanes: [], now })
+    const rig = (pose: CharacterPose, t: number) =>
+      sampleRig(
+        {
+          mode: "seated",
+          pose: pose.pose,
+          wait: null,
+          animated: pose.animated,
+          walkPhase: 0,
+          walkSpeed: 0,
+          carrying: false,
+          cheerAgeMs: null,
+        },
+        t,
+        0,
+      )
     const idle = deriveCharacterPose(desk, { reducedMotion: false })
-    expect(sampleCharacterFrame(idle, 1, 0).headYaw).toBe(0)
-    expect(sampleCharacterFrame(idle, 3.7, 0).headYaw).not.toBe(0)
-    expect(sampleCharacterFrame(idle, 3.7, 0).breath).not.toBe(0)
-    expect(sampleCharacterFrame(idle, 9.5, 0).dozing).toBe(true)
+    expect(rig(idle, 1).breath).not.toBe(0)
+    expect(rig(idle, 0.05).blink).toBeLessThan(1)
     const still = deriveCharacterPose(desk, { reducedMotion: true })
-    expect(sampleCharacterFrame(still, 3.7, 0)).toMatchObject({ headYaw: 0, breath: 0, dozing: false })
+    expect(rig(still, 3.7)).toMatchObject({ headYaw: 0, breath: 0, blink: 1 })
     expect(approvalCardOffsetY(0.4, false, 1)).not.toBe(0)
     expect(approvalCardOffsetY(0.4, true, 1)).toBe(0)
     expect(nextCodeScroll(0.2, 0.5, true)).toBe(0.2)
@@ -252,5 +296,150 @@ describe("office life", () => {
     expect(activeMentionIds(records, now + 1_000).sort()).toEqual(["m-claude", "m-coder"])
     expect(activeMentionIds(records, now + MENTION_PULSE_MS)).toEqual([])
     expect(activeMentionIds(records, now + MENTION_PULSE_MS - 1).length).toBe(2)
+  })
+})
+
+describe("office lounge", () => {
+  it("places the lounge on the floor without covering a desk", () => {
+    const desks = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now })
+    const room = layoutRoom(desks)
+    const deskRects = room.seats.map((seat) => {
+      const world = toWorld(
+        { x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale },
+        room.width,
+        room.height,
+      )
+      return world
+    })
+    const lounge = placeLounge(room.width * SCALE_3D, room.height * SCALE_3D, deskRects)
+    expect(lounge.w).toBeGreaterThan(1)
+    expect(lounge.d).toBeGreaterThan(0.8)
+    expect(Math.abs(lounge.x) + lounge.w / 2).toBeLessThanOrEqual(room.width * SCALE_3D / 2 + 0.05)
+    expect(Math.abs(lounge.z) + lounge.d / 2).toBeLessThanOrEqual(room.height * SCALE_3D / 2 + 0.05)
+    for (const desk of deskRects) {
+      expect(rectsOverlap(lounge, desk, 0.12)).toBe(false)
+    }
+    expect(lounge.slots.length).toBeGreaterThanOrEqual(2)
+    expect(lounge.slots.some((slot) => slot.seated)).toBe(true)
+  })
+
+  it("walks an agent to a lounge slot in about two seconds and teleports under reduced motion", () => {
+    const path = loungePath({ x: 2, z: 1 }, { x: -3, z: -2 }, [{ x: 0, z: 0, w: 1.6, d: 0.9 }])
+    expect(path[0]).toEqual({ x: 2, z: 1 })
+    expect(path.at(-1)).toEqual({ x: -3, z: -2 })
+    for (const point of path.slice(1, -1)) {
+      expect(rectsOverlap({ x: point.x, z: point.z, w: 0.2, d: 0.2 }, { x: 0, z: 0, w: 1.6, d: 0.9 })).toBe(false)
+    }
+
+    const mid = sampleLoungeWalk(path, now, now + LOUNGE_WALK_MS / 2, false)
+    expect(mid.walking).toBe(true)
+    expect(mid.arrived).toBe(false)
+    expect(mid.progress).toBeGreaterThan(0.2)
+    expect(mid.progress).toBeLessThan(0.8)
+
+    const end = sampleLoungeWalk(path, now, now + LOUNGE_WALK_MS, false)
+    expect(end.arrived).toBe(true)
+    expect(end.walking).toBe(false)
+    expect(end.x).toBeCloseTo(-3)
+    expect(end.z).toBeCloseTo(-2)
+
+    const reducedA = sampleLoungeWalk(path, now, now + 50, true)
+    const reducedB = sampleLoungeWalk(path, now, now + 1500, true)
+    expect(reducedA.arrived).toBe(true)
+    expect(reducedA.walking).toBe(false)
+    expect(reducedA.x).toBeCloseTo(-3)
+    expect(reducedA).toEqual(reducedB)
+
+    const slots = assignLoungeSlots(["m-coder", "m-claude"], {
+      x: -3,
+      z: -2,
+      w: 2.4,
+      d: 1.6,
+      facing: 1,
+      floorW: 12,
+      floorD: 8,
+      sofa: { x: -3, y: 0.2, z: -2, w: 1.4, h: 0.38, d: 0.5 },
+      table: { x: -3, y: 0.1, z: -1.5, w: 0.7, h: 0.18, d: 0.4 },
+      plant: { x: -4, y: 0.3, z: -2.4 },
+      slots: [
+        { id: "sit-0", x: -3.3, y: 0.34, z: -2.1, seated: true, yaw: 0 },
+        { id: "sit-1", x: -2.7, y: 0.34, z: -2.1, seated: true, yaw: 0 },
+        { id: "stand-0", x: -3.8, y: 0, z: -1.7, seated: false, yaw: 0.4 },
+      ],
+    })
+    expect(slots.get("m-claude")?.id).not.toBe(slots.get("m-coder")?.id)
+  })
+})
+
+describe("office wait visuals, moments, and day phase", () => {
+  it("maps wait stages to hourglass, cobweb, and z, with no loops under reduced motion", () => {
+    expect(waitVisual(undefined, false)).toBeNull()
+    expect(waitVisual("fresh", false)).toEqual({
+      tapping: false,
+      hourglass: true,
+      cobweb: false,
+      dozing: false,
+      zSprite: false,
+    })
+    expect(waitVisual("restless", false)).toMatchObject({ tapping: true, hourglass: true })
+    expect(waitVisual("restless", true)).toMatchObject({ tapping: false, hourglass: true })
+    expect(waitVisual("cobweb", false)).toMatchObject({ cobweb: true })
+    expect(waitVisual("dozing", false)).toMatchObject({ dozing: true, zSprite: true })
+    expect(waitVisual("dozing", true)).toMatchObject({ dozing: true, zSprite: true })
+    expect(waitVisual("dozing", true)).toEqual(waitVisual("dozing", true))
+  })
+
+  it("keeps confetti under 200 particles, hops once, and holds the end state under reduced motion", () => {
+    const burst = sampleConfetti([0, 1.4, 0], now, now + 400, false)
+    expect(burst.length).toBeGreaterThan(8)
+    expect(burst.length).toBeLessThanOrEqual(CONFETTI_MAX)
+    const later = sampleConfetti([0, 1.4, 0], now, now + 800, false)
+    expect(later[0]?.y).not.toBe(burst[0]?.y)
+
+    const restA = sampleConfetti([0, 1.4, 0], now, now + 400, true)
+    const restB = sampleConfetti([0, 1.4, 0], now, now + 4000, true)
+    expect(restA.length).toBeLessThanOrEqual(CONFETTI_MAX)
+    expect(restA).toEqual(restB)
+    expect(restA.every((p) => p.y <= 0.12)).toBe(true)
+
+    expect(celebrateHopY(200, false)).toBeGreaterThan(0)
+    expect(celebrateHopY(2000, false)).toBe(0)
+    expect(celebrateHopY(200, true)).toBe(0)
+    expect(beaconRotation(1.2, false)).not.toBe(0)
+    expect(beaconRotation(1.2, true)).toBe(0)
+    expect(beaconRotation(3.4, true)).toBe(0)
+  })
+
+  it("samples a raised arc for live links and courier progress", () => {
+    const mid = sampleArc([-2, 0.2, -1], [2, 0.2, 1], 0.5)
+    expect(mid[0]).toBeCloseTo(0)
+    expect(mid[2]).toBeCloseTo(0)
+    expect(mid[1]).toBeGreaterThan(0.5)
+    expect(sampleArc([-2, 0.2, -1], [2, 0.2, 1], 0)[0]).toBeCloseTo(-2)
+    expect(sampleArc([-2, 0.2, -1], [2, 0.2, 1], 1)[0]).toBeCloseTo(2)
+  })
+
+  it("follows dayPhase for dawn, day, dusk, and night lighting", () => {
+    const dawn = deriveTimeOfDayLighting(new Date(2026, 9, 18, 6, 0, 0).getTime(), "light")
+    const day = deriveTimeOfDayLighting(new Date(2026, 9, 18, 13, 0, 0).getTime(), "light")
+    const dusk = deriveTimeOfDayLighting(new Date(2026, 9, 18, 18, 0, 0).getTime(), "light")
+    const night = deriveTimeOfDayLighting(new Date(2026, 9, 18, 23, 0, 0).getTime(), "dark")
+    expect(dawn.period).toBe("dawn")
+    expect(day.period).toBe("day")
+    expect(dusk.period).toBe("dusk")
+    expect(night.period).toBe("night")
+    expect(dawn.keyLight).not.toBe(day.keyLight)
+    expect(dusk.keyLight).not.toBe(day.keyLight)
+    expect(night.keyIntensity).toBeLessThan(day.keyIntensity)
+    expect(night.deskLamps).toBe(true)
+    expect(night.monitorsLit).toBe(true)
+    expect(day.deskLamps).toBe(false)
+  })
+
+  it("builds the author map from messages", () => {
+    expect(authorMap([{ id: "msg-1", author_id: "m-director" }]).get("msg-1")).toBe("m-director")
+    expect(lastMessageTimes([{ author_id: "m-coder", created_at: "2026-10-18T11:59:00.000Z" }]).get("m-coder")).toBe(
+      Date.parse("2026-10-18T11:59:00.000Z"),
+    )
   })
 })

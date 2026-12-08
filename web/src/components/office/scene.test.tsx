@@ -123,7 +123,7 @@ const approvals: Approval[] = [
     channel_id: "ch-ship",
     requested_by: "m-codex",
     title: "Approve migration commit",
-    detail: "Adds office route",
+    detail: "Adds office route. Run `npm test`.",
     commit_message: "feat: add office route",
     options: [
       { key: "merge", label: "Merge", style: "primary" },
@@ -160,11 +160,17 @@ const triggerMessages = new Map([
 
 async function renderScene(overrides: Partial<OfficeSceneProps> = {}) {
   const desks = deriveOfficeDesks({ members, runs, approvals, lanes, triggerMessages, now })
+  // Agents that spoke a moment ago stay at their desks; an idle agent with no news goes to
+  // the lounge (see life.ts), which the lounge tests cover.
+  const recentlySpoke = members
+    .filter((member) => member.kind === "agent")
+    .map((member) => ({ author_id: member.id, created_at: new Date(now - 30_000).toISOString() }))
   const props: OfficeSceneProps = {
     desks,
     channels,
     now,
     reducedMotion: true,
+    messages: recentlySpoke,
     ...overrides,
   }
   const rootRoute = createRootRoute({
@@ -236,6 +242,7 @@ describe("OfficeScene", () => {
     expect(onOpenApproval.mock.calls[0]?.[0]?.approvalChannelId).toBe("ch-ship")
 
     const miniCard = screen.getByTestId("mini-approval-card")
+    expect(miniCard.querySelector("code")).toHaveTextContent("npm test")
     expect(miniCard).toHaveTextContent("Approve migration commit")
     fireEvent.click(within(miniCard).getByRole("button", { name: "Merge" }))
     expect(onResolveApproval).toHaveBeenCalledWith(
@@ -437,7 +444,9 @@ describe("OfficeScene", () => {
     expect(screen.getByTestId("quota-tag-m-grok")).toHaveTextContent("back at 17:45")
 
     // Waiting for approval -> raised arm + floating approval card
-    expect(screen.getByTestId("raised-arm-m-codex")).toBeInTheDocument()
+    // Codex has waited exactly three minutes, where the raised hand turns into crossed arms.
+    expect(screen.getByTestId("crossed-arms-m-codex")).toBeInTheDocument()
+    expect(screen.queryByTestId("raised-arm-m-codex")).not.toBeInTheDocument()
     expect(screen.getByTestId("approval-card-m-codex")).toBeInTheDocument()
 
     // Task board and lane meter strip on the back wall above the room
@@ -472,7 +481,9 @@ describe("OfficeScene", () => {
     for (const agentId of ["m-claude", "m-codex", "m-coder", "m-grok"]) {
       expect(screen.getByTestId(`desk-${agentId}`)).toHaveAttribute("data-figure", "agent")
     }
-    for (const seatedAgentId of ["m-claude", "m-codex", "m-coder"]) {
+    // The coder has nothing to do and nothing to say here, so it is in the lounge, not seated.
+    expect(screen.getByTestId("desk-m-coder")).toHaveAttribute("data-whereabouts", "lounge")
+    for (const seatedAgentId of ["m-claude", "m-codex"]) {
       expect(screen.getByTestId(`character-${seatedAgentId}`)).toHaveAttribute("data-figure", "agent")
       expect(screen.queryByTestId(`human-clothes-${seatedAgentId}`)).not.toBeInTheDocument()
     }

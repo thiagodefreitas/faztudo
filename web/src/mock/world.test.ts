@@ -4,7 +4,7 @@ import { ManualClock } from "./clock"
 import { handleMock } from "./http"
 import { IDS } from "./ids"
 import { APPROVAL_READY, FAIL_LINE, LIVE_PASS, SAMPLE_DIFF } from "./script"
-import { MockWorld } from "./world"
+import { MockWorld, SHOWCASE_HANDOFF_EVERY_MS, SHOWCASE_HANDOFF_FIRST_MS, SHOWCASE_HANDOFF_WORK_MS } from "./world"
 
 function world() {
   const clock = new ManualClock()
@@ -12,6 +12,25 @@ function world() {
 }
 
 describe("mock world", () => {
+  it("dismisses a failed run through the mock API and keeps it in history", () => {
+    const { clock, world: mock } = world()
+    const posted = mock.postMessage(IDS.dev, { body: "@reviewer check this branch" })
+    if (!posted.ok) throw new Error("post failed")
+    clock.advance(3000)
+    const runs = mock.getRuns(IDS.dev, "failed")
+    if (!runs.ok) throw new Error("runs unavailable")
+    const failed = runs.data.find((run) => run.trigger_message_id === posted.data.id)
+    if (!failed) throw new Error("failed run missing")
+    const url = new URL(`http://localhost/api/v1/runs/${failed.id}/dismiss`)
+    const first = handleMock(mock, "POST", url)
+    const again = handleMock(mock, "POST", url)
+    expect(first.status).toBe(200)
+    expect(again.body).toEqual(first.body)
+    expect(first.body).toMatchObject({ state: "failed", dismissed_by: mock.getMe().id })
+    const history = mock.getRuns(IDS.dev, "failed")
+    if (!history.ok) throw new Error("runs unavailable")
+    expect(history.data.find((run) => run.id === failed.id)).toMatchObject({ dismissed_at: expect.any(String), state: "failed" })
+  })
   it("keeps computer resets in the mock API", () => {
     const { world: mock } = world()
     const list = new URL("http://localhost/api/v1/computers")
@@ -302,5 +321,30 @@ describe("mock world", () => {
     expect(mock.getLessons()).toHaveLength(before + 1)
     expect(mock.dismissSuggestion("missing").ok).toBe(false)
     expect(mock.getSuggestions("open")).toEqual([])
+  })
+  it("scripts a handoff in the showcase that the delegate finishes", () => {
+    const { clock, world: mock } = world()
+    mock.seedShowcase()
+    const handoffRuns = () => {
+      const listed = mock.getRuns(IDS.dev)
+      return listed.ok ? listed.data.filter((run) => run.handoff) : []
+    }
+    expect(handoffRuns()).toEqual([])
+    clock.advance(SHOWCASE_HANDOFF_FIRST_MS + 10)
+    const started = handoffRuns()
+    expect(started).toHaveLength(1)
+    expect(started[0]?.state).toBe("running")
+    clock.advance(SHOWCASE_HANDOFF_WORK_MS)
+    const finished = handoffRuns()[0]
+    expect(finished?.state).toBe("done")
+    expect(finished?.ended_at).toBeTruthy()
+    // The trigger message names the asker, so the office knows whose desk to visit.
+    const messages = mock.getMessages(IDS.dev, undefined, 200)
+    const trigger = messages.ok ? messages.data.find((message) => message.id === finished?.trigger_message_id) : undefined
+    expect(trigger?.handoff?.to).toBeTruthy()
+    expect(trigger?.author_id).not.toBe(finished?.agent_id)
+    // And again a couple of minutes later, with the other pair.
+    clock.advance(SHOWCASE_HANDOFF_EVERY_MS)
+    expect(handoffRuns()).toHaveLength(2)
   })
 })

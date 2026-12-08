@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react"
 import { cx } from "../../lib/cx"
 import type { RoomArea } from "./layout"
 
@@ -6,7 +6,8 @@ const ITEM =
   "inline-flex min-h-8 items-center justify-center px-2.5 text-[12px] font-medium text-ink transition-colors duration-150 hover:bg-sidebar focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:opacity-40 disabled:hover:bg-transparent motion-reduce:transition-none"
 
 // Zoom buttons, Fit all, and a searchable jump list, drawn as one compact group.
-// The 2D room uses the zoom buttons. The 3D room omits them because its keys and wheel already zoom.
+// By default the group floats in the room's bottom-right corner. Docked, it takes its
+// place in the parent's flow (a toolbar outside the room), so it can never cover it.
 export function ZoomControls({
   areas,
   onFit,
@@ -15,6 +16,7 @@ export function ZoomControls({
   onZoomOut,
   canZoomIn = true,
   canZoomOut = true,
+  docked = false,
   className,
 }: {
   areas: readonly RoomArea[]
@@ -24,6 +26,7 @@ export function ZoomControls({
   onZoomOut?: () => void
   canZoomIn?: boolean
   canZoomOut?: boolean
+  docked?: boolean
   className?: string
 }) {
   return (
@@ -31,8 +34,10 @@ export function ZoomControls({
       role="group"
       aria-label="Zoom"
       data-testid="office-zoom-controls"
+      data-docked={docked ? "true" : undefined}
       className={cx(
-        "absolute bottom-2 right-2 z-10 inline-flex max-w-[calc(100%-1rem)] items-stretch overflow-visible rounded-lg border border-line bg-surface shadow-xs",
+        "inline-flex items-stretch overflow-visible rounded-lg border border-line bg-surface shadow-xs",
+        docked ? "relative shrink-0" : "absolute bottom-2 right-2 z-10 max-w-[calc(100%-1rem)]",
         className,
       )}
     >
@@ -60,7 +65,7 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [active, setActive] = useState(0)
-  const [box, setBox] = useState<{ left: number; bottom: number; width: number } | null>(null)
+  const [box, setBox] = useState<CSSProperties | null>(null)
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return [...areas]
@@ -82,14 +87,21 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
     setOpen(false)
   }
 
-  // The floor card clips overflow, so the list is fixed to the viewport above the field.
+  // The canvas card clips overflow. Place the popup on the side with room and keep it inside the viewport.
   function placeList() {
     const rect = rootRef.current?.getBoundingClientRect()
     if (!rect) return
+    const margin = 8
+    const gap = 4
+    const width = Math.min(Math.max(rect.width, 144), window.innerWidth - 2 * margin)
+    const above = rect.top - gap - margin
+    const below = window.innerHeight - rect.bottom - gap - margin
+    const opensUp = above >= Math.min(192, below)
     setBox({
-      left: rect.left,
-      bottom: window.innerHeight - rect.top + 4,
-      width: Math.max(rect.width, 144),
+      left: Math.max(margin, Math.min(rect.right - width, window.innerWidth - margin - width)),
+      width,
+      maxHeight: Math.max(0, Math.min(192, opensUp ? above : below)),
+      ...(opensUp ? { bottom: window.innerHeight - rect.top + gap } : { top: rect.bottom + gap }),
     })
   }
 
@@ -113,7 +125,7 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
       event.preventDefault()
       placeList()
       setOpen(true)
-      setActive((index) => Math.min(matches.length - 1, index + (open ? 1 : 0)))
+      setActive((index) => Math.max(0, Math.min(matches.length - 1, index + (open ? 1 : 0))))
       return
     }
     if (event.key === "ArrowUp") {
@@ -129,7 +141,7 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
       setQuery("")
       return
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && open) {
       event.preventDefault()
       const area = matches[activeIndex] ?? matches[0]
       if (area) choose(area)
@@ -139,7 +151,9 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
   const activeId = matches[activeIndex] ? `${listId}-${matches[activeIndex].id}` : undefined
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+    }}>
       <input
         role="combobox"
         aria-label="Jump to area"
@@ -160,6 +174,10 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
           placeList()
           setOpen(true)
         }}
+        onClick={() => {
+          placeList()
+          setOpen(true)
+        }}
         onKeyDown={onKeyDown}
         className="h-8 w-28 bg-transparent px-2 text-[12px] text-ink outline-none placeholder:text-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:w-32"
       />
@@ -168,7 +186,7 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
           id={listId}
           role="listbox"
           aria-label="Areas"
-          style={{ position: "fixed", left: box.left, bottom: box.bottom, width: box.width, zIndex: 40 }}
+          style={{ position: "fixed", zIndex: 40, ...box }}
           className="max-h-48 overflow-auto rounded-lg border border-line bg-surface py-1 shadow-xs"
         >
           {matches.length === 0 ? (
@@ -181,10 +199,9 @@ function JumpToArea({ areas, onJump }: { areas: readonly RoomArea[]; onJump: (ar
                   id={`${listId}-${area.id}`}
                   role="option"
                   aria-selected={index === activeIndex}
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    choose(area)
-                  }}
+                  tabIndex={-1}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(area)}
                   onMouseEnter={() => setActive(index)}
                   className={cx(
                     "block w-full px-2 py-1 text-left text-[12px] text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",

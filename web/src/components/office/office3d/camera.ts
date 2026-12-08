@@ -42,26 +42,329 @@ export function poseRadius(pose: CameraPose): number {
   return Math.hypot(dx, dy, dz)
 }
 
-// Computes a smooth starting camera position that frames the entire room.
+// The walls are 1.25 m tall; the fit keeps their tops in view with a little room for
+// the wall board. Fit all leaves a thin margin, the home view none.
+const FIT_WALL_TOP = 1.35
+const FIT_FILL = 0.96
+// The home view frames the desks: the heads of every row and the pills over the back
+// row stay in, the walls and the floor round the desks may not.
+export const HOME_HEAD_TOP = 1.45
+export const HOME_PILL_TOP = 2.15
+// A hair inside the edge, so rounding the camera position keeps every corner in.
+const HOME_FILL = 0.99
+export const HOME_PAD_M = 0.1
+
+// Below this width over height the canvas is a phone held upright: the overview looks
+// along the room's long side, so the room runs up the screen and uses the height. Any
+// canvas taller than wide counts: at 0.85 a phone whose toolbar ate some height (a
+// near-square canvas) still got the wide front view and left a band empty.
+export const PORTRAIT_ASPECT = 1
+
+type Vec3 = [number, number, number]
+
+function safeAspectOf(aspect: number): number {
+  return aspect > 0 && Number.isFinite(aspect) ? aspect : 1.6
+}
+
+function cross(a: readonly number[], b: readonly number[]): Vec3 {
+  return [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!]
+}
+
+function normalize(v: Vec3): Vec3 {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1
+  return [v[0] / len, v[1] / len, v[2] / len]
+}
+
+function dot(a: readonly number[], b: readonly number[]): number {
+  return a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
+}
+
+// Where a world point lands in the view of a camera at target + dir * radius, in
+// normalized screen units (-1..1 on both axes is inside). Null behind the camera.
+export function projectPoint(
+  point: readonly [number, number, number],
+  target: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  radius: number,
+  aspect: number,
+): { x: number; y: number } | null {
+  const halfV = Math.tan((CANVAS_FOV_DEG * Math.PI) / 360)
+  // Camera basis: forward looks at the target, right is level, up completes the frame.
+  const right = normalize(cross([0, 1, 0], dir))
+  const up = cross(dir, right)
+  const rel: Vec3 = [
+    point[0] - (target[0] + dir[0] * radius),
+    point[1] - (target[1] + dir[1] * radius),
+    point[2] - (target[2] + dir[2] * radius),
+  ]
+  const depth = -dot(rel, dir)
+  if (depth <= 0.1) return null
+  return { x: dot(rel, right) / (depth * halfV * safeAspectOf(aspect)), y: dot(rel, up) / (depth * halfV) }
+}
+
+// How far into the canvas a fit may reach, in normalized screen units (1 is the edge).
+interface FrameFill {
+  x: number
+  top: number
+  bottom: number
+}
+
+// The height the camera orbits round: about desk height, inside the room.
+const TARGET_Y = 0.4
+
+export interface FramedPose extends CameraPose {
+  // How much of the canvas the framed points span, width times height, 0..1.
+  coverage: number
+}
+
+// The closest camera looking along dir that keeps every point inside the view, centered
+// on them. Solved exactly: in the camera's own axes each edge of the view is a linear
+// bound on the camera position, so the closest position is where the two bounds of
+// each axis meet. Centering matters: a fixed target leaves one side of the canvas empty.
+function framePoints(
+  points: readonly (readonly [number, number, number])[],
+  dir: readonly [number, number, number],
+  aspect: number,
+  fill: FrameFill,
+  minRadius: number,
+): FramedPose {
+  const halfV = Math.tan((CANVAS_FOV_DEG * Math.PI) / 360)
+  const right = normalize(cross([0, 1, 0], dir))
+  const up = cross(dir, right)
+  const kx = halfV * safeAspectOf(aspect) * fill.x
+  const kt = halfV * fill.top
+  const kb = halfV * fill.bottom
+  let left = -Infinity
+  let rightEdge = -Infinity
+  let top = -Infinity
+  let bottom = -Infinity
+  for (const p of points) {
+    const r = dot(p, right)
+    const u = dot(p, up)
+    const f = dot(p, dir)
+    rightEdge = Math.max(rightEdge, f + r / kx)
+    left = Math.max(left, f - r / kx)
+    top = Math.max(top, f + u / kt)
+    bottom = Math.max(bottom, f - u / kb)
+  }
+  let camR = ((rightEdge - left) * kx) / 2
+  const fx = (rightEdge + left) / 2
+  let camU = ((top - bottom) * kt * kb) / (kt + kb)
+  const fy = (top * kt + bottom * kb) / (kt + kb)
+  const camF = Math.max(fx, fy)
+  // Only one axis touches the edges at camF; the other has room to spare. The closed
+  // form above splits that room evenly in depth, which is uneven on screen (far points
+  // shrink more), so center the slack axis on screen instead.
+  if (fx > fy) camU = centerAxis(points, up, dir, camF, fill.top / fill.bottom, camU)
+  else if (fy > fx) camR = centerAxis(points, right, dir, camF, 1, camR)
+  const camera: Vec3 = [
+    camR * right[0] + camU * up[0] + camF * dir[0],
+    camR * right[1] + camU * up[1] + camF * dir[1],
+    camR * right[2] + camU * up[2] + camF * dir[2],
+  ]
+  // The target is where the view axis meets desk height, so orbiting pivots in the room.
+  let radius = dir[1] > 0.05 ? (camera[1] - TARGET_Y) / dir[1] : camF
+  if (!(radius > 0)) radius = minRadius
+  const target: Vec3 = [
+    round2(camera[0] - dir[0] * radius),
+    round2(camera[1] - dir[1] * radius),
+    round2(camera[2] - dir[2] * radius),
+  ]
+  radius = clamp(radius, minRadius, CAMERA_LIMITS.maxDistance)
+  const pose = poseAt(target, dir, radius)
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of points) {
+    const s = projectPoint(p, target, dir, radius, aspect)
+    if (!s) continue
+    minX = Math.min(minX, s.x)
+    maxX = Math.max(maxX, s.x)
+    minY = Math.min(minY, s.y)
+    maxY = Math.max(maxY, s.y)
+  }
+  const coverage = maxX > minX && maxY > minY ? (Math.min(2, maxX - minX) / 2) * (Math.min(2, maxY - minY) / 2) : 0
+  return { ...pose, coverage }
+}
+
+// The camera offset along axis (right or up) at depth camF that puts the points'
+// on-screen extent symmetric about the middle: the highest point sits as far above the
+// center as the lowest sits below it (scaled by ratio, the top fill over the bottom
+// fill). The spread is monotonic in the offset, so bisection finds it.
+function centerAxis(
+  points: readonly (readonly [number, number, number])[],
+  axis: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  camF: number,
+  ratio: number,
+  guess: number,
+): number {
+  const spread = (offset: number) => {
+    let hi = -Infinity
+    let lo = Infinity
+    for (const p of points) {
+      const depth = camF - dot(p, dir)
+      if (depth <= 0.1) continue
+      const s = (dot(p, axis) - offset) / depth
+      hi = Math.max(hi, s)
+      lo = Math.min(lo, s)
+    }
+    // Zero when hi / ratio == -lo; falls as the offset rises.
+    return hi / ratio + lo
+  }
+  let a = guess - 50
+  let b = guess + 50
+  for (let i = 0; i < 60; i++) {
+    const m = (a + b) / 2
+    if (spread(m) > 0) a = m
+    else b = m
+  }
+  return (a + b) / 2
+}
+
+// A view direction from its turn round the room (0 is from the front, +z; a quarter
+// turn is from the right, +x) and its height above the floor, in radians.
+export function viewDir(yaw: number, elevation: number): Vec3 {
+  const flat = Math.cos(elevation)
+  return [flat * Math.sin(yaw), Math.sin(elevation), flat * Math.cos(yaw)]
+}
+
+// On a phone held upright the room is tried from the front and from the side, from a
+// low three-quarter view up to a steep one, and the view that covers the most of the
+// canvas wins. A view only replaces the standard one if it shows the room at least as
+// close (so figures never get smaller), and a steeper one must gain a clear 4 percent.
+const PORTRAIT_ELEVATIONS = [36, 40, 44, 48, 52, 56, 60].map((deg) => (deg * Math.PI) / 180)
+const PORTRAIT_YAWS = [0, Math.PI / 2]
+const PORTRAIT_GAIN = 1.04
+
+// pointsFor gives what must fit for a view direction (the far row depends on it).
+function bestFrame(
+  pointsFor: (dir: readonly number[]) => readonly (readonly [number, number, number])[],
+  standard: readonly [number, number, number],
+  aspect: number,
+  fill: FrameFill,
+  minRadius: number,
+): FramedPose {
+  const base = framePoints(pointsFor(standard), standard, aspect, fill, minRadius)
+  if (!isPortrait(aspect)) return base
+  let best = base
+  for (const yaw of PORTRAIT_YAWS) {
+    for (const elevation of PORTRAIT_ELEVATIONS) {
+      const dir = viewDir(yaw, elevation)
+      const next = framePoints(pointsFor(dir), dir, aspect, fill, minRadius)
+      if (poseRadius(next) > poseRadius(base) + 0.01) continue
+      if (next.coverage > best.coverage * PORTRAIT_GAIN) best = next
+    }
+  }
+  return best
+}
+
+function dirOf(pose: CameraPose): Vec3 {
+  return normalize([
+    pose.position[0] - pose.target[0],
+    pose.position[1] - pose.target[1],
+    pose.position[2] - pose.target[2],
+  ])
+}
+
+function boxCorners(minX: number, maxX: number, minZ: number, maxZ: number, top: number): [number, number, number][] {
+  const corners: [number, number, number][] = []
+  for (const cx of [minX, maxX]) {
+    for (const cz of [minZ, maxZ]) {
+      for (const cy of [0, top]) corners.push([cx, cy, cz])
+    }
+  }
+  return corners
+}
+
+function round2(v: number): number {
+  // + 0 turns -0 (a centered room solved to -1e-16) into 0.
+  return Math.round(v * 100) / 100 + 0
+}
+
+export function isPortrait(aspect: number): boolean {
+  return safeAspectOf(aspect) < PORTRAIT_ASPECT
+}
+
+// The overview direction for a room: a three-quarter view from the front. On a portrait
+// canvas a wide room is seen from its right side instead, a little steeper, so its long
+// side runs up the screen and the room fills the height as well as the width.
+export function overviewDir(floorW: number, floorD: number, aspect = 1.6): [number, number, number] {
+  if (isPortrait(aspect) && floorW > floorD) {
+    const span = Math.max(floorD * 0.68, floorW * 1.05, 10)
+    const y = span * 0.8 + 1.6
+    const x = span * 0.62 + 2.1
+    const len = Math.hypot(y, x)
+    return [x / len, y / len, 0]
+  }
+  const span = Math.max(floorW * 0.68, floorD * 1.05, 10)
+  const y = span * 0.62 + 1.6
+  const z = span * 0.78 + 2.1
+  const len = Math.hypot(y, z)
+  return [0, y / len, z / len]
+}
+
+function poseAt(target: Vec3, dir: readonly number[], radius: number): CameraPose {
+  return {
+    position: [
+      round2(target[0] + dir[0]! * radius),
+      round2(target[1] + dir[1]! * radius),
+      round2(target[2] + dir[2]! * radius),
+    ],
+    target,
+  }
+}
+
+// Fit all: the whole room, floor and wall tops, inside the canvas.
 export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect = 1.6): CameraPose {
   const floorW = roomWidth * SCALE_3D
   const floorD = roomHeight * SCALE_3D
-  const span = Math.max(floorW * 0.68, floorD * 1.05, 10)
-  const y = Math.round((span * 0.62 + 1.8) * 100) / 100
-  const z = Math.round((span * 0.78 + 2.4) * 100) / 100
-  const target: [number, number, number] = [0, 0.2, 0.3]
-  const baseRadius = Math.hypot(y - target[1], z - target[2])
-  const halfV = Math.tan((38 * Math.PI) / 360)
-  const safeAspect = aspect > 0 && Number.isFinite(aspect) ? aspect : 1.6
-  const neededRadius = Math.max(
-    (floorW * 1.3) / (2 * halfV * safeAspect),
-    (floorD * 0.85 * 1.3) / (2 * halfV),
-  )
-  const scale = Math.max(1, neededRadius / baseRadius)
-  return {
-    position: [0, target[1] + (y - target[1]) * scale, target[2] + (z - target[2]) * scale],
-    target,
+  const corners = boxCorners(-floorW / 2, floorW / 2, -floorD / 2, floorD / 2, FIT_WALL_TOP)
+  const fill = { x: FIT_FILL, top: FIT_FILL, bottom: FIT_FILL }
+  const { position, target } = bestFrame(() => corners, overviewDir(floorW, floorD, aspect), aspect, fill, 4)
+  return { position, target }
+}
+
+export interface ContentBounds {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+// The view on load: the desks edge to edge, from the overview's direction, so figures
+// read as characters and not as dots. Only the desks have to fit: the floor round them,
+// the walls and the far side of the lounge may fall outside (the lounge's middle is kept
+// in, so the lounge always shows). Every row's heads and the pills over the back row stay
+// inside, and the frame is centered on them. On a phone held upright the view that fills
+// the most of the canvas wins (see bestFrame). Never farther than Fit all.
+export function homeCameraPose(
+  desks: ContentBounds,
+  overview: CameraPose,
+  aspect = 1.6,
+  lounge?: { x: number; z: number } | undefined,
+): CameraPose {
+  if (!(desks.maxX > desks.minX) || !(desks.maxZ > desks.minZ)) return overview
+  const minX = Math.min(desks.minX, lounge?.x ?? Infinity) - HOME_PAD_M
+  const maxX = Math.max(desks.maxX, lounge?.x ?? -Infinity) + HOME_PAD_M
+  const minZ = Math.min(desks.minZ, lounge?.z ?? Infinity) - HOME_PAD_M
+  const maxZ = Math.max(desks.maxZ, lounge?.z ?? -Infinity) + HOME_PAD_M
+  // The pills over the far row: the row farthest from the camera along the floor. Every
+  // candidate view sees its own far row, so the points depend on the direction.
+  const pointsFor = (dir: readonly number[]) => {
+    const farX = dir[0]! > 0.01 ? minX : dir[0]! < -0.01 ? maxX : null
+    const farZ = dir[2]! > 0.01 ? minZ : dir[2]! < -0.01 ? maxZ : null
+    const corners = boxCorners(minX, maxX, minZ, maxZ, HOME_HEAD_TOP)
+    for (const x of farX === null ? [minX, maxX] : [farX]) {
+      for (const z of farZ === null ? [minZ, maxZ] : [farZ]) corners.push([x, HOME_PILL_TOP, z])
+    }
+    return corners
   }
+  const fill = { x: HOME_FILL, top: HOME_FILL, bottom: HOME_FILL }
+  const best = bestFrame(pointsFor, dirOf(overview), aspect, fill, CAMERA_LIMITS.minDistance)
+  if (poseRadius(best) > poseRadius(overview)) return overview
+  return { position: best.position, target: best.target }
 }
 
 export function clampCameraPose(pose: CameraPose, limits: CameraLimits = CAMERA_LIMITS): CameraPose {

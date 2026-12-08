@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { reloadAgentNotify, setAgentNotify } from "../lib/notify"
 import { getNotifyPrefs, reloadNotifyPrefs, setNotificationsEnabled, toggleChannelMute } from "../lib/notify-prefs"
 import { emitStreamEvent } from "../state/bus"
 import { qk } from "../state/keys"
@@ -27,6 +28,7 @@ class FakeNotification {
 beforeEach(() => {
   localStorage.clear()
   reloadNotifyPrefs()
+  reloadAgentNotify()
   FakeNotification.permission = "granted"
   FakeNotification.shown = []
   vi.stubGlobal("Notification", FakeNotification)
@@ -82,6 +84,43 @@ describe("Notifier", () => {
     act(() => emitStreamEvent(mention("e1")))
     act(() => emitStreamEvent(mention("e1"))) // the same event twice shows once
     expect(FakeNotification.shown).toEqual([{ title: "Coder mentioned you in #dev", body: "ready for review" }])
+  })
+
+  it("notifies when a switched-on agent finishes, and skips a wait that was switched off", async () => {
+    setNotificationsEnabled(true)
+    await mount(<Notifier />)
+    await waitFor(() => expect(document.title).toBe("(3) faztudo"))
+    const done = (id: string): StreamEvent => ({
+      seq: 1,
+      id,
+      version: 1,
+      type: "run.updated",
+      actor: "agent:m-coder",
+      channel_id: dev.id,
+      ts: new Date().toISOString(),
+      payload: { id: "run-1", channel_id: dev.id, agent_id: coder.id, state: "done" },
+    })
+    const ask = (id: string): StreamEvent => ({
+      seq: 1,
+      id,
+      version: 1,
+      type: "approval.requested",
+      actor: "agent:m-coder",
+      channel_id: dev.id,
+      ts: new Date().toISOString(),
+      payload: { id: "a1", channel_id: dev.id, requested_by: coder.id, title: "Merge it", state: "pending", options: [] },
+    })
+    act(() => emitStreamEvent(done("done-off")))
+    expect(FakeNotification.shown).toEqual([])
+    act(() => setAgentNotify(coder.id, { finishes: true }))
+    act(() => emitStreamEvent(done("done-on")))
+    expect(FakeNotification.shown).toEqual([{ title: "Coder finished a run", body: "The run is done" }])
+    act(() => setAgentNotify(coder.id, { waits: false }))
+    act(() => emitStreamEvent(ask("wait-off")))
+    expect(FakeNotification.shown).toHaveLength(1)
+    act(() => setAgentNotify(coder.id, { waits: true }))
+    act(() => emitStreamEvent(ask("wait-on")))
+    expect(FakeNotification.shown).toContainEqual({ title: "Approval waiting", body: "Merge it" })
   })
 
   it("stays quiet when disabled, muted, denied or in the foreground", async () => {

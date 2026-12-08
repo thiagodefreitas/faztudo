@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest"
 import { qk } from "../state/keys"
 import { setStreamStatus } from "../state/status"
 import type { Approval, Channel, Lane, Member, Project, Run } from "../types"
-import { AGENT_FOLD_AT, WorkspaceNav, agentActivity } from "./sidebar"
+import { deriveMemberDesk } from "./office/state"
+import { AGENT_FOLD_AT, WorkspaceNav, liveActivityLine } from "./sidebar"
 
 function lane(id: string, health: Lane["health"]): Lane {
   return { id, cli: "claude", cost_class: "premium", capacity: 1, running: 0, health, windows: [], runs_today: 0 }
@@ -72,7 +73,7 @@ const coderRun: Run = {
   started_at: "2026-10-18T12:00:00.000Z",
 }
 
-async function setup(options: { members?: Member[]; runs?: Run[]; projects?: Project[]; approvals?: Approval[]; channels?: Channel[]; lanes?: Lane[] } = {}) {
+async function setup(options: { members?: Member[]; runs?: Run[]; projects?: Project[]; approvals?: Approval[]; channels?: Channel[]; lanes?: Lane[]; output?: Record<string, string[]> } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(qk.me, ada)
   client.setQueryData(qk.members, options.members ?? [ada, bob, coder])
@@ -81,11 +82,19 @@ async function setup(options: { members?: Member[]; runs?: Run[]; projects?: Pro
   client.setQueryData(qk.lanes, options.lanes ?? [])
   client.setQueryData(qk.org, { director_id: ada.id, departments: [], projects: options.projects ?? [] })
   client.setQueryData(qk.approvals, options.approvals ?? [])
+  for (const [id, lines] of Object.entries(options.output ?? {})) {
+    client.setQueryData(qk.output(id), lines.map((text, index) => ({ seq: index + 1, stream: "stdout" as const, text })))
+  }
   const rootRoute = createRootRoute({ component: () => <WorkspaceNav /> })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: "/c/$channelId" }),
       createRoute({ getParentRoute: () => rootRoute, path: "/p/$handle" }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/approvals",
+        validateSearch: (search: Record<string, unknown>) => ({ a: typeof search.a === "string" ? search.a : undefined }),
+      }),
     ]),
     history: createMemoryHistory({ initialEntries: ["/c/c1"] }),
   })
@@ -128,9 +137,11 @@ describe("WorkspaceNav", () => {
   it("marks a raw CLI busy for the persona using its lane", async () => {
     await setup({ members: [ada, claude, coder], runs: [coderRun] })
     const row = (await screen.findByText("Claude")).closest("li") as HTMLElement
-    const busy = within(row).getByTitle("Busy for @coder")
-    expect(busy).toBeInTheDocument()
+    const busy = row.querySelector("[data-busy-for]")
+    expect(busy).not.toBeNull()
+    expect(busy).toHaveAttribute("title", "Busy for @coder")
     expect(busy).toHaveAttribute("data-busy-for", "coder")
+    expect(within(row).getByTestId(`agent-activity-${claude.id}`)).toHaveTextContent("busy for @coder")
     const coderRow = screen.getByText("Coder").closest("li") as HTMLElement
     expect(within(coderRow).queryByTitle(/^Busy for/)).not.toBeInTheDocument()
   })
@@ -192,14 +203,14 @@ describe("WorkspaceNav", () => {
     await setup({ approvals: [waiting("a", "pending"), waiting("b", "pending"), waiting("c", "resolved")] })
     const link = await screen.findByRole("link", { name: /Needs you/ })
     expect(within(link).getByLabelText("2 waiting")).toBeInTheDocument()
-    expect(link).toHaveAttribute("href", "/approvals")
+    expect(link).toHaveAttribute("href", "/")
   })
 
   it("keeps a quiet Needs you row without a badge when nothing waits", async () => {
     await setup()
     await screen.findByText("Coder")
     const link = screen.getByRole("link", { name: "Needs you" })
-    expect(link).toHaveAttribute("href", "/approvals")
+    expect(link).toHaveAttribute("href", "/")
     expect(within(link).queryByLabelText(/waiting/)).not.toBeInTheDocument()
   })
 
@@ -217,31 +228,63 @@ describe("WorkspaceNav", () => {
     expect(link.querySelector(".bg-danger")).not.toBeNull()
   })
 
-  it("says what each agent is doing and lists agents with a run first", async () => {
-    const idle = agent(1)
+  it("shows the live activity line and puts a waiting agent first", async () => {
+    const idle = { ...agent(1), agent: { lanes: [] } }
     const waiting = agent(2)
-    const ask: Approval = { id: "a", run_id: "r", channel_id: "c1", requested_by: waiting.id, title: "Ask", detail: "", options: [], state: "pending" }
-    await setup({ members: [ada, idle, waiting, coder], approvals: [ask] })
+    const ask: Approval = { id: "a1", run_id: "r", channel_id: "c1", requested_by: waiting.id, title: "Ask", detail: "", options: [], state: "pending" }
+    await setup({
+      members: [ada, idle, waiting, coder],
+      approvals: [ask],
+      runs: [coderRun],
+      lanes: [lane("claude/default", "exhausted")],
+      output: { r1: ["ok web 0.4s"] },
+    })
     await screen.findByText("Coder")
     const names = Array.from(document.querySelectorAll("[data-member]")).map((li) => li.getAttribute("data-member"))
     const agentIds = names.filter((id) => [idle.id, waiting.id, coder.id].includes(id ?? ""))
-    expect(agentIds).toEqual([coder.id, waiting.id, idle.id])
+    expect(agentIds).toEqual([waiting.id, coder.id, idle.id])
     const state = (member: Member) => document.querySelector(`[data-member="${member.id}"] [data-activity]`)
-    expect(state(coder)).toHaveTextContent("Working")
-    expect(state(waiting)).toHaveTextContent("Waiting")
-    expect(state(idle)).toHaveTextContent("Idle")
-    expect(state(idle)).toHaveClass("opacity-0")
-    expect(state(coder)).not.toHaveClass("opacity-0")
+    expect(state(coder)).toHaveTextContent("testing")
+    expect(state(waiting)).toHaveTextContent("waiting on you")
+    expect(state(idle)).toHaveTextContent("idle")
+    expect(state(idle)).not.toHaveClass("opacity-0")
+    const open = screen.getByTestId(`agent-open-${waiting.id}`)
+    expect(open.getAttribute("href") ?? "").toContain("/approvals")
+    expect(open.getAttribute("href") ?? "").toContain("a=a1")
+    const coderRow = screen.getByTestId(`agent-row-${coder.id}`)
+    expect(coderRow).toHaveTextContent("Lane exhausted")
+    expect(coderRow.querySelector("[data-lane-health='exhausted']")).not.toBeNull()
+    expect(within(coderRow).queryByLabelText("claude/default exhausted")).not.toBeInTheDocument()
   })
 
-  it("derives an agent's activity", () => {
+  it("derives an activity line from the run, not from lane health", () => {
+    const now = Date.parse("2026-10-18T12:12:00.000Z")
     const base = agent(3)
-    const none: Approval[] = []
-    expect(agentActivity(base, [], none, undefined)).toBe("idle")
-    expect(agentActivity(base, [], none, lane("claude/default", "exhausted"))).toBe("out of quota")
-    expect(agentActivity({ ...base, presence: "busy" }, [], none, lane("claude/default", "exhausted"))).toBe("working")
-    expect(agentActivity(base, [{ ...coderRun, agent_id: base.id, state: "waiting_approval" }], none, undefined)).toBe("waiting")
-    expect(agentActivity(base, [{ ...coderRun, agent_id: base.id, state: "running" }], none, undefined)).toBe("working")
+    const idle = deriveMemberDesk({ member: base, runs: [], approvals: [], lanes: [lane("claude/default", "exhausted")], now, members: [base] })
+    expect(liveActivityLine(idle, undefined, now).text).toBe("out of quota")
+    const running = deriveMemberDesk({
+      member: base,
+      runs: [{ ...coderRun, agent_id: base.id, state: "running" }],
+      approvals: [],
+      lanes: [lane("claude/default", "exhausted")],
+      now,
+      members: [base],
+    })
+    expect(running.state).toBe("working")
+    expect(liveActivityLine(running, ["Editing web/src/app.tsx"], now).text).toBe("editing")
+    const ended = new Date(now - 12 * 60 * 1000).toISOString()
+    const quiet = deriveMemberDesk({
+      member: base,
+      runs: [{ ...coderRun, agent_id: base.id, state: "done", started_at: ended, ended_at: ended }],
+      approvals: [],
+      lanes: [],
+      now,
+      members: [base],
+    })
+    expect(liveActivityLine(quiet, undefined, now).text).toBe("idle 12 min")
+    const ask: Approval = { id: "a", run_id: "r", channel_id: "c1", requested_by: base.id, title: "Ask", detail: "", options: [], state: "pending" }
+    const waiting = deriveMemberDesk({ member: base, runs: [], approvals: [ask], lanes: [], now, members: [base] })
+    expect(liveActivityLine(waiting, undefined, now)).toMatchObject({ text: "waiting on you", title: "Waiting on you: Ask" })
   })
 
   it("folds idle agents under Show all when there are many", async () => {

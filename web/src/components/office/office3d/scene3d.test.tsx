@@ -1,7 +1,7 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import type { Approval, Channel, Department, Lane, Member, Run, StreamEvent } from "../../../types"
+import type { Approval, Channel, Department, Lane, Member, Message, Run, StreamEvent } from "../../../types"
 import { DESK_H, DESK_W, layoutRoom } from "../layout"
 import { directorLabelAnchor, zoneLabelAnchor } from "./labels"
 import { deriveMemberDesk, deriveOfficeDesks } from "../state"
@@ -21,11 +21,29 @@ import {
   type Office3DSceneProps,
   pruneAnimationQueue,
   SCENE_PALETTES,
-  sampleCharacterFrame,
-  sampleHandoffWalk,
   sampleMergePop,
   toWorld,
 } from "./scene3d"
+import { sampleRig } from "./motion"
+import type { CharacterPose } from "./poses"
+
+// The rig's target pose for a seated sitter at t seconds, seed 0.
+function rigAt(pose: CharacterPose, t: number) {
+  return sampleRig(
+    {
+      mode: "seated",
+      pose: pose.pose,
+      wait: null,
+      animated: pose.animated,
+      walkPhase: 0,
+      walkSpeed: 0,
+      carrying: false,
+      cheerAgeMs: null,
+    },
+    t,
+    0,
+  )
+}
 
 // jsdom has no WebGL: keep the scene shell and its keyboard handling, drop the canvas.
 vi.mock("@react-three/fiber", async (importOriginal) => ({
@@ -150,9 +168,11 @@ describe("Office3DScene", () => {
     const pose = defaultCameraPose(room.width, room.height)
 
     expect(pose.position[0]).toBe(0)
-    expect(pose.position[1]).toBeGreaterThanOrEqual(8)
-    expect(pose.position[2]).toBeGreaterThan(10)
-    expect(pose.target).toEqual([0, 0.2, 0.3])
+    expect(pose.position[1]).toBeGreaterThanOrEqual(5)
+    expect(pose.position[2]).toBeGreaterThan(6)
+    // Centered on the room, orbiting round desk height.
+    expect(pose.target[0]).toBe(0)
+    expect(pose.target[1]).toBeCloseTo(0.4)
 
     const centered = toWorld({ x: room.width / 2 - 50, y: room.height / 2 - 50, w: 100, h: 100 }, room.width, room.height)
     expect(centered.x).toBeCloseTo(0)
@@ -235,8 +255,9 @@ describe("Office3DScene", () => {
     })
     const workingStatic = deriveCharacterPose(workingDesk, { reducedMotion: true })
     expect(workingStatic.animated).toBe(false)
-    expect(sampleCharacterFrame(workingStatic, 2.5)).toMatchObject({ leftHandOffsetY: 0, rightHandOffsetY: 0 })
-    expect(sampleCharacterFrame(workingPose, 2.5).leftHandOffsetY).not.toBe(0)
+    // Typing hands move while working and hold still under reduced motion.
+    expect(rigAt(workingStatic, 2.5).armLX).toBe(rigAt(workingStatic, 2.53).armLX)
+    expect(rigAt(workingPose, 2.5).armLX).not.toBe(rigAt(workingPose, 2.53).armLX)
 
     // 2. Queued -> sitting upright + clock on monitor
     const queuedRun: Run = { ...workingRun, id: "r-q", state: "queued" }
@@ -315,10 +336,11 @@ describe("Office3DScene", () => {
     const idleDesk = deriveMemberDesk({ member: claude, runs: [], approvals: [], lanes: [baseLane], now })
     const idlePose = deriveCharacterPose(idleDesk, { reducedMotion: false })
     expect(idlePose).toMatchObject({ pose: "idle", seated: true, canDoze: true, animated: true })
-    expect(sampleCharacterFrame(idlePose, 9.5, 0).dozing).toBe(true)
+    // An idle sitter blinks now and then; under reduced motion the eyes stay open.
+    expect(rigAt(idlePose, 0.05).blink).toBeLessThan(1)
     const idleReduced = deriveCharacterPose(idleDesk, { reducedMotion: true })
     expect(idleReduced).toMatchObject({ pose: "idle", canDoze: false, animated: false })
-    expect(sampleCharacterFrame(idleReduced, 9.5, 0).dozing).toBe(false)
+    expect(rigAt(idleReduced, 0.05).blink).toBe(1)
 
     // 7. Out of quota -> empty chair with "back at <reset time>" note when known
     const exhaustedLane: Lane = {
@@ -386,17 +408,6 @@ describe("Office3DScene", () => {
       expect(handoffAnim.toMemberId).toBe("m-coder")
       expect(handoffAnim.durationMs).toBeGreaterThanOrEqual(2000)
       expect(handoffAnim.durationMs).toBeLessThanOrEqual(3000)
-
-      // Walk out carries paper towards target desk
-      const outSample = sampleHandoffWalk(handoffAnim, [-2, 0, -1], [2, 0, 1], start + 700, false)
-      expect(outSample.phase).toBe("walk_out")
-      expect(outSample.hasPaper).toBe(true)
-      expect(outSample.position[0]).toBeGreaterThan(-2)
-
-      // Walk back returns without paper
-      const backSample = sampleHandoffWalk(handoffAnim, [-2, 0, -1], [2, 0, 1], start + 1900, false)
-      expect(backSample.phase).toBe("walk_back")
-      expect(backSample.hasPaper).toBe(false)
     }
 
     // Duplicate message.posted for the same handoff is deduplicated
@@ -548,7 +559,8 @@ describe("Office3DScene", () => {
     surface.focus()
     expect(screen.queryByRole("complementary")).toBeNull()
 
-    fireEvent.keyDown(surface, { key: "Tab" })
+    expect(fireEvent.keyDown(surface, { key: "Tab" })).toBe(true)
+    fireEvent.keyDown(surface, { key: "]" })
     fireEvent.keyDown(surface, { key: "Enter" })
     const panel = screen.getByRole("complementary")
     expect(panel).toBeVisible()
@@ -558,7 +570,8 @@ describe("Office3DScene", () => {
     expect(screen.queryByRole("complementary")).toBeNull()
     expect(document.activeElement).toBe(surface)
 
-    fireEvent.keyDown(surface, { key: "Tab" })
+    expect(fireEvent.keyDown(surface, { key: "Tab" })).toBe(true)
+    fireEvent.keyDown(surface, { key: "]" })
     fireEvent.keyDown(surface, { key: " " })
     expect(screen.getByRole("complementary")).toBeVisible()
   })
@@ -585,9 +598,11 @@ describe("Office3DScene", () => {
     const desks = deriveOfficeDesks({ members, runs, approvals: [], lanes: [], now })
     await renderScene3D({ desks, runs, webglAvailable: true, reducedMotion: false })
     expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "always")
+    fireEvent.click(screen.getByRole("button", { name: "Failed" }))
+    expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "demand")
   })
 
-  it("offers the zone menu, Fit all and no zoom buttons next to the 3D canvas, and keeps the orbit keys working", async () => {
+  it("offers the zone menu, Fit all and zoom buttons next to the 3D canvas and keeps the orbit keys working", async () => {
     await renderScene3D({ webglAvailable: true })
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
@@ -595,9 +610,25 @@ describe("Office3DScene", () => {
       "Engineering",
       "Director",
     ])
-    expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeEnabled()
+    expect(fireEvent.keyDown(document.body, { key: "Tab" })).toBe(true)
+    expect(fireEvent.keyDown(document.body, { key: "ArrowLeft" })).toBe(true)
+    // The zoom box and the legend sit in the bar under the canvas, never over the room.
+    const toolbar = screen.getByTestId("office3d-toolbar")
+    const zoomBox = screen.getByTestId("office-zoom-controls")
+    expect(toolbar).toContainElement(zoomBox)
+    expect(toolbar).toContainElement(screen.getByRole("group", { name: "Legend" }))
+    expect(screen.getByTestId("office3d-frame")).not.toContainElement(zoomBox)
+    expect(zoomBox).toHaveAttribute("data-docked", "true")
+    // What needs you and the Room toggle sit in a bar above the canvas, so no pill over
+    // the far row hides under them.
+    const bar = screen.getByTestId("office3d-overlay")
+    expect(bar).toHaveAttribute("data-placement", "bar")
+    expect(screen.getByTestId("office3d-frame")).not.toContainElement(bar)
+    expect(bar.compareDocumentPosition(screen.getByTestId("office3d-frame")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Engineering" }))
+    fireEvent.click(screen.getByRole("option", { name: "Engineering" }))
     expect(menu).toHaveValue("")
     fireEvent.click(screen.getByRole("button", { name: "Fit all" }))
     fireEvent.keyDown(screen.getByTestId("office3d-canvas"), { key: "ArrowLeft" })
@@ -646,5 +677,162 @@ describe("Office3DScene", () => {
     expect(dirLabel.z).toBeGreaterThan(rug.z + rug.d / 2)
     expect(Math.abs(dirLabel.x - rug.x)).toBeLessThan(rug.w / 2)
     for (const { rect } of worlds) expect(inside(rect, dirLabel)).toBe(false)
+  })
+
+  it("sends a quiet agent to the lounge and keeps anyone waiting at their desk", async () => {
+    const quietRun: Run = {
+      id: "r-old",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-old",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 40 * 60_000).toISOString(),
+      ended_at: new Date(now - 30 * 60_000).toISOString(),
+    }
+    const waitingRun: Run = {
+      id: "r-wait-long",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-wait",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "waiting_approval",
+      started_at: new Date(now - 12 * 60_000).toISOString(),
+    }
+    const desks = deriveOfficeDesks({ members, runs: [quietRun, waitingRun], approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs: [quietRun, waitingRun] })
+
+    expect(screen.getByTestId("office3d-lounge")).toBeInTheDocument()
+    expect(screen.getByTestId("lounge3d-m-coder")).toHaveTextContent("Coder")
+    expect(screen.queryByTestId("lounge3d-m-claude")).toBeNull()
+    expect(screen.queryByTestId("lounge3d-m-director")).toBeNull()
+    expect(screen.getByTestId("fallback-desk-m-coder")).toHaveAttribute("data-whereabouts", "lounge")
+    expect(screen.getByTestId("fallback-desk-m-claude")).toHaveAttribute("data-whereabouts", "desk")
+    expect(screen.getByTestId("fallback-desk-m-claude")).toHaveAttribute("data-wait-stage", "cobweb")
+    expect(screen.getByTestId("wait-stage3d-m-claude")).toHaveAttribute("data-stage", "cobweb")
+    expect(screen.getByTestId("wait-stage3d-m-claude")).toHaveTextContent("waiting a long time")
+    expect(screen.getByTestId("fallback-desk-m-director")).toHaveAttribute("data-whereabouts", "desk")
+  })
+
+  it("shows celebrate and alarm moments, live links, and couriers in the accessible layer", async () => {
+    const celebrateRun: Run = {
+      id: "r-celeb",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-c",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 20_000).toISOString(),
+      ended_at: new Date(now - 2_000).toISOString(),
+      verification: { ok: true, detail: "" },
+      diff_stat: { files: 1, insertions: 4, deletions: 0 },
+    }
+    const alarmRun: Run = {
+      id: "r-alarm",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-a",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "failed",
+      started_at: new Date(now - 8 * 60_000).toISOString(),
+      ended_at: new Date(now - 3 * 60_000).toISOString(),
+      verification: { ok: false, detail: "tests" },
+    }
+    const liveHandoff: Run = {
+      id: "r-link",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-h",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "running",
+      started_at: new Date(now - 30_000).toISOString(),
+      handoff: true,
+    }
+    const doneHandoff: Run = {
+      id: "r-parcel",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-p",
+      agent_id: "m-coder",
+      lane_id: "codex/default",
+      mode: "write",
+      state: "done",
+      started_at: new Date(now - 20_000).toISOString(),
+      ended_at: new Date(now - 2_000).toISOString(),
+      handoff: true,
+      verification: { ok: true, detail: "" },
+    }
+    const messages: Message[] = [
+      {
+        id: "msg-h",
+        channel_id: "ch-general",
+        author_id: "m-claude",
+        body: "please take this",
+        mentions: ["m-coder"],
+        created_at: new Date(now - 30_000).toISOString(),
+      },
+      {
+        id: "msg-p",
+        channel_id: "ch-general",
+        author_id: "m-director",
+        body: "need this shipped",
+        mentions: ["m-coder"],
+        created_at: new Date(now - 20_000).toISOString(),
+      },
+    ]
+    const runs = [celebrateRun, alarmRun, liveHandoff, doneHandoff]
+    const desks = deriveOfficeDesks({ members, runs, approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs, messages })
+
+    expect(screen.getByTestId("moment3d-r-celeb")).toHaveAttribute("data-kind", "celebrate")
+    expect(screen.getByTestId("moment3d-r-celeb")).toHaveTextContent("Verified")
+    expect(screen.getByTestId("moment3d-r-alarm")).toHaveAttribute("data-kind", "alarm")
+    expect(screen.getByTestId("moment3d-r-alarm")).toHaveTextContent("Checks failed")
+    expect(screen.getByTestId("link3d-r-link")).toHaveTextContent("@claude -> @coder")
+    expect(screen.getByTestId("courier3d-r-parcel")).toHaveAttribute("data-ok", "true")
+  })
+
+  it("keeps what needs you in view over the canvas and folds the rest into the Room panel", async () => {
+    const waitingRun: Run = {
+      id: "r-wait-now",
+      channel_id: "ch-general",
+      trigger_message_id: "msg-wait",
+      agent_id: "m-claude",
+      lane_id: "claude/opus",
+      mode: "write",
+      state: "waiting_approval",
+      started_at: new Date(now - 4 * 60_000).toISOString(),
+    }
+    const desks = deriveOfficeDesks({ members, runs: [waitingRun], approvals: [], lanes: [], now })
+    await renderScene3D({ desks, runs: [waitingRun], webglAvailable: true })
+
+    const overlay = screen.getByTestId("office3d-overlay")
+    expect(within(screen.getByTestId("office3d-canvas")).getByTestId("office3d-overlay")).toBe(overlay)
+    const needs = screen.getByRole("list", { name: "Needs you" })
+    expect(within(needs).getByTestId("wait-stage3d-m-claude")).toBeVisible()
+
+    const toggle = screen.getByTestId("office3d-overlay-toggle")
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByTestId("office3d-life")).not.toBeVisible()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId("office3d-life")).toBeVisible()
+    expect(screen.getByTestId("office3d-reset-view")).toBeVisible()
+
+    // The wait chip opens the desk.
+    fireEvent.click(screen.getByTestId("wait-stage3d-m-claude"))
+    expect(screen.getByRole("complementary", { name: "Claude details" })).toBeVisible()
+  })
+
+  it("labels dusk and dawn from dayPhase and keeps demand rendering when the room is still", async () => {
+    const dusk = new Date(2026, 9, 18, 18, 0, 0).getTime()
+    const duskDesks = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: dusk })
+    await renderScene3D({ desks: duskDesks, now: dusk, reducedMotion: true, webglAvailable: true })
+    expect(screen.getByTestId("office3d-day-period")).toHaveAttribute("data-period", "dusk")
+    expect(screen.getByTestId("office3d-canvas")).toHaveAttribute("data-render", "demand")
   })
 })

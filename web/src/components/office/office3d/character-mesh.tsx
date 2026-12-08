@@ -1,41 +1,47 @@
-import { Billboard, Edges, Html } from "@react-three/drei"
-import { useFrame } from "@react-three/fiber"
-import { useContext, useLayoutEffect, useMemo, useRef, type RefObject } from "react"
+import { SceneLabel } from "./scene-label"
+import { Edges } from "@react-three/drei"
+import { useFrame, useThree } from "@react-three/fiber"
+import { type RefObject, useContext, useLayoutEffect, useMemo, useRef } from "react"
 import { Color, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, Object3D } from "three"
 import { cx } from "../../../lib/cx"
 import type { Seat } from "../layout"
 import type { DeskInfo, DeskState } from "../state"
-import {
-  type HandoffAnimation,
-  type MergeAnimation,
-  sampleHandoffWalk,
-  sampleMergePop,
-} from "./animations"
+import { WAIT_STAGE_LABEL, type WaitStage, type Whereabouts } from "../life"
+import { type MergeAnimation, sampleMergePop } from "./animations"
 import { CodeScreenContext } from "./code-screen"
-import { monitorScreenYaw, seatWorldCoords } from "./coords"
+import { DESK_GEOM, DESK_TOP_Y, MONITOR_CENTER_Y, monitorScreenYaw, seatWorldCoords } from "./coords"
 import type { NameLabelPlacement } from "./labels"
 import {
-  type CharacterIdentity,
-  type CharacterPose,
+  celebrateHopY,
+  DESK_LABEL_Y,
+  type DeliveryVisit,
+  FIGURE_SCALE,
+  HOURGLASS_HEAD_Y,
+  RAIN_CLOUD_Y,
+  sampleVisit,
+  type VisitTimeline,
+  WAIT_BUBBLE_FADE_IN_MS,
+  WAIT_BUBBLE_FADE_OUT_MS,
+  waitVisual,
+} from "./life"
+import { basicMat, CONTACT_SHADOW_MAT, GEO } from "./materials"
+import { RainCloud3D } from "./moments"
+import { lifeSeconds, sceneNowAt, smoothstep } from "./motion"
+import {
   deriveCharacterIdentity,
   deriveCharacterPose,
   type LaneMeterBar,
   type PinMotif,
-  sampleCharacterFrame,
   type TaskBoardNote,
 } from "./poses"
+import { CharacterRig, SceneClockContext, seedFromId } from "./rig"
 import type { ScenePalette } from "./scene3d"
 import { LabelPlacement } from "./view-rig"
 
 export { seatWorldCoords } from "./coords"
 
-function seedFromId(id: string): number {
-  let hash = 0
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
-  }
-  return hash
-}
+// Where a desk's sitter is: at the desk, in the lounge, or walking back from it.
+export type Seating = Whereabouts | "returning"
 
 function statusDotClass(state: DeskState, outOfQuota: boolean): string {
   if (outOfQuota || state === "out_of_quota") return "bg-faint"
@@ -45,18 +51,28 @@ function statusDotClass(state: DeskState, outOfQuota: boolean): string {
   return "bg-line"
 }
 
-// Instanced static geometry for all desks, monitors, and office chairs so 15+
-// seats render in a handful of draw calls on integrated GPUs.
+// The canvas is phone sized: per-figure chips in the lounge would overlap.
+export function useCompactCanvas(): boolean {
+  return useThree((state) => state.size.width < 640)
+}
+
+// Instanced static geometry for all desks: desk, monitor, chair, the hue lip on the
+// desk front and a baked contact shadow under each desk and chair. Ten draw calls
+// for the whole floor whatever the number of desks.
 export function InstancedDeskFurniture({
   seats,
   roomWidth,
   roomHeight,
   palette,
+  theme,
+  lampsOn = false,
 }: {
   seats: Seat[]
   roomWidth: number
   roomHeight: number
   palette: ScenePalette
+  theme: "light" | "dark"
+  lampsOn?: boolean
 }) {
   const count = seats.length
   const deskBaseRef = useRef<InstancedMesh>(null)
@@ -66,6 +82,9 @@ export function InstancedDeskFurniture({
   const chairSeatRef = useRef<InstancedMesh>(null)
   const chairBackRef = useRef<InstancedMesh>(null)
   const chairStemRef = useRef<InstancedMesh>(null)
+  const lipRef = useRef<InstancedMesh>(null)
+  const shadowRef = useRef<InstancedMesh>(null)
+  const lampRef = useRef<InstancedMesh>(null)
 
   const dummy = useMemo(() => new Object3D(), [])
   const colors = useMemo(
@@ -81,116 +100,197 @@ export function InstancedDeskFurniture({
 
   useLayoutEffect(() => {
     if (count === 0) return
+    const scratch = new Color()
+    const put = (
+      mesh: InstancedMesh | null,
+      i: number,
+      position: [number, number, number],
+      scale: [number, number, number],
+      color?: Color,
+      rotationX = 0,
+    ) => {
+      if (!mesh) return
+      dummy.position.set(position[0], position[1], position[2])
+      dummy.rotation.set(rotationX, 0, 0)
+      dummy.scale.set(scale[0], scale[1], scale[2])
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+      if (color) mesh.setColorAt(i, color)
+    }
+    const g = DESK_GEOM
     seats.forEach((seat, i) => {
       const { x, z, scale, zSign, deskOffsetZ, chairOffsetZ } = seatWorldCoords(seat, roomWidth, roomHeight)
-      const deskW = 1.68 * scale
-      const deskD = 0.9 * scale
-      const baseH = 0.36 * scale
-      const topH = 0.06 * scale
-      const deskH = baseH + topH
-
-      if (deskBaseRef.current) {
-        dummy.position.set(x, baseH / 2, z + deskOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(deskW * 0.92, baseH, deskD * 0.88)
-        dummy.updateMatrix()
-        deskBaseRef.current.setMatrixAt(i, dummy.matrix)
-        deskBaseRef.current.setColorAt(i, colors.body)
-      }
-
-      if (deskTopRef.current) {
-        dummy.position.set(x, baseH + topH / 2, z + deskOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(deskW, topH, deskD)
-        dummy.updateMatrix()
-        deskTopRef.current.setMatrixAt(i, dummy.matrix)
-        deskTopRef.current.setColorAt(i, seat.desk.isDirector ? colors.director : colors.top)
-      }
-
-      if (standRef.current) {
-        dummy.position.set(x, deskH + 0.06 * scale, z + deskOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(0.14 * scale, 0.12 * scale, 0.1 * scale)
-        dummy.updateMatrix()
-        standRef.current.setMatrixAt(i, dummy.matrix)
-      }
-
-      if (bezelRef.current) {
-        dummy.position.set(x, deskH + 0.25 * scale, z + deskOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(0.66 * scale, 0.38 * scale, 0.06 * scale)
-        dummy.updateMatrix()
-        bezelRef.current.setMatrixAt(i, dummy.matrix)
-      }
-
-      if (chairStemRef.current) {
-        dummy.position.set(x, 0.14 * scale, z + chairOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(0.18 * scale, 0.28 * scale, 0.18 * scale)
-        dummy.updateMatrix()
-        chairStemRef.current.setMatrixAt(i, dummy.matrix)
-        chairStemRef.current.setColorAt(i, colors.line)
-      }
-
-      if (chairSeatRef.current) {
-        dummy.position.set(x, 0.29 * scale, z + chairOffsetZ)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(0.46 * scale, 0.06 * scale, 0.44 * scale)
-        dummy.updateMatrix()
-        chairSeatRef.current.setMatrixAt(i, dummy.matrix)
-        chairSeatRef.current.setColorAt(i, colors.chair)
-      }
-
-      if (chairBackRef.current) {
-        dummy.position.set(x, 0.52 * scale, z + chairOffsetZ - 0.19 * scale * zSign)
-        dummy.rotation.set(0, 0, 0)
-        dummy.scale.set(0.44 * scale, 0.42 * scale, 0.06 * scale)
-        dummy.updateMatrix()
-        chairBackRef.current.setMatrixAt(i, dummy.matrix)
-        chairBackRef.current.setColorAt(i, seat.desk.isDirector ? colors.director : colors.chair)
-      }
+      const deskW = g.w * scale
+      const deskD = g.d * scale
+      const topY = g.topY * scale
+      const topH = g.topH * scale
+      const underY = topY - topH
+      const deskZ = z + deskOffsetZ
+      const chairZ = z + chairOffsetZ
+      const director = seat.desk.isDirector
+      // The body is a panel under the far side of the top: the sitter's knees fit under the near side.
+      const bodyD = g.bodyD * scale
+      const bodyZ = deskZ + (deskD / 2 - bodyD / 2 - 0.03 * scale) * zSign
+      put(deskBaseRef.current, i, [x, underY / 2, bodyZ], [deskW * 0.92, underY, bodyD], colors.body)
+      put(deskTopRef.current, i, [x, topY - topH / 2, deskZ], [deskW, topH, deskD], director ? colors.director : colors.top)
+      const monitorBottom = topY + g.monitorBottom * scale
+      put(standRef.current, i, [x, topY + (g.monitorBottom * scale) / 2, deskZ], [0.14 * scale, g.monitorBottom * scale + 0.01, 0.1 * scale])
+      put(
+        bezelRef.current,
+        i,
+        [x, monitorBottom + (g.monitorH * scale) / 2, deskZ],
+        [g.monitorW * scale, g.monitorH * scale, g.monitorT * scale],
+      )
+      const seatTop = (g.seatY - g.seatH / 2) * scale
+      put(chairStemRef.current, i, [x, seatTop / 2, chairZ], [0.18 * scale, seatTop, 0.18 * scale], colors.line)
+      put(chairSeatRef.current, i, [x, g.seatY * scale, chairZ], [g.seatW * scale, g.seatH * scale, g.seatD * scale], colors.chair)
+      put(
+        chairBackRef.current,
+        i,
+        [x, (g.seatY + g.seatH / 2 + g.backH / 2) * scale, chairZ + g.backZ * scale * zSign],
+        [(g.seatW - 0.02) * scale, g.backH * scale, g.backT * scale],
+        director ? colors.director : colors.chair,
+      )
+      // The hue lip on the edge the sitter faces, so the desk front reads into the room.
+      put(
+        lipRef.current,
+        i,
+        [x, topY + 0.02, deskZ + 0.38 * scale * zSign],
+        [deskW * 0.86, 0.03, 0.05],
+        scratch.set(deriveCharacterIdentity(seat.desk, theme).mainColor),
+      )
+      // Two flat discs: a wide one under the desk and a round one under the chair.
+      put(shadowRef.current, i * 2, [x, 0.004, deskZ], [deskW * 1.12, deskD * 1.4, 1], undefined, -Math.PI / 2)
+      put(shadowRef.current, i * 2 + 1, [x, 0.005, chairZ], [0.78 * scale, 0.78 * scale, 1], undefined, -Math.PI / 2)
+      put(
+        lampRef.current,
+        i,
+        [x + 0.58 * scale, topY + 0.1 * scale, deskZ - 0.28 * scale * zSign],
+        [0.07 * scale, 0.18 * scale, 0.07 * scale],
+      )
     })
 
-    for (const ref of [deskBaseRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef]) {
+    for (const ref of [deskBaseRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lipRef, shadowRef, lampRef]) {
       if (ref.current) {
         ref.current.instanceMatrix.needsUpdate = true
         if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
+        ref.current.computeBoundingSphere()
       }
     }
-  }, [seats, count, roomWidth, roomHeight, dummy, colors])
+  }, [seats, count, roomWidth, roomHeight, dummy, colors, lampsOn, theme])
 
   if (count === 0) return null
 
   return (
     <group>
-      <instancedMesh ref={deskBaseRef} args={[undefined, undefined, count]} castShadow receiveShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={shadowRef} args={[GEO.disc, CONTACT_SHADOW_MAT, count * 2]} renderOrder={-1} />
+      <instancedMesh ref={deskBaseRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color="#ffffff" roughness={0.84} />
       </instancedMesh>
-      <instancedMesh ref={deskTopRef} args={[undefined, undefined, count]} castShadow receiveShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={deskTopRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color="#ffffff" roughness={0.72} />
       </instancedMesh>
-      <instancedMesh ref={standRef} args={[undefined, undefined, count]} castShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={standRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color={palette.deskBody} roughness={0.75} />
       </instancedMesh>
-      <instancedMesh ref={bezelRef} args={[undefined, undefined, count]} castShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={bezelRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color={palette.deskBody} roughness={0.62} />
       </instancedMesh>
-      <instancedMesh ref={chairStemRef} args={[undefined, undefined, count]} castShadow>
+      <instancedMesh ref={chairStemRef} args={[undefined, undefined, count]}>
         <cylinderGeometry args={[0.45, 0.7, 1, 8]} />
         <meshStandardMaterial color="#ffffff" roughness={0.7} />
       </instancedMesh>
-      <instancedMesh ref={chairSeatRef} args={[undefined, undefined, count]} castShadow receiveShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={chairSeatRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color="#ffffff" roughness={0.78} />
       </instancedMesh>
-      <instancedMesh ref={chairBackRef} args={[undefined, undefined, count]} castShadow>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh ref={chairBackRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color="#ffffff" roughness={0.78} />
       </instancedMesh>
+      <instancedMesh ref={lipRef} args={[GEO.unitBox, undefined, count]}>
+        <meshBasicMaterial color="#ffffff" />
+      </instancedMesh>
+      {lampsOn && (
+        <instancedMesh ref={lampRef} args={[undefined, undefined, count]}>
+          <cylinderGeometry args={[0.55, 0.7, 1, 8]} />
+          <meshStandardMaterial
+            color={palette.warn}
+            emissive={palette.warn}
+            emissiveIntensity={1.15}
+            roughness={0.4}
+          />
+        </instancedMesh>
+      )}
+    </group>
+  )
+}
+
+// The hourglass over a waiting head turns over every HOURGLASS_FLIP_S. It never asks
+// for frames itself: it only shows while the raised hand waves, which already does.
+export const HOURGLASS_FLIP_S = 1.2
+const HOURGLASS_TURN_S = 0.3
+
+export function hourglassTurn(t: number): number {
+  const k = Math.floor(t / HOURGLASS_FLIP_S)
+  const local = t - k * HOURGLASS_FLIP_S
+  const turn = smoothstep((local - (HOURGLASS_FLIP_S - HOURGLASS_TURN_S)) / HOURGLASS_TURN_S)
+  return ((((k % 2) + 2) % 2) + turn) * Math.PI
+}
+
+function HourglassMesh({ color, animated, seed }: { color: string; animated: boolean; seed: number }) {
+  const ref = useRef<Group>(null)
+  const mat = basicMat(color)
+  useFrame(() => {
+    if (!ref.current || !animated) return
+    ref.current.rotation.z = hourglassTurn(lifeSeconds() + (seed % 97) * 0.013)
+  })
+  return (
+    <group ref={ref}>
+      <mesh geometry={GEO.hourglassCone} material={mat} position={[0, 0.045, 0]} rotation={[Math.PI, 0, 0]} />
+      <mesh geometry={GEO.hourglassCone} material={mat} position={[0, -0.045, 0]} />
+    </group>
+  )
+}
+
+export interface WaitBubbleState {
+  // "waiting 6 min", for the label's accessible name.
+  text: string
+  // "6 min": the part the desk pill shows now and then.
+  age: string
+  visible: boolean
+}
+
+// A visit arriving at this desk: the asker answers with a check during its check beat.
+export interface IncomingVisit {
+  visit: DeliveryVisit
+  timeline: VisitTimeline
+}
+
+function CobwebMesh({ scale, zSign }: { scale: number; zSign: number }) {
+  const mat = basicMat("#9aa7b0", 0.7)
+  return (
+    <group position={[0.12 * scale, 0.62 * scale, -0.08 * scale * zSign]} scale={[scale, scale, scale]}>
+      {[0, 0.5, 1, 1.5].map((turn) => (
+        <mesh key={turn} geometry={GEO.cobwebStrand} material={mat} rotation={[0.4, turn, 0.2 * turn]} />
+      ))}
+    </group>
+  )
+}
+
+// The z over a dozing head drifts while frames run for other reasons; it never asks
+// for frames itself, so a dozing agent does not keep the canvas drawing.
+function ZSprite({ reducedMotion }: { reducedMotion: boolean }) {
+  const ref = useRef<Group>(null)
+  const mat = basicMat("#576670")
+  useFrame(() => {
+    if (!ref.current || reducedMotion) return
+    const t = lifeSeconds()
+    ref.current.position.y = 0.22 + Math.sin(t * 1.1) * 0.04
+    ref.current.position.x = 0.12 + Math.sin(t * 0.7) * 0.02
+  })
+  return (
+    <group ref={ref} position={[0.12, 0.22, 0]}>
+      <mesh geometry={GEO.zBar} material={mat} />
+      <mesh geometry={GEO.zBar} material={mat} position={[0, -0.05, 0]} rotation={[0, 0, -0.7]} />
     </group>
   )
 }
@@ -206,354 +306,58 @@ function RolePinMesh({
   softColor: string
   zSign: number
 }) {
+  const main = basicMat(mainColor)
   return (
     <group position={[0.09, 0.05, 0.145 * zSign]} rotation={[0, zSign < 0 ? Math.PI : 0, 0]}>
-      {/* Small pin backing disc */}
       <mesh rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[0.055, 0.055, 0.012, 12]} />
         <meshStandardMaterial color={softColor} roughness={0.4} />
       </mesh>
-      {/* Role motif geometry on the pin */}
       {motif === "</>" && (
         <group position={[0, 0, 0.008]}>
-          <mesh position={[-0.022, 0, 0]} rotation={[0, 0, Math.PI / 4]}>
+          <mesh position={[-0.022, 0, 0]} rotation={[0, 0, Math.PI / 4]} material={main}>
             <boxGeometry args={[0.012, 0.032, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
-          <mesh position={[0, 0, 0]} rotation={[0, 0, -0.35]}>
+          <mesh rotation={[0, 0, -0.35]} material={main}>
             <boxGeometry args={[0.01, 0.042, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
-          <mesh position={[0.022, 0, 0]} rotation={[0, 0, -Math.PI / 4]}>
+          <mesh position={[0.022, 0, 0]} rotation={[0, 0, -Math.PI / 4]} material={main}>
             <boxGeometry args={[0.012, 0.032, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
         </group>
       )}
       {motif === "magnifier" && (
         <group position={[0, 0, 0.008]}>
-          <mesh position={[-0.008, 0.008, 0]}>
+          <mesh position={[-0.008, 0.008, 0]} material={main}>
             <torusGeometry args={[0.018, 0.005, 6, 12]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
-          <mesh position={[0.014, -0.014, 0]} rotation={[0, 0, -Math.PI / 4]}>
+          <mesh position={[0.014, -0.014, 0]} rotation={[0, 0, -Math.PI / 4]} material={main}>
             <boxGeometry args={[0.008, 0.024, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
         </group>
       )}
       {motif === "compass" && (
         <group position={[0, 0, 0.008]}>
-          <mesh position={[-0.01, -0.002, 0]} rotation={[0, 0, -0.28]}>
+          <mesh position={[-0.01, -0.002, 0]} rotation={[0, 0, -0.28]} material={main}>
             <boxGeometry args={[0.009, 0.042, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
-          <mesh position={[0.01, -0.002, 0]} rotation={[0, 0, 0.28]}>
+          <mesh position={[0.01, -0.002, 0]} rotation={[0, 0, 0.28]} material={main}>
             <boxGeometry args={[0.009, 0.042, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
-          </mesh>
-          <mesh position={[0, -0.006, 0]}>
-            <boxGeometry args={[0.024, 0.007, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
         </group>
       )}
       {motif === "quill" && (
         <group position={[0, 0, 0.008]} rotation={[0, 0, -0.45]}>
-          <mesh position={[0, 0.006, 0]}>
+          <mesh position={[0, 0.006, 0]} material={main}>
             <coneGeometry args={[0.018, 0.04, 4]} />
-            <meshBasicMaterial color={mainColor} />
-          </mesh>
-          <mesh position={[0, -0.016, 0]}>
-            <boxGeometry args={[0.007, 0.02, 0.008]} />
-            <meshBasicMaterial color={mainColor} />
           </mesh>
         </group>
       )}
       {motif === "dot" && (
-        <mesh position={[0, 0, 0.008]}>
+        <mesh position={[0, 0, 0.008]} material={main}>
           <sphereGeometry args={[0.018, 8, 8]} />
-          <meshBasicMaterial color={mainColor} />
         </mesh>
       )}
-    </group>
-  )
-}
-
-function CharacterHeadMesh({
-  identity,
-  zSign,
-  dozing,
-}: {
-  identity: CharacterIdentity
-  zSign: number
-  dozing: boolean
-}) {
-  const { headSilhouette, mainColor, softColor, fgColor } = identity
-  const eyeScaleY = dozing ? 0.22 : 1
-  const frontZ = zSign
-
-  return (
-    <group>
-      {/* Head geometry derived from web/src/components/agent-avatar.tsx */}
-      {headSilhouette === "round_one_antenna" && (
-        <>
-          <mesh castShadow>
-            <sphereGeometry args={[0.17, 14, 12]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* Single top antenna + tip ball */}
-          <mesh position={[0, 0.21, 0]} castShadow>
-            <cylinderGeometry args={[0.014, 0.014, 0.1, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.4} />
-          </mesh>
-          <mesh position={[0, 0.27, 0]} castShadow>
-            <sphereGeometry args={[0.034, 10, 10]} />
-            <meshStandardMaterial color={mainColor} roughness={0.35} />
-          </mesh>
-          {/* Two soft eyes */}
-          <mesh position={[-0.055, 0.01, 0.155 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0.055, 0.01, 0.155 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "square_visor" && (
-        <>
-          <mesh castShadow>
-            <boxGeometry args={[0.31, 0.28, 0.28]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* Visor band across face */}
-          <mesh position={[0, 0.01, 0.138 * frontZ]}>
-            <boxGeometry args={[0.23, 0.11, 0.025]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          {/* Two pupils inside visor */}
-          <mesh position={[-0.055, 0.01, 0.152 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.022, 8, 8]} />
-            <meshBasicMaterial color={mainColor} />
-          </mesh>
-          <mesh position={[0.055, 0.01, 0.152 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.022, 8, 8]} />
-            <meshBasicMaterial color={mainColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "round_pointed_ears" && (
-        <>
-          <mesh castShadow>
-            <sphereGeometry args={[0.175, 14, 12]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* Two pointed ears */}
-          <mesh position={[-0.12, 0.17, 0]} rotation={[0, 0, 0.38]} castShadow>
-            <coneGeometry args={[0.055, 0.13, 6]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          <mesh position={[0.12, 0.17, 0]} rotation={[0, 0, -0.38]} castShadow>
-            <coneGeometry args={[0.055, 0.13, 6]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          <mesh position={[-0.055, 0.01, 0.16 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0.055, 0.01, 0.16 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "one_big_eye" && (
-        <>
-          <mesh castShadow>
-            <sphereGeometry args={[0.18, 14, 12]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* One big cyclops eye + pupil */}
-          <mesh position={[0, 0.025, 0.16 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.068, 12, 12]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0, 0.025, 0.21 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.032, 10, 10]} />
-            <meshBasicMaterial color={fgColor} />
-          </mesh>
-          {/* Small mouth line below */}
-          <mesh position={[0, -0.095, 0.155 * frontZ]}>
-            <boxGeometry args={[0.09, 0.018, 0.02]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "square_side_bolts" && (
-        <>
-          <mesh castShadow>
-            <boxGeometry args={[0.29, 0.29, 0.27]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* Side bolts */}
-          <mesh position={[-0.175, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.024, 0.024, 0.07, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.4} />
-          </mesh>
-          <mesh position={[0.175, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.024, 0.024, 0.07, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.4} />
-          </mesh>
-          <mesh position={[-0.055, 0.03, 0.136 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.025, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0.055, 0.03, 0.136 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.025, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          {/* Bracket mouth */}
-          <mesh position={[0, -0.055, 0.136 * frontZ]}>
-            <boxGeometry args={[0.11, 0.02, 0.015]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "wide_two_antennae" && (
-        <>
-          <mesh castShadow>
-            <boxGeometry args={[0.35, 0.22, 0.26]} />
-            <meshStandardMaterial color={mainColor} roughness={0.42} />
-          </mesh>
-          {/* Two stubby angled antennae + tips */}
-          <mesh position={[-0.1, 0.15, 0]} rotation={[0, 0, 0.32]} castShadow>
-            <cylinderGeometry args={[0.013, 0.013, 0.1, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.4} />
-          </mesh>
-          <mesh position={[-0.12, 0.2, 0]} castShadow>
-            <sphereGeometry args={[0.028, 8, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.35} />
-          </mesh>
-          <mesh position={[0.1, 0.15, 0]} rotation={[0, 0, -0.32]} castShadow>
-            <cylinderGeometry args={[0.013, 0.013, 0.1, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.4} />
-          </mesh>
-          <mesh position={[0.12, 0.2, 0]} castShadow>
-            <sphereGeometry args={[0.028, 8, 8]} />
-            <meshStandardMaterial color={mainColor} roughness={0.35} />
-          </mesh>
-          <mesh position={[-0.06, -0.01, 0.132 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0.06, -0.01, 0.132 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.026, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "neutral" && (
-        <>
-          <mesh castShadow>
-            <boxGeometry args={[0.28, 0.28, 0.26]} />
-            <meshStandardMaterial color={mainColor} roughness={0.45} />
-          </mesh>
-          <mesh position={[-0.055, 0.02, 0.132 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.025, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0.055, 0.02, 0.132 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.025, 8, 8]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-          <mesh position={[0, -0.05, 0.132 * frontZ]}>
-            <boxGeometry args={[0.08, 0.018, 0.015]} />
-            <meshBasicMaterial color={softColor} />
-          </mesh>
-        </>
-      )}
-
-      {headSilhouette === "human" && (
-        <>
-          {/* Human Director head with hair cap */}
-          <mesh castShadow>
-            <sphereGeometry args={[0.165, 14, 12]} />
-            <meshStandardMaterial color="#eab68c" roughness={0.55} />
-          </mesh>
-          <mesh position={[0, 0.055, -0.015 * frontZ]} castShadow>
-            <sphereGeometry args={[0.172, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
-            <meshStandardMaterial color={fgColor} roughness={0.75} />
-          </mesh>
-          <mesh position={[-0.05, 0.01, 0.152 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.02, 8, 8]} />
-            <meshBasicMaterial color={fgColor} />
-          </mesh>
-          <mesh position={[0.05, 0.01, 0.152 * frontZ]} scale={[1, eyeScaleY, 1]}>
-            <sphereGeometry args={[0.02, 8, 8]} />
-            <meshBasicMaterial color={fgColor} />
-          </mesh>
-        </>
-      )}
-    </group>
-  )
-}
-
-function ArmMesh({
-  side,
-  armPose,
-  color,
-  zSign,
-  handRef,
-}: {
-  side: "left" | "right"
-  armPose: CharacterPose["leftArm"]
-  color: string
-  zSign: number
-  handRef?: React.RefObject<Group | null>
-}) {
-  const xSign = side === "left" ? -1 : 1
-  const shoulderX = 0.2 * xSign
-
-  let rotX = 0.35 * zSign
-  let rotZ = 0
-  let handPos: [number, number, number] = [0, -0.1, 0.18 * zSign]
-
-  if (armPose === "typing") {
-    rotX = 0.72 * zSign
-    handPos = [0, -0.05, 0.25 * zSign]
-  } else if (armPose === "raised") {
-    rotX = -2.45 * zSign
-    rotZ = -0.15 * xSign
-    handPos = [0, 0.26, 0.04 * zSign]
-  } else if (armPose === "stretch") {
-    rotX = -2.2 * zSign
-    rotZ = -0.42 * xSign
-    handPos = [0.06 * xSign, 0.24, -0.02 * zSign]
-  } else if (armPose === "slumped") {
-    rotX = 0.22 * zSign
-    handPos = [0, -0.19, 0.08 * zSign]
-  }
-
-  return (
-    <group position={[shoulderX, 0.11, 0]}>
-      <group ref={handRef} rotation={[rotX, 0, rotZ]}>
-        <mesh position={[0, -0.08, 0.07 * zSign]} castShadow>
-          <capsuleGeometry args={[0.036, 0.14, 5, 8]} />
-          <meshStandardMaterial color={color} roughness={0.48} />
-        </mesh>
-        <mesh position={handPos} castShadow>
-          <sphereGeometry args={[0.044, 8, 8]} />
-          <meshStandardMaterial color={color} roughness={0.42} />
-        </mesh>
-      </group>
     </group>
   )
 }
@@ -570,8 +374,8 @@ function FocusRing({ scale, color }: { scale: number; color: string }) {
 function MentionPulseRing({ color }: { color: string }) {
   const meshRef = useRef<Mesh>(null)
   const matRef = useRef<MeshBasicMaterial>(null)
-  useFrame(({ clock }) => {
-    const t = (clock.elapsedTime % 1.8) / 1.8
+  useFrame(() => {
+    const t = (lifeSeconds() % 1.8) / 1.8
     const spread = 1 + t * 0.5
     if (meshRef.current) meshRef.current.scale.setScalar(spread)
     if (matRef.current) matRef.current.opacity = 0.38 * (1 - t)
@@ -582,6 +386,57 @@ function MentionPulseRing({ color }: { color: string }) {
       <meshBasicMaterial ref={matRef} color={color} transparent opacity={0.38} depthWrite={false} />
     </mesh>
   )
+}
+
+// The merge check pops over the desk's pill. Sampled in the frame loop against wall time,
+// which is the clock merge animations are stamped in. The check is in the desk's label
+// (a DOM root of its own, where frame hooks do not run), so this driver runs on the
+// canvas side and moves it through a ref.
+function MergePopDriver({
+  anim,
+  targetRef,
+  reducedMotion,
+}: {
+  anim: MergeAnimation
+  targetRef: RefObject<HTMLSpanElement | null>
+  reducedMotion: boolean
+}) {
+  useFrame((state) => {
+    const sample = sampleMergePop(anim, Date.now(), reducedMotion)
+    const el = targetRef.current
+    if (el) {
+      el.style.transform = `translateY(${(-sample.offsetY * 40).toFixed(1)}px) scale(${sample.scale.toFixed(2)})`
+      el.style.opacity = String(sample.opacity)
+    }
+    if (sample.progress < 1 && !reducedMotion) state.invalidate()
+  })
+  return null
+}
+
+// The asker's check shows during the check beat of a visit to this desk. The walker asks
+// for the frames while the visit runs, so this driver never asks for any itself.
+function VisitCheckDriver({
+  incoming,
+  targetRef,
+}: {
+  incoming: IncomingVisit
+  targetRef: RefObject<HTMLSpanElement | null>
+}) {
+  const clock = useContext(SceneClockContext)
+  useFrame(() => {
+    const el = targetRef.current
+    if (!el) return
+    const age = sceneNowAt(clock.current, performance.now()) - incoming.visit.endedAt
+    const want = sampleVisit(incoming.timeline, age).phase === "check" ? "1" : "0"
+    if (el.style.opacity !== want) el.style.opacity = want
+  })
+  return null
+}
+
+function pillClass(state: DeskState): string {
+  if (state === "waiting_approval") return "border-warn bg-warn-soft text-warn"
+  if (state === "failed") return "border-danger bg-danger-soft text-danger"
+  return "border-line bg-surface text-ink"
 }
 
 export function CharacterSeatGroup({
@@ -597,9 +452,18 @@ export function CharacterSeatGroup({
   reducedMotion,
   walkingOut,
   mergeAnim,
-  now,
   onSelect,
   onOpenApproval,
+  waitStage,
+  cheerAt = null,
+  monitorsLit = false,
+  seating = "desk",
+  hovered = false,
+  onHover,
+  waitBubble = null,
+  rainAt = null,
+  hidden = false,
+  incomingVisit = null,
 }: {
   seat: Seat
   roomWidth: number
@@ -613,54 +477,70 @@ export function CharacterSeatGroup({
   reducedMotion: boolean
   walkingOut: boolean
   mergeAnim: MergeAnimation | null
-  now: number
   onSelect: (desk: DeskInfo) => void
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
+  waitStage?: WaitStage | undefined
+  // Scene time of a verified run's end, for the success beat; null when there is none.
+  cheerAt?: number | null
+  monitorsLit?: boolean
+  seating?: Seating
+  hovered?: boolean
+  onHover?: ((memberId: string, on: boolean) => void) | undefined
+  waitBubble?: WaitBubbleState | null
+  // Scene time of a fresh failure, for the rain cloud; null when there is none.
+  rainAt?: number | null
+  // Filtered out by the legend: drawn as nothing, but kept mounted, so its label (a DOM
+  // root) is never torn down in the middle of a render.
+  hidden?: boolean
+  // A delivery visit to this desk, for the asker's check.
+  incomingVisit?: IncomingVisit | null
 }) {
   const { desk, scale, facing } = seat
   const { member, palette: hue } = desk
   const identity = useMemo(() => deriveCharacterIdentity(desk, theme), [desk, theme])
   const pose = useMemo(() => deriveCharacterPose(desk, { reducedMotion }), [desk, reducedMotion])
+  const wait = useMemo(() => waitVisual(waitStage, reducedMotion), [waitStage, reducedMotion])
   const seed = useMemo(() => seedFromId(member.id), [member.id])
   const label = member.display_name.trim() || member.handle
   const codeTexture = useContext(CodeScreenContext)
+  const clock = useContext(SceneClockContext)
+  const away = seating !== "desk"
 
   const { x, z, zSign, deskOffsetZ, chairOffsetZ, facingYaw } = seatWorldCoords(seat, roomWidth, roomHeight)
-  const deskW = 1.68 * scale
-  const deskD = 0.9 * scale
-  const deskH = 0.42 * scale
+  const deskW = DESK_GEOM.w * scale
+  const deskD = DESK_GEOM.d * scale
+  const topY = DESK_TOP_Y * scale
+  const monitorY = MONITOR_CENTER_Y * scale
+  // The screen face sits just in front of the bezel, on the sitter's side.
+  const screenZ = deskOffsetZ - (DESK_GEOM.monitorT / 2 + 0.004) * scale * zSign
   const dimmed = desk.outOfQuota || desk.state === "out_of_quota"
 
-  const torsoGroupRef = useRef<Group>(null)
-  const headGroupRef = useRef<Group>(null)
-  const leftArmRef = useRef<Group>(null)
-  const rightArmRef = useRef<Group>(null)
+  const sitRef = useRef<Group>(null)
   const screenMatRef = useRef<MeshStandardMaterial>(null)
   const stackRef = useRef<HTMLDivElement>(null)
+  const mergeRef = useRef<HTMLSpanElement>(null)
+  const checkRef = useRef<HTMLSpanElement>(null)
+  const sitY = DESK_GEOM.sitY * scale
+  const figureScale = scale * FIGURE_SCALE
+  // Waiting on a person and failed are the loud states: their pill always shows. Every
+  // other pill shows on hover, keyboard focus or selection.
+  const waiting = desk.state === "waiting_approval"
+  const failed = desk.state === "failed"
+  const loud = waiting || failed
+  const chipShown = loud || selected || focused || hovered
+  // The wait age shows in the pill now and then, and always under reduced motion.
+  const ageShown = waiting && waitBubble !== null && (reducedMotion || waitBubble.visible)
+  const showLabel = !away && !hidden
 
-  useFrame(({ clock }) => {
-    if (!pose.animated || reducedMotion || !pose.seated || walkingOut) {
-      if (torsoGroupRef.current) torsoGroupRef.current.scale.y = 1
-      return
+  useFrame((state) => {
+    if (sitRef.current) {
+      const age = cheerAt === null ? -1 : sceneNowAt(clock.current, performance.now()) - cheerAt
+      const hop = celebrateHopY(age, reducedMotion)
+      sitRef.current.position.y = sitY + hop * figureScale
+      if (hop > 0) state.invalidate()
     }
-    const t = clock.getElapsedTime()
-    const sample = sampleCharacterFrame(pose, t, seed)
-    if (torsoGroupRef.current) {
-      torsoGroupRef.current.rotation.x = sample.torsoLean
-      torsoGroupRef.current.scale.y = 1 + sample.breath
-    }
-    if (headGroupRef.current) {
-      headGroupRef.current.rotation.x = sample.headPitch
-      headGroupRef.current.rotation.y = sample.headYaw
-    }
-    if (leftArmRef.current && pose.leftArm === "typing") {
-      leftArmRef.current.position.y = sample.leftHandOffsetY
-    }
-    if (rightArmRef.current && (pose.rightArm === "typing" || pose.rightArm === "raised")) {
-      rightArmRef.current.position.y = sample.rightHandOffsetY
-    }
-    if (screenMatRef.current && pose.monitorMode === "glow" && !codeTexture) {
-      screenMatRef.current.emissiveIntensity = 1.05 + Math.sin(t * 3.2) * 0.32
+    if (screenMatRef.current && pose.monitorMode === "glow" && !codeTexture && !reducedMotion) {
+      screenMatRef.current.emissiveIntensity = 1.05 + Math.sin(lifeSeconds() * 3.2) * 0.32
     }
   })
 
@@ -693,16 +573,32 @@ export function CharacterSeatGroup({
         ? 0.55
         : pose.monitorMode === "persona_badge"
           ? 0.45
-          : 0.1
+          : monitorsLit && pose.monitorMode !== "off"
+            ? 0.55
+            : 0.1
 
-  const mergeSample = mergeAnim ? sampleMergePop(mergeAnim, now, reducedMotion) : null
+  const ariaLabel = `${label}, ${desk.stateLabel}${waitStage ? `, ${WAIT_STAGE_LABEL[waitStage]}` : ""}${
+    waitBubble ? `, ${waitBubble.text}` : ""
+  }`
 
   return (
     <group
       position={[x, 0, z]}
+      visible={!hidden}
       onClick={(event) => {
+        if (hidden) return
         event.stopPropagation()
         onSelect(desk)
+      }}
+      onPointerOver={(event) => {
+        if (hidden) return
+        event.stopPropagation()
+        onHover?.(member.id, true)
+      }}
+      onPointerOut={(event) => {
+        if (hidden) return
+        event.stopPropagation()
+        onHover?.(member.id, false)
       }}
     >
       {/* Floor selection highlight */}
@@ -719,18 +615,9 @@ export function CharacterSeatGroup({
       {/* Soft pulse on a desk mentioned in the last minute. Off under reduced motion. */}
       {mentioned && !reducedMotion && <MentionPulseRing color={palette.accent} />}
 
-      {/* Hue lip on the edge the sitter faces, so the desk front reads into the room for the Director */}
-      <mesh position={[0, deskH + 0.02, deskOffsetZ + 0.38 * scale * zSign]}>
-        <boxGeometry args={[deskW * 0.86, 0.03, 0.05]} />
-        <meshBasicMaterial color={identity.mainColor} />
-      </mesh>
-
       {/* Monitor screen face, turned toward the sitter. Working screens share one scrolling code texture. */}
-      <mesh
-        position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.034 * scale * zSign]}
-        rotation={[0, monitorScreenYaw(facing), 0]}
-      >
-        <planeGeometry args={[0.58 * scale, 0.3 * scale]} />
+      <mesh position={[0, monitorY, screenZ]} rotation={[0, monitorScreenYaw(facing), 0]}>
+        <planeGeometry args={[(DESK_GEOM.monitorW - 0.06) * scale, (DESK_GEOM.monitorH - 0.05) * scale]} />
         <meshStandardMaterial
           ref={screenMatRef}
           color={pose.monitorMode === "glow" && codeTexture ? "#d7e4ea" : monitorColor}
@@ -743,17 +630,13 @@ export function CharacterSeatGroup({
 
       {/* Queued state: clock on the monitor */}
       {pose.monitorMode === "clock" && (
-        <group position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.04 * scale * zSign]}>
+        <group position={[0, monitorY, screenZ - 0.006 * scale * zSign]}>
           <mesh>
-            <torusGeometry args={[0.095 * scale, 0.012 * scale, 8, 20]} />
+            <torusGeometry args={[0.075 * scale, 0.011 * scale, 8, 20]} />
             <meshBasicMaterial color={palette.ink} />
           </mesh>
-          <mesh position={[0, 0.028 * scale, 0]}>
-            <boxGeometry args={[0.014 * scale, 0.06 * scale, 0.01]} />
-            <meshBasicMaterial color={palette.ink} />
-          </mesh>
-          <mesh position={[0.025 * scale, 0, 0]} rotation={[0, 0, -Math.PI / 3]}>
-            <boxGeometry args={[0.014 * scale, 0.05 * scale, 0.01]} />
+          <mesh position={[0.02 * scale, 0, 0]} rotation={[0, 0, -Math.PI / 3]}>
+            <boxGeometry args={[0.013 * scale, 0.042 * scale, 0.01]} />
             <meshBasicMaterial color={palette.accent} />
           </mesh>
         </group>
@@ -761,7 +644,7 @@ export function CharacterSeatGroup({
 
       {/* Busy for a persona: monitor showing the persona's badge */}
       {pose.monitorMode === "persona_badge" && pose.personaBadgeMotif && (
-        <group position={[0, deskH + 0.25 * scale, deskOffsetZ - 0.042 * scale * zSign]}>
+        <group position={[0, monitorY, screenZ - 0.008 * scale * zSign]}>
           <RolePinMesh
             motif={pose.personaBadgeMotif}
             mainColor={identity.mainColor}
@@ -771,9 +654,9 @@ export function CharacterSeatGroup({
         </group>
       )}
 
-      {/* Soft glow halo on desk surface when working */}
+      {/* Soft glow halo on the desk top, on the sitter's side, when working */}
       {pose.monitorMode === "glow" && (
-        <mesh position={[0, deskH + 0.004, deskOffsetZ - 0.14 * scale * zSign]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh position={[0, topY + 0.004, deskOffsetZ - 0.14 * scale * zSign]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.52 * scale, 24]} />
           <meshBasicMaterial color={hue.accent} transparent opacity={0.28} />
         </mesh>
@@ -781,11 +664,7 @@ export function CharacterSeatGroup({
 
       {/* Failed state: red desk lamp on the corner of the desk */}
       {pose.showRedLamp && (
-        <group position={[0.58 * scale, deskH, deskOffsetZ - 0.12 * scale * zSign]}>
-          <mesh position={[0, 0.02 * scale, 0]}>
-            <cylinderGeometry args={[0.08 * scale, 0.1 * scale, 0.04 * scale, 10]} />
-            <meshStandardMaterial color={palette.line} roughness={0.6} />
-          </mesh>
+        <group position={[0.58 * scale, topY, deskOffsetZ - 0.12 * scale * zSign]}>
           <mesh position={[0, 0.16 * scale, 0]} rotation={[0, 0, 0.18]}>
             <cylinderGeometry args={[0.018 * scale, 0.018 * scale, 0.28 * scale, 8]} />
             <meshStandardMaterial color={palette.faint} roughness={0.5} />
@@ -806,87 +685,126 @@ export function CharacterSeatGroup({
         </group>
       )}
 
-      {/* Merge check mark pop over the desk */}
-      {mergeSample && (
-        <Billboard position={[0, deskH + (0.85 + mergeSample.offsetY) * scale, deskOffsetZ]}>
-          <Html center transform={false} zIndexRange={[18, 0]}>
-            <span
-              data-testid={`merge-check3d-${member.id}`}
-              style={{
-                transform: `scale(${mergeSample.scale.toFixed(2)})`,
-                opacity: mergeSample.opacity,
-              }}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft font-mono text-[12px] font-bold text-ok shadow-xs"
-            >
-              <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
-                <path d="M2.5 6.2 5 8.7 9.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-          </Html>
-        </Billboard>
-      )}
+      {wait?.cobweb && <CobwebMesh scale={scale} zSign={zSign} />}
 
-      {/* Seated 3D character figure (hidden when out of quota or currently walking a handoff) */}
-      {pose.seated && !walkingOut && (
-        <group position={[0, 0.34 * scale, chairOffsetZ]} rotation={[0, facingYaw, 0]} scale={[scale, scale, scale]}>
-          {/* Seated thighs/legs. Local +z is the face; facingYaw turns the Director into the room. */}
-          <mesh position={[-0.08, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <capsuleGeometry args={[0.042, 0.14, 5, 8]} />
-            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
-          </mesh>
-          <mesh position={[0.08, 0, 0.1]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <capsuleGeometry args={[0.042, 0.14, 5, 8]} />
-            <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
-          </mesh>
-
-          {/* Torso + arms + head */}
-          <group ref={torsoGroupRef} position={[0, 0.18, 0]} rotation={[pose.torsoLean, 0, 0]}>
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[0.32, 0.34, 0.24]} />
-              <meshStandardMaterial color={identity.mainColor} roughness={0.46} />
-            </mesh>
-
-            {/* Persona role chest pin */}
-            {identity.pinMotif && (
-              <RolePinMesh
-                motif={identity.pinMotif}
-                mainColor={identity.mainColor}
-                softColor={identity.softColor}
-                zSign={1}
-              />
-            )}
-
-            <ArmMesh
-              side="left"
-              armPose={pose.leftArm}
-              color={identity.mainColor}
-              zSign={1}
-              handRef={leftArmRef}
-            />
-            <ArmMesh
-              side="right"
-              armPose={pose.rightArm}
-              color={identity.mainColor}
-              zSign={1}
-              handRef={rightArmRef}
-            />
-
-            <group
-              ref={headGroupRef}
-              position={[0, 0.36, 0]}
-              rotation={[pose.headPitch, pose.headYaw, 0]}
-            >
-              <CharacterHeadMesh identity={identity} zSign={1} dozing={false} />
+      {/* The seated figure (hidden when out of quota, out on a visit, or away from the desk).
+          The chair, seat height and desk are sized for it in DESK_GEOM: forearms on the desk
+          top, knees under it, head above the monitor. */}
+      {pose.seated && !walkingOut && !away && (
+        <group
+          ref={sitRef}
+          position={[0, sitY, chairOffsetZ]}
+          rotation={[0, facingYaw, 0]}
+          scale={[figureScale, figureScale, figureScale]}
+        >
+          <CharacterRig
+            identity={identity}
+            seed={seed}
+            pose={pose.pose}
+            wait={wait}
+            animated={!reducedMotion}
+            seated
+            cheerAt={cheerAt}
+            headExtra={
+              <>
+                {wait?.hourglass && (
+                  <group position={[0, HOURGLASS_HEAD_Y, 0]}>
+                    <HourglassMesh color={palette.warn} animated={!reducedMotion} seed={seed} />
+                  </group>
+                )}
+                {wait?.zSprite && <ZSprite reducedMotion={reducedMotion} />}
+              </>
+            }
+          />
+          {/* A short rain cloud over a fresh failure, above the slumped head. */}
+          {rainAt !== null && !reducedMotion && (
+            <group position={[0, RAIN_CLOUD_Y, 0]}>
+              <RainCloud3D startedAt={rainAt} palette={palette} />
             </group>
-          </group>
+          )}
         </group>
       )}
 
-      {/* One label per desk: name, status badge, approval, and quota note move and hide together. */}
+      {mergeAnim && <MergePopDriver anim={mergeAnim} targetRef={mergeRef} reducedMotion={reducedMotion} />}
+      {incomingVisit && !reducedMotion && <VisitCheckDriver incoming={incomingVisit} targetRef={checkRef} />}
       <LabelPlacement id={member.id} placementsRef={placementsRef} targetRef={stackRef} />
-      <Billboard position={[0, 1.38 * scale, chairOffsetZ]}>
-        <Html center transform={false} zIndexRange={[12, 0]}>
-            <div ref={stackRef} className="flex flex-col items-center gap-1">
+      {/* One pill per desk, above the head: name, and for a wait or a failure the state
+          ("Architect - waiting 6 min"). The pill's bottom edge sits on the anchor, so the face,
+          the waving hand and the hourglass stay clear below it. The label stays mounted for
+          the life of the desk; away from the desk the pill is simply not drawn. */}
+      <SceneLabel position={[0, DESK_LABEL_Y * scale, chairOffsetZ]} layer={12} interactive={false}>
+        {/* The outer box takes the collision shift; the inner one anchors the bottom center. */}
+        <div ref={stackRef} className="pointer-events-none">
+          <div
+            data-testid={`desk3d-stack-${member.id}`}
+            className={cx(
+              "-translate-x-1/2 -translate-y-full flex-col items-center gap-1",
+              showLabel ? "flex" : "hidden",
+            )}
+          >
+            {incomingVisit && (
+              <span
+                ref={checkRef}
+                data-testid={`visit3d-check-${incomingVisit.visit.runId}`}
+                role="img"
+                aria-label={
+                  incomingVisit.visit.ok
+                    ? `${label} got the result`
+                    : `${label} heard the run did not finish`
+                }
+                className={cx(
+                  "pointer-events-none inline-flex h-7 w-7 items-center justify-center rounded-full border shadow-xs transition-opacity duration-300 motion-reduce:transition-none",
+                  incomingVisit.visit.ok ? "border-ok bg-ok-soft text-ok" : "border-danger bg-danger-soft text-danger",
+                )}
+                style={{ opacity: reducedMotion ? 1 : 0 }}
+              >
+                <svg viewBox="0 0 12 12" className="h-4 w-4" fill="none" aria-hidden="true">
+                  {incomingVisit.visit.ok ? (
+                    <path
+                      d="M2.5 6.2 5 8.7 9.5 3.5"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <path d="M3.5 3.5 8.5 8.5M8.5 3.5 3.5 8.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  )}
+                </svg>
+              </span>
+            )}
+            {mergeAnim && (
+              <span
+                ref={mergeRef}
+                data-testid={`merge-check3d-${member.id}`}
+                role="img"
+                aria-label="Merged"
+                className="pointer-events-none inline-flex h-6 w-6 items-center justify-center rounded-full border border-ok bg-ok-soft text-ok shadow-xs"
+              >
+                <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 6.2 5 8.7 9.5 3.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+            )}
+            {/* A hidden pill stays in the page for the keyboard and screen readers. */}
+            <div
+              data-testid={`desk3d-chip-${member.id}`}
+              data-shown={chipShown ? "true" : "false"}
+              onPointerEnter={() => onHover?.(member.id, true)}
+              onPointerLeave={() => onHover?.(member.id, false)}
+              className={cx(
+                "flex flex-col items-center gap-1 transition-opacity duration-150 motion-reduce:transition-none",
+                chipShown
+                  ? "pointer-events-auto opacity-100"
+                  : "opacity-0 focus-within:pointer-events-auto focus-within:opacity-100",
+              )}
+            >
               <button
                 type="button"
                 data-testid={`desk3d-${member.id}`}
@@ -894,17 +812,23 @@ export function CharacterSeatGroup({
                 data-cli={identity.cli}
                 data-role-pin={identity.rolePin ?? undefined}
                 data-focused={focused ? "true" : "false"}
-                aria-label={`${label}, ${desk.stateLabel}`}
+                data-whereabouts={seating}
+                data-wait-stage={waitStage}
+                aria-label={ariaLabel}
+                title={waiting ? `${label}: open the approval` : label}
                 onClick={(event) => {
                   event.stopPropagation()
                   onSelect(desk)
+                  if (pose.showApprovalCard) onOpenApproval?.(desk)
                 }}
                 className="rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <span
                   data-testid={`desk3d-label-${member.id}`}
+                  data-state={desk.state}
                   className={cx(
-                    "inline-flex max-w-36 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-[12px] font-semibold text-ink shadow-xs",
+                    "inline-flex max-w-60 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 font-sans text-[12px] font-semibold shadow-xs",
+                    pillClass(desk.state),
                     dimmed && "opacity-60",
                   )}
                 >
@@ -918,23 +842,34 @@ export function CharacterSeatGroup({
                     aria-hidden="true"
                   />
                   <span className="truncate">{label}</span>
+                  {waiting && (
+                    <span className="shrink-0 font-medium" aria-hidden="true">
+                      - waiting
+                      {waitBubble && (
+                        <span
+                          data-testid={`wait-bubble3d-${member.id}`}
+                          data-visible={ageShown ? "true" : "false"}
+                          className="inline-block max-w-0 overflow-hidden align-bottom tabular-nums opacity-0 data-[visible=true]:max-w-28 data-[visible=true]:opacity-100"
+                          style={{
+                            transition: reducedMotion
+                              ? "none"
+                              : `opacity ${ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS}ms ease-out, max-width ${
+                                  ageShown ? WAIT_BUBBLE_FADE_IN_MS : WAIT_BUBBLE_FADE_OUT_MS
+                                }ms ease-out`,
+                          }}
+                        >
+                          &nbsp;{waitBubble.age}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {failed && (
+                    <span className="shrink-0 font-medium" aria-hidden="true">
+                      - failed
+                    </span>
+                  )}
                 </span>
               </button>
-              {pose.showApprovalCard && (
-                <button
-                  type="button"
-                  data-testid={`approval-card3d-${member.id}`}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onSelect(desk)
-                    onOpenApproval?.(desk)
-                  }}
-                  className="inline-flex min-h-6 items-center gap-1 rounded-md border border-warn bg-warn-soft px-1.5 py-0.5 font-sans text-[11px] font-medium text-warn shadow-xs hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />
-                  Waiting
-                </button>
-              )}
               {!pose.seated && pose.quotaNote && (
                 <span
                   data-testid={`quota-note3d-${member.id}`}
@@ -944,82 +879,9 @@ export function CharacterSeatGroup({
                 </span>
               )}
             </div>
-        </Html>
-      </Billboard>
-    </group>
-  )
-}
-
-export function WalkingHandoffActor3D({
-  anim,
-  fromSeat,
-  toSeat,
-  roomWidth,
-  roomHeight,
-  theme,
-  now,
-  reducedMotion,
-}: {
-  anim: HandoffAnimation
-  fromSeat: Seat
-  toSeat: Seat
-  roomWidth: number
-  roomHeight: number
-  theme: "light" | "dark"
-  now: number
-  reducedMotion: boolean
-}) {
-  const fromCoords = seatWorldCoords(fromSeat, roomWidth, roomHeight)
-  const toCoords = seatWorldCoords(toSeat, roomWidth, roomHeight)
-  const fromPos: [number, number, number] = [fromCoords.x, 0, fromCoords.z + fromCoords.chairOffsetZ]
-  const toPos: [number, number, number] = [toCoords.x, 0, toCoords.z + toCoords.chairOffsetZ]
-  const identity = useMemo(() => deriveCharacterIdentity(fromSeat.desk, theme), [fromSeat.desk, theme])
-  const sample = sampleHandoffWalk(anim, fromPos, toPos, now, reducedMotion)
-
-  return (
-    <group position={sample.position} rotation={[0, sample.yaw, 0]}>
-      {/* Walking legs */}
-      <mesh position={[-0.08, 0.18, 0]} rotation={[sample.strideAngle, 0, 0]} castShadow>
-        <capsuleGeometry args={[0.04, 0.18, 5, 8]} />
-        <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
-      </mesh>
-      <mesh position={[0.08, 0.18, 0]} rotation={[-sample.strideAngle, 0, 0]} castShadow>
-        <capsuleGeometry args={[0.04, 0.18, 5, 8]} />
-        <meshStandardMaterial color={identity.fgColor} roughness={0.65} />
-      </mesh>
-
-      {/* Standing torso + head */}
-      <group position={[0, 0.48, 0]}>
-        <mesh castShadow>
-          <boxGeometry args={[0.32, 0.34, 0.24]} />
-          <meshStandardMaterial color={identity.mainColor} roughness={0.46} />
-        </mesh>
-        {identity.pinMotif && (
-          <RolePinMesh
-            motif={identity.pinMotif}
-            mainColor={identity.mainColor}
-            softColor={identity.softColor}
-            zSign={1}
-          />
-        )}
-        <group position={[0, 0.36, 0]}>
-          <CharacterHeadMesh identity={identity} zSign={1} dozing={false} />
-        </group>
-
-        {/* Paper carried in hand on outbound leg */}
-        {sample.hasPaper && (
-          <group position={[0.18, 0.04, 0.22]} rotation={[0.35, 0, -0.15]}>
-            <mesh castShadow>
-              <boxGeometry args={[0.18, 0.24, 0.015]} />
-              <meshStandardMaterial color="#ffffff" roughness={0.4} />
-            </mesh>
-            <mesh position={[0, 0.05, 0.01]}>
-              <boxGeometry args={[0.12, 0.018, 0.005]} />
-              <meshBasicMaterial color={identity.mainColor} />
-            </mesh>
-          </group>
-        )}
-      </group>
+          </div>
+        </div>
+      </SceneLabel>
     </group>
   )
 }
@@ -1042,7 +904,7 @@ export function TaskBoard3D({
   return (
     <group position={[0, 0.64, z]}>
       {/* Board frame on the back wall */}
-      <mesh receiveShadow>
+      <mesh>
         <boxGeometry args={[boardW, boardH, 0.04]} />
         <meshStandardMaterial color={palette.surface} roughness={0.75} />
         <Edges threshold={15} color={palette.line} />
@@ -1055,7 +917,6 @@ export function TaskBoard3D({
             <mesh>
               <boxGeometry args={[0.78, 0.46, 0.02]} />
               <meshStandardMaterial color={note.bg} roughness={0.6} />
-              <Edges threshold={15} color={note.accent} />
             </mesh>
             <mesh position={[0, 0.18, 0.012]}>
               <boxGeometry args={[0.78, 0.08, 0.01]} />
@@ -1086,7 +947,7 @@ export function LaneMeterStrip3D({
 
   return (
     <group position={[x, 0.48, 0]}>
-      <mesh receiveShadow>
+      <mesh>
         <boxGeometry args={[0.04, stripH, stripD]} />
         <meshStandardMaterial color={palette.surface} roughness={0.75} />
         <Edges threshold={15} color={palette.line} />

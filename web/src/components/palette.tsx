@@ -1,24 +1,30 @@
 import * as Dialog from "@radix-ui/react-dialog"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import { Command, defaultFilter } from "cmdk"
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { api } from "../api/client"
+import { ulidTime } from "../lib/all-work"
 import { cx } from "../lib/cx"
 import { isDirect } from "../lib/direct"
 import { laneGauge } from "../lib/lane-gauge"
 import { useTheme } from "../lib/theme"
 import { writeOpen } from "../lib/today"
 import { useOpenDirect } from "../state/direct"
+import { qk } from "../state/keys"
 import { useNow } from "../state/now"
 import { useChannels, useLanes, useMe, useMembers } from "../state/queries"
+import type { Approval, Channel, Run } from "../types"
 import { AgentAvatar } from "./agent-avatar"
+import { useNeedsYou } from "./approvals/needs-you"
 import { CreateChannelDialog } from "./channel-dialogs"
 import { healthDotClass } from "./lane-chip"
+import { FAIL_WINDOW_MS } from "./office/state"
 import { Kbd } from "./page-header"
+import { useProfileNavigation } from "./profile/navigation"
 import { OPEN_SEARCH_EVENT } from "./search-dialog"
 import { TaskBuilder } from "./tasks/task-builder"
 import { OPEN_TODAY_EVENT } from "./today-brief"
-import { useProfileNavigation } from "./profile/navigation"
-import type { Channel } from "../types"
 
 // The channel page listens for this to open its settings dialog.
 export const OPEN_SETTINGS_EVENT = "faztudo:open-settings"
@@ -68,8 +74,59 @@ function typing(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable
 }
 
-type GroupName = "Go to" | "Channels" | "Agents" | "People" | "Lanes" | "Actions"
-const GROUPS: GroupName[] = ["Go to", "Channels", "Agents", "People", "Lanes", "Actions"]
+type GroupName = "Needs you" | "Channels" | "Go to" | "Agents" | "People" | "Lanes" | "Actions"
+// Channels sit above the long "Go to" list so they are on screen when the palette opens.
+const GROUPS: GroupName[] = ["Needs you", "Channels", "Go to", "Agents", "People", "Lanes", "Actions"]
+
+export interface NeedsYouItem {
+  at: number
+  label: string
+  channelId: string
+  approvalId?: string
+}
+
+function approvalAt(approval: Approval, runs: readonly Run[]): number {
+  const fromId = ulidTime(approval.id)
+  if (fromId !== undefined) return fromId
+  const run = approval.run_id ? runs.find((item) => item.id === approval.run_id) : undefined
+  const started = run?.started_at ? Date.parse(run.started_at) : Number.NaN
+  return Number.isNaN(started) ? Number.MAX_SAFE_INTEGER : started
+}
+
+function failedAt(run: Run): number | undefined {
+  const stamp = run.ended_at ?? run.started_at
+  if (!stamp) return undefined
+  const at = Date.parse(stamp)
+  return Number.isNaN(at) ? undefined : at
+}
+
+// Oldest approval or fresh failure. An approval for a run replaces that run's failure.
+export function needsYouItems(approvals: readonly Approval[], runs: readonly Run[], now: number): NeedsYouItem[] {
+  const items: NeedsYouItem[] = []
+  for (const approval of approvals) {
+    if (approval.state !== "pending" || !approval.channel_id) continue
+    items.push({
+      at: approvalAt(approval, runs),
+      label: approval.title || "Approval waiting",
+      channelId: approval.channel_id,
+      approvalId: approval.id,
+    })
+  }
+  const pendingRuns = new Set(
+    approvals.filter((item) => item.state === "pending" && item.run_id).map((item) => item.run_id),
+  )
+  for (const run of runs) {
+    if (run.state !== "failed" || !run.channel_id || pendingRuns.has(run.id)) continue
+    const at = failedAt(run)
+    if (at === undefined || at > now || now - at > FAIL_WINDOW_MS) continue
+    items.push({ at, label: run.failure_reason || "A run failed", channelId: run.channel_id })
+  }
+  return items.sort((a, b) => a.at - b.at)
+}
+
+export function oldestNeedsYou(approvals: readonly Approval[], runs: readonly Run[], now: number): NeedsYouItem | undefined {
+  return needsYouItems(approvals, runs, now)[0]
+}
 
 interface Entry {
   /** Stable id, kept in the recent list. */
@@ -89,6 +146,21 @@ function Keys({ keys }: { keys: string[] }) {
       {keys.map((key) => (
         <Kbd key={key}>{key}</Kbd>
       ))}
+    </span>
+  )
+}
+
+function PendingCount({ count, noun, testId }: { count: number; noun: string; testId: string }) {
+  if (count <= 0) return null
+  const label = `${count} ${noun}`
+  return (
+    <span
+      data-testid={testId}
+      aria-label={label}
+      title={label}
+      className="min-w-5 rounded-full bg-warn-soft px-1.5 text-center text-[11px] font-medium tabular-nums text-warn"
+    >
+      {count}
     </span>
   )
 }
@@ -127,6 +199,7 @@ export function CommandPalette() {
   const [building, setBuilding] = useState(false)
   const [shortcuts, setShortcuts] = useState(false)
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const channels = useChannels()
   const inChannel = pathname.startsWith("/c/")
@@ -134,9 +207,23 @@ export function CommandPalette() {
   // gone by the time a profile sheet closes, so focus goes back here.
   const returnTo = useRef<HTMLElement | null>(null)
   const openRef = useRef(false)
+  const jumpRef = useRef<(event: KeyboardEvent) => void>(() => undefined)
   useEffect(() => {
     openRef.current = open
   }, [open])
+  // Written in an effect so the key listener (registered once) always calls
+  // the latest jump without reading a ref during render.
+  useEffect(() => {
+    jumpRef.current = (event) => {
+      const approvals = qc.getQueryData<Approval[]>(qk.approvals) ?? []
+      const runs = qc.getQueryData<Run[]>(qk.runs) ?? []
+      const next = oldestNeedsYou(approvals, runs, Date.now())
+      if (!next) return
+      event.preventDefault()
+      if (next.approvalId) void navigate({ to: "/approvals", search: { a: next.approvalId } })
+      else void navigate({ to: "/c/$channelId", params: { channelId: next.channelId } })
+    }
+  }, [navigate, qc])
 
   function remember() {
     const active = document.activeElement
@@ -145,6 +232,22 @@ export function CommandPalette() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (
+        event.key.toLowerCase() === "p" &&
+        !event.repeat &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !typing(event.target) &&
+        !event.defaultPrevented &&
+        !document.querySelector("[role='dialog']") &&
+        // The office pages have their own P: the next desk that needs you.
+        !window.location.pathname.startsWith("/office")
+      ) {
+        jumpRef.current(event)
+        if (event.defaultPrevented) return
+      }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault()
         if (!openRef.current) remember()
@@ -236,6 +339,29 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
   const now = useNow()
   const inChannel = pathname.startsWith("/c/")
   const mod = modKey()
+  // Read the cache other pages already fill. Opening the palette does not fetch.
+  const approvalQuery = useQuery({ queryKey: qk.approvals, queryFn: () => api.approvals(), enabled: false })
+  const runQuery = useQuery({ queryKey: qk.runs, queryFn: () => api.runs(), enabled: false })
+  const needs = useNeedsYou()
+  const waiting = [
+    ...needs.approvals.filter((approval) => approval.channel_id).map((approval) => ({
+      at: approvalAt(approval, runQuery.data ?? []),
+      label: approval.title || "Approval waiting",
+      channelId: approval.channel_id,
+      approvalId: approval.id,
+    })),
+    ...needs.questions.map(({ message }) => ({
+      at: Date.parse(message.created_at) || Number.MAX_SAFE_INTEGER,
+      label: message.body,
+      channelId: message.channel_id,
+    })),
+    ...needs.failed.map((run) => ({
+      at: failedAt(run) ?? Number.MAX_SAFE_INTEGER,
+      label: run.failure_reason || "A run failed",
+      channelId: run.channel_id,
+    })),
+  ].sort((a, b) => a.at - b.at)
+  const pendingCount = (approvalQuery.data ?? []).filter((item) => item.state === "pending").length
 
   function choose(entry: Entry) {
     const next = [entry.id, ...recent.filter((id) => id !== entry.id)].slice(0, RECENT_MAX)
@@ -255,9 +381,33 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
     else void navigate({ to: "/" })
   }
 
+  function openNeeds(item: NeedsYouItem | undefined) {
+    if (!item) {
+      void navigate({ to: "/approvals", search: {} })
+      return
+    }
+    if (item.approvalId) void navigate({ to: "/approvals", search: { a: item.approvalId } })
+    else void navigate({ to: "/c/$channelId", params: { channelId: item.channelId } })
+  }
+
   const others = (members.data ?? []).filter((member) => member.id !== me.data?.id)
+  const next = waiting[0]
 
   const entries: Entry[] = [
+    {
+      id: "go:next-needs-you",
+      group: "Needs you",
+      value: "next thing that needs you approval waiting",
+      icon: <Glyph d={ICON.approvals} />,
+      label: "Next thing that needs you",
+      hint: (
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          <PendingCount testId="palette-needs-count" count={needs.count} noun="waiting" />
+          <Keys keys={["P"]} />
+        </span>
+      ),
+      run: () => openNeeds(next),
+    },
     { id: "go:today", group: "Go to", value: "today brief inbox home", icon: <Glyph d={ICON.today} />, label: "Today", run: openToday },
     { id: "go:tasks", group: "Go to", value: "tasks board", icon: <Glyph d={ICON.tasks} />, label: "Tasks", run: go("/tasks") },
     {
@@ -278,6 +428,7 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
       value: "approvals needs you",
       icon: <Glyph d={ICON.approvals} />,
       label: "Approvals",
+      hint: <span className="ml-auto flex shrink-0"><PendingCount testId="palette-approvals-count" count={pendingCount} noun="pending" /></span>,
       run: () => void navigate({ to: "/approvals", search: {} }),
     },
     { id: "go:routines", group: "Go to", value: "routines", icon: <Glyph d={ICON.routines} />, label: "Routines", run: go("/routines") },
@@ -289,6 +440,16 @@ function PaletteBody({ rooms, pathname, returnTo, close, onCreate, onBuild, onSh
         value: `channel ${channel.name}`,
         icon: <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center text-faint">#</span>,
         label: channel.name,
+        hint: channel.unread > 0 ? (
+          <span
+            data-testid={`palette-unread-${channel.id}`}
+            aria-label={`${channel.unread} unread`}
+            title={`${channel.unread} unread`}
+            className="ml-auto min-w-5 rounded-full bg-accent-soft px-1.5 text-center text-[11px] font-medium tabular-nums text-accent"
+          >
+            {channel.unread}
+          </span>
+        ) : undefined,
         run: () => void navigate({ to: "/c/$channelId", params: { channelId: channel.id } }),
       }),
     ),
@@ -470,6 +631,7 @@ function shortcutSections(mod: string): { title: string; items: Shortcut[] }[] {
       title: "Anywhere",
       items: [
         { keys: [[mod, "K"]], what: "Command palette" },
+        { keys: [["P"]], what: "Next thing that needs you" },
         { keys: [[mod, "Shift", "F"]], what: "Search messages" },
         { keys: [["Alt", "L"]], what: "Lanes page" },
         { keys: [["?"]], what: "This list" },

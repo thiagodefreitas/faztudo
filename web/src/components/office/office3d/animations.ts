@@ -221,17 +221,9 @@ export function enqueueOfficeEvent(
   return pruned
 }
 
-export type HandoffPhase = "stand" | "walk_out" | "deliver" | "walk_back" | "sit"
-
-export interface HandoffWalkSample {
-  progress: number
-  phase: HandoffPhase
-  position: [number, number, number]
-  yaw: number
-  hasPaper: boolean
-  strideAngle: number
-  bobY: number
-}
+// A queued handoff no longer walks in the 3D office: the delegate's delivery visit (life.ts,
+// away-figure.tsx) is the one way work is seen changing hands. The queue still lists the
+// handoff in the room overlay while it is fresh.
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
@@ -239,79 +231,6 @@ function lerp(a: number, b: number, t: number): number {
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
-}
-
-export function sampleHandoffWalk(
-  anim: HandoffAnimation,
-  fromPos: [number, number, number],
-  toPos: [number, number, number],
-  now: number,
-  reducedMotion = false,
-): HandoffWalkSample {
-  const rawProgress = anim.durationMs > 0 ? (now - anim.startedAt) / anim.durationMs : 1
-  const progress = clamp01(rawProgress)
-
-  const dx = toPos[0] - fromPos[0]
-  const dz = toPos[2] - fromPos[2]
-  const outYaw = Math.atan2(dx, dz)
-  const backYaw = Math.atan2(-dx, -dz)
-
-  if (reducedMotion) {
-    const midX = lerp(fromPos[0], toPos[0], 0.5)
-    const midZ = lerp(fromPos[2], toPos[2], 0.5)
-    return {
-      progress,
-      phase: progress < 0.5 ? "deliver" : "sit",
-      position: progress < 0.5 ? [midX, fromPos[1], midZ] : [...fromPos],
-      yaw: progress < 0.5 ? outYaw : backYaw,
-      hasPaper: progress <= 0.52,
-      strideAngle: 0,
-      bobY: 0,
-    }
-  }
-
-  let phase: HandoffPhase = "stand"
-  let travelT = 0
-  let yaw = outYaw
-
-  if (progress < 0.1) {
-    phase = "stand"
-    travelT = 0
-    yaw = outYaw
-  } else if (progress < 0.46) {
-    phase = "walk_out"
-    travelT = clamp01((progress - 0.1) / 0.36)
-    yaw = outYaw
-  } else if (progress < 0.56) {
-    phase = "deliver"
-    travelT = 1
-    yaw = outYaw
-  } else if (progress < 0.92) {
-    phase = "walk_back"
-    travelT = 1 - clamp01((progress - 0.56) / 0.36)
-    yaw = backYaw
-  } else {
-    phase = "sit"
-    travelT = 0
-    yaw = 0
-  }
-
-  const x = lerp(fromPos[0], toPos[0], travelT)
-  const z = lerp(fromPos[2], toPos[2], travelT)
-  const walking = phase === "walk_out" || phase === "walk_back"
-  const stepCycle = progress * Math.PI * 14
-  const strideAngle = walking ? Math.sin(stepCycle) * 0.42 : 0
-  const bobY = walking ? Math.abs(Math.sin(stepCycle)) * 0.045 : 0
-
-  return {
-    progress,
-    phase,
-    position: [x, fromPos[1] + bobY, z],
-    yaw,
-    hasPaper: progress <= 0.52,
-    strideAngle,
-    bobY,
-  }
 }
 
 export interface MergePopSample {

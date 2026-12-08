@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Channel, Department, Member } from "../../types"
 import { OfficeScene, type OfficeSceneProps } from "./scene"
 import { deriveOfficeDesks } from "./state"
+import { ZoomControls } from "./zoom-controls"
 
 const now = Date.parse("2026-10-18T12:00:00.000Z")
 
@@ -63,6 +64,9 @@ describe("OfficeScene zoom", () => {
     const [x, y] = viewBox()
     expect([x, y]).toEqual([0, 0])
     expect(screen.getByRole("button", { name: "Zoom out" })).toBeDisabled()
+    const toolbar = screen.getByTestId("office2d-toolbar")
+    expect(toolbar).toContainElement(screen.getByTestId("office-zoom-controls"))
+    expect(toolbar).toContainElement(screen.getByRole("group", { name: "Legend" }))
   })
 
   it("zooms with the buttons and returns with Fit all", async () => {
@@ -118,6 +122,20 @@ describe("OfficeScene zoom", () => {
     expect(zoom()).toBe(1)
   })
 
+  it("keeps the desk panel open when Escape is used by a dialog", async () => {
+    await renderScene()
+    fireEvent.click(screen.getByTestId("desk-m-coder"))
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    document.body.append(dialog)
+    try {
+      fireEvent.keyDown(window, { key: "Escape" })
+      expect(screen.getByRole("complementary")).toBeInTheDocument()
+    } finally {
+      dialog.remove()
+    }
+  })
+
   it("zooms the mouse wheel around the pointer and stays inside the room", async () => {
     await renderScene()
     fireEvent.wheel(room(), { deltaY: -100, clientX: 0, clientY: 0 })
@@ -135,7 +153,7 @@ describe("OfficeScene zoom", () => {
   function jumpTo(label: string) {
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
-    fireEvent.mouseDown(within(screen.getByRole("listbox", { name: "Areas" })).getByRole("option", { name: label }))
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Areas" })).getByRole("option", { name: label }))
     return menu
   }
 
@@ -144,9 +162,9 @@ describe("OfficeScene zoom", () => {
     const menu = screen.getByRole("combobox", { name: "Jump to area" })
     fireEvent.focus(menu)
     const options = within(screen.getByRole("listbox", { name: "Areas" })).getAllByRole("option").map((o) => o.textContent)
-    expect(options).toEqual(["Engineering", "Docs", "Director"])
+    expect(options).toEqual(["Engineering", "Docs", "Director", "Lounge"])
 
-    fireEvent.mouseDown(screen.getByRole("option", { name: "Docs" }))
+    fireEvent.click(screen.getByRole("option", { name: "Docs" }))
     expect(zoom()).toBeGreaterThan(1)
     expect(menu).toHaveValue("")
 
@@ -254,5 +272,23 @@ describe("OfficeScene zoom", () => {
     view.rerender(make(more))
     await act(async () => {})
     expect(zoom()).toBe(1)
+  })
+})
+
+describe("ZoomControls placement", () => {
+  const areas = [{ id: "zone-eng", label: "Engineering", x: 0, y: 0, w: 100, h: 100 }]
+  const noop = () => undefined
+
+  it("floats in the room's corner by default and sits in the parent's flow when docked", () => {
+    const { rerender } = render(<ZoomControls areas={areas} onFit={noop} onJump={noop} />)
+    const box = screen.getByTestId("office-zoom-controls")
+    expect(box.className).toContain("absolute")
+    expect(box).not.toHaveAttribute("data-docked")
+    rerender(<ZoomControls docked areas={areas} onFit={noop} onJump={noop} />)
+    expect(box.className).not.toContain("absolute")
+    expect(box).toHaveAttribute("data-docked", "true")
+    // Docked, Fit all and the jump menu stay one compact group.
+    expect(within(box).getByRole("button", { name: "Fit all" })).toBeInTheDocument()
+    expect(within(box).getByRole("combobox", { name: "Jump to area" })).toBeInTheDocument()
   })
 })

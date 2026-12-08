@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { api } from "../api/client"
 import { qk } from "../state/keys"
-import type { Channel, Lane, Member } from "../types"
-import { CommandPalette, OPEN_SETTINGS_EVENT } from "./palette"
+import type { Approval, Channel, Lane, Member, Run } from "../types"
+import { CommandPalette, needsYouItems, OPEN_SETTINGS_EVENT, oldestNeedsYou } from "./palette"
 import { profileOpener } from "./profile/navigation"
 
 const nowCalls = vi.hoisted(() => ({ count: 0 }))
@@ -24,12 +24,14 @@ afterEach(() => {
   localStorage.clear()
 })
 
-async function setup(channels: Channel[] = [dev], lanes: Lane[] = []) {
+async function setup(channels: Channel[] = [dev], lanes: Lane[] = [], data: { approvals?: Approval[]; runs?: Run[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   client.setQueryData(qk.members, [ada, coder])
   client.setQueryData(qk.me, ada)
   client.setQueryData(qk.channels, channels)
   client.setQueryData(qk.lanes, lanes)
+  client.setQueryData(qk.approvals, data.approvals ?? [])
+  client.setQueryData(qk.runs, data.runs ?? [])
   const rootRoute = createRootRoute({ component: CommandPalette })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
@@ -38,6 +40,11 @@ async function setup(channels: Channel[] = [dev], lanes: Lane[] = []) {
         getParentRoute: () => rootRoute,
         path: "/lanes",
         validateSearch: (q: Record<string, unknown>) => ({ lane: typeof q.lane === "string" ? q.lane : undefined }),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/approvals",
+        validateSearch: (q: Record<string, unknown>) => ({ a: typeof q.a === "string" ? q.a : undefined }),
       }),
     ]),
     history: createMemoryHistory({ initialEntries: ["/c/chan-dev"] }),
@@ -211,6 +218,56 @@ describe("CommandPalette", () => {
     await user.click(await screen.findByRole("option", { name: "Profile: @coder" }))
     expect(profileOpener()).toBe(before)
     before.remove()
+  })
+
+  it("jumps to the oldest waiting item with P and lists it with a count", async () => {
+    const user = userEvent.setup()
+    const older: Approval = { id: "ask-old", run_id: "run-old", channel_id: "chan-dev", requested_by: coder.id, title: "Older ask", detail: "", options: [], state: "pending" }
+    const newer: Approval = { id: "ask-new", run_id: "run-new", channel_id: "chan-ops", requested_by: coder.id, title: "Newer ask", detail: "", options: [], state: "pending" }
+    const runs: Run[] = [
+      { id: "run-old", channel_id: "chan-dev", trigger_message_id: "m", agent_id: coder.id, lane_id: "claude/sonnet", mode: "write", state: "waiting_approval", started_at: "2026-10-18T08:00:00.000Z" },
+      { id: "run-new", channel_id: "chan-ops", trigger_message_id: "m", agent_id: coder.id, lane_id: "claude/sonnet", mode: "write", state: "waiting_approval", started_at: "2026-10-18T09:00:00.000Z" },
+    ]
+    const ops: Channel = { ...dev, id: "chan-ops", name: "ops", unread: 4 }
+    const router = await setup([dev, ops], [], { approvals: [newer, older], runs })
+    expect(oldestNeedsYou([newer, older], runs, Date.parse("2026-10-18T10:00:00.000Z"))?.approvalId).toBe("ask-old")
+    await user.keyboard("p")
+    await waitFor(() => expect(router.state.location.pathname).toBe("/approvals"))
+    expect(router.state.location.search).toEqual({ a: "ask-old" })
+
+    await user.keyboard("{Control>}k{/Control}")
+    const dialog = await screen.findByRole("dialog", { name: "Command palette" })
+    const text = dialog.textContent ?? ""
+    expect(text.indexOf("Channels")).toBeLessThan(text.indexOf("Go to"))
+    expect(screen.getByRole("option", { name: /Next thing that needs you/ })).toBeInTheDocument()
+    expect(screen.getByTestId("palette-needs-count")).toHaveTextContent("2")
+    expect(screen.getByTestId("palette-approvals-count")).toHaveTextContent("2")
+    expect(screen.getByTestId("palette-unread-chan-ops")).toHaveTextContent("4")
+    const field = screen.getByRole("combobox", { name: "Command palette" })
+    field.focus()
+    await user.keyboard("p")
+    expect(router.state.location.pathname).toBe("/approvals")
+  })
+
+  it("counts a fresh failure ahead of a later approval", () => {
+    const now = Date.parse("2026-10-18T10:00:00.000Z")
+    const failed: Run = {
+      id: "run-fail",
+      channel_id: "chan-dev",
+      trigger_message_id: "m",
+      agent_id: coder.id,
+      lane_id: "claude/sonnet",
+      mode: "write",
+      state: "failed",
+      started_at: "2026-10-18T09:40:00.000Z",
+      ended_at: "2026-10-18T09:50:00.000Z",
+      failure_reason: "tests failed",
+    }
+    const ask: Approval = { id: "ask-new", run_id: "run-new", channel_id: "chan-dev", requested_by: coder.id, title: "Later", detail: "", options: [], state: "pending" }
+    const later: Run = { ...failed, id: "run-new", state: "waiting_approval", started_at: "2026-10-18T09:55:00.000Z", ended_at: undefined }
+    const items = needsYouItems([ask], [failed, later], now)
+    expect(items[0]).toMatchObject({ channelId: "chan-dev", label: "tests failed" })
+    expect(items[1]?.approvalId).toBe("ask-new")
   })
 
   it("does not run the clock while closed", async () => {

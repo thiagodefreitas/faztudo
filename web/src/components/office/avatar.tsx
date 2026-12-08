@@ -123,7 +123,7 @@ function handCoordsForArm(
 
   switch (armPose) {
     case "typing":
-      return { x: isLeft ? 52 : 68, y: 56 }
+      return { x: isLeft ? 50 : 70, y: 37 }
     case "raised":
       return isLeft ? { x: 44, y: 35 } : { x: 80, y: 7 }
     case "stretch":

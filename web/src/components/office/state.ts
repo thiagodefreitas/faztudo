@@ -377,7 +377,11 @@ export function useOfficeDesks(): {
   channels: Channel[]
   lanes: Lane[]
   runs: Run[]
+  approvals: Approval[]
   members: Member[]
+  // Message id -> body and -> author, from the messages already in the cache.
+  triggerMessages: ReadonlyMap<ID, string>
+  messageAuthors: ReadonlyMap<ID, ID>
   org: Org | undefined
   departments: Department[]
   isPending: boolean
@@ -408,6 +412,7 @@ export function useOfficeDesks(): {
   useLastMessages(activeChannelIds)
 
   const triggerMessages = new Map<ID, string>()
+  const messageAuthors = new Map<ID, ID>()
   const channelIds = new Set<ID>([
     ...(channels.data ?? []).map((c) => c.id),
     ...runList.map((r) => r.channel_id),
@@ -417,6 +422,7 @@ export function useOfficeDesks(): {
     if (!msgs) continue
     for (const msg of msgs) {
       triggerMessages.set(msg.id, msg.body)
+      messageAuthors.set(msg.id, msg.author_id)
     }
   }
 
@@ -435,7 +441,10 @@ export function useOfficeDesks(): {
     channels: channels.data ?? [],
     lanes: laneList,
     runs: runList,
+    approvals: approvals.data ?? [],
     members: memberList,
+    triggerMessages,
+    messageAuthors,
     org: org.data,
     departments: org.data?.departments ?? [],
     isPending: members.isPending && memberList.length === 0,

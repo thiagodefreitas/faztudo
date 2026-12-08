@@ -100,7 +100,7 @@ describe("ApprovalsInbox", () => {
     expect(rows[0]).toHaveTextContent("Push the api change")
     expect(rows[1]).toHaveTextContent("Push the login fix")
     expect(screen.queryByText("Already decided")).not.toBeInTheDocument()
-    expect(screen.getByText("2 approvals, 1 question")).toBeInTheDocument()
+    expect(screen.getByText("2 approvals, 1 question, 0 failed runs")).toBeInTheDocument()
   })
 
   it("shows project and channel on each row", async () => {

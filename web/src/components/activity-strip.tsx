@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { api } from "../api/client"
 import { catchUpLine, channelActivity, isQuiet } from "../lib/activity"
@@ -49,7 +50,7 @@ export function ActivityStrip({
     : catchUpLine({ unread: unreadAtOpen, ...(summary.data?.text ? { summary: summary.data.text } : {}), waiting: activity.waiting.length })
   if (!catchUp && isQuiet(activity)) return null
 
-  const firstWaiting = activity.waiting.find((approval) => approval.run_id)
+  const firstWaiting = activity.waiting[0]
   return (
     <section aria-label="Channel activity" className="flex flex-col gap-1 border-b border-line px-3 py-1.5 text-[12px] md:px-4">
       {catchUp && (
@@ -84,14 +85,14 @@ export function ActivityStrip({
           ))}
           {activity.waiting.length > 0 && (
             <li>
-              <button
-                type="button"
-                disabled={!firstWaiting?.run_id}
-                onClick={() => firstWaiting?.run_id && onOpenRun(firstWaiting.run_id)}
-                className="inline-flex min-h-8 items-center rounded font-medium text-warn md:min-h-6"
+              <Link
+                to="/approvals"
+                search={{ a: firstWaiting.id }}
+                data-testid="activity-approval"
+                className="inline-flex min-h-8 items-center rounded-full border border-warn bg-warn-soft px-3 font-medium text-warn md:min-h-7"
               >
                 {activity.waiting.length} {activity.waiting.length === 1 ? "approval" : "approvals"} waiting for you
-              </button>
+              </Link>
             </li>
           )}
           {activity.trouble.map((lane) => (

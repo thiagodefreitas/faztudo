@@ -1,26 +1,31 @@
 import * as Tooltip from "@radix-ui/react-tooltip"
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { api } from "../api/client"
 import { identityOf } from "../lib/avatar"
 import { cx } from "../lib/cx"
 import { directPeer, findDirect, isDirect } from "../lib/direct"
 import { HEALTH_META, summarizeLanes } from "../lib/lane-health"
 import { primaryWindow } from "../lib/lanes"
-import { groupChannels, pendingApprovals, projectCounts } from "../lib/projects"
+import { groupChannels, projectCounts } from "../lib/projects"
 import { THEME_LABEL, nextTheme, useTheme, type ThemePreference } from "../lib/theme"
 import { formatAge } from "../lib/time"
+import { qk } from "../state/keys"
 import { useNow } from "../state/now"
 import { useOpenDirect } from "../state/direct"
 import { useApprovals, useChannels, useLanes, useMe, useMembers, useOrg, useRuns } from "../state/queries"
 import { useStreamStatus } from "../state/status"
-import type { Approval, Channel, Lane, LaneHealth, Member, Presence, Project, Run } from "../types"
+import type { Approval, Channel, Lane, LaneHealth, Member, OutputLine, Presence, Project } from "../types"
 import { WORKSPACE_NAME } from "../types"
 import { CreateChannelDialog } from "./channel-dialogs"
+import { useNeedsYou } from "./approvals/needs-you"
 import { CreateProjectDialog } from "./project-dialogs"
 import { TeamIcon } from "./team-icon"
 import { healthDotClass } from "./lane-chip"
 import { AgentAvatar, type AvatarState } from "./agent-avatar"
-import { laneBorrower } from "./office/state"
+import { ACTIVITY_LABEL, activityOf, lastActivityAt } from "./office/life"
+import { deriveMemberDesk, laneBorrower, type DeskInfo, type DeskState } from "./office/state"
 import { useLanesShortcut } from "./lanes"
 import { useProfileNavigation } from "./profile/navigation"
 
@@ -31,30 +36,109 @@ const PRESENCE: Record<Presence, string> = {
   offline: "bg-faint",
 }
 
-// What a member list row says about an agent, in one word.
-export type AgentActivity = "working" | "waiting" | "out of quota" | "idle"
-
-const ACTIVITY_LABEL: Record<AgentActivity, string> = {
-  working: "Working",
-  waiting: "Waiting",
-  "out of quota": "Out of quota",
-  idle: "Idle",
+// The avatar follows the run, never the lane's quota dot.
+function avatarForRun(state: DeskState): AvatarState | undefined {
+  switch (state) {
+    case "working":
+      return "working"
+    case "waiting_approval":
+      return "waiting"
+    case "failed":
+      return "failed"
+    case "out_of_quota":
+      return "off"
+    default:
+      return undefined
+  }
 }
 
-const ACTIVITY_AVATAR: Record<AgentActivity, AvatarState | undefined> = {
-  working: "working",
-  waiting: "waiting",
-  "out of quota": "off",
-  idle: undefined,
+export interface ActivityCopy {
+  text: string
+  title: string
 }
 
-// Working beats waiting beats out of quota: the row says what matters most now.
-export function agentActivity(member: Member, runs: Run[], approvals: Approval[], lane: Lane | undefined): AgentActivity {
-  const mine = runs.filter((run) => run.agent_id === member.id)
-  if (member.presence === "busy" || mine.some((run) => run.state === "running" || run.state === "verifying")) return "working"
-  if (mine.some((run) => run.state === "waiting_approval") || approvals.some((a) => a.state === "pending" && a.requested_by === member.id)) return "waiting"
-  if (lane && (lane.health === "exhausted" || lane.health === "unavailable")) return "out of quota"
-  return "idle"
+function idleCopy(elapsedMs: number): ActivityCopy {
+  const min = Math.floor(Math.max(0, elapsedMs) / 60000)
+  if (min < 1) return { text: "idle just now", title: "Idle just now" }
+  if (min < 60) return { text: `idle ${min} min`, title: `Idle ${min} min` }
+  const hours = Math.floor(min / 60)
+  if (hours < 48) {
+    const title = `Idle ${hours} hr`
+    return { text: title.toLowerCase(), title }
+  }
+  const days = Math.floor(hours / 24)
+  const title = `Idle ${days} day`
+  return { text: title.toLowerCase(), title }
+}
+
+// The line under an agent's name. Working agents use the office's activity
+// labels (testing, editing, ...). Waiting and failure stay plain and loud.
+export function liveActivityLine(desk: DeskInfo, lines: readonly string[] | undefined, now: number): ActivityCopy {
+  if (desk.state === "waiting_approval") {
+    const ask = desk.pendingApproval?.title
+    return { text: "waiting on you", title: ask ? `Waiting on you: ${ask}` : "Waiting on you" }
+  }
+  if (desk.state === "failed") {
+    const reason = desk.currentRun?.failure_reason
+    return { text: "failed", title: reason ? `Failed: ${reason}` : "Failed" }
+  }
+  if (desk.state === "working" || desk.state === "queued") {
+    const activity = activityOf(lines)
+    if (activity) {
+      const label = ACTIVITY_LABEL[activity.kind]
+      return { text: label.toLowerCase(), title: `${label}: ${activity.line}` }
+    }
+    if (desk.state === "queued") return { text: "queued to start", title: "Queued to start" }
+    const task = desk.runTitle
+    return { text: "on a run", title: task ? `On a run: ${task}` : "On a run" }
+  }
+  if (desk.busyFor) {
+    const title = `Busy for @${desk.busyFor.handle}`
+    return { text: title.toLowerCase(), title }
+  }
+  if (desk.state === "out_of_quota") return { text: "out of quota", title: "Out of quota" }
+  const since = lastActivityAt(desk)
+  if (since === undefined) return { text: "idle", title: "Idle" }
+  return idleCopy(now - since)
+}
+
+function mergeOutput(server: readonly OutputLine[], local: readonly OutputLine[]): OutputLine[] {
+  const bySeq = new Map<number, OutputLine>()
+  for (const line of server) bySeq.set(line.seq, line)
+  for (const line of local) if (!bySeq.has(line.seq)) bySeq.set(line.seq, line)
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+}
+
+// Lines already in the output cache, plus a fetch while a run is live.
+// A few seconds of cache keeps a burst of stream lines from refetching.
+export function useAgentOutputLines(runId: string | undefined): readonly string[] | undefined {
+  const qc = useQueryClient()
+  const output = useQuery({
+    queryKey: qk.output(runId ?? ""),
+    enabled: Boolean(runId),
+    staleTime: 5_000,
+    queryFn: async () => mergeOutput((await api.output(runId ?? "")).lines, qc.getQueryData<OutputLine[]>(qk.output(runId ?? "")) ?? []),
+  })
+  if (!runId) return undefined
+  return output.data?.map((line) => line.text)
+}
+
+// Waiting is loudest, then a failure, then a live run. Lane health is not a rank.
+function deskRank(state: DeskState | undefined): number {
+  switch (state) {
+    case "waiting_approval":
+      return 0
+    case "failed":
+      return 1
+    case "working":
+      return 2
+    case "queued":
+      return 3
+    case "out_of_quota":
+      return 4
+    default:
+      return 5
+  }
 }
 
 // What the lane dot means, for its tooltip.
@@ -144,28 +228,48 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
   const all = channels.data ?? []
   const rooms = all.filter((channel) => !isDirect(channel))
   const grouped = groupChannels(rooms, org.data?.projects ?? [])
-  const waiting = pendingApprovals(approvals.data ?? [])
+  const { count: needsCount } = useNeedsYou()
   const others = (members.data ?? []).filter((member) => member.id !== meId)
   const people = others.filter((member) => member.kind === "human")
   const agents = others.filter((member) => member.kind === "agent")
-  // Agents with a run first, then the rest. With many agents the idle ones fold,
-  // except the one whose chat is open.
+  // Waiting agents first, then failures, then live runs. With many agents the
+  // idle ones fold, except the one whose chat is open and a CLI borrowed by someone.
   const laneList = lanes.data ?? []
   const runList = runs.data ?? []
-  const activity = new Map(
-    agents.map((member) => [
-      member.id,
-      agentActivity(member, runList, approvals.data ?? [], laneList.find((lane) => lane.id === member.agent?.lanes[0])),
-    ]),
+  const memberList = members.data ?? []
+  const deskById = new Map(
+    agents.map((member) => {
+      const desk = deriveMemberDesk({
+        member,
+        runs: runList,
+        approvals: approvals.data ?? [],
+        lanes: laneList,
+        now,
+        members: memberList,
+      })
+      // A raw CLI can be out of quota and still hosting someone else's run.
+      if (desk.state === "out_of_quota" && !desk.busyFor) {
+        const borrowed = laneBorrower(member, runList, memberList)
+        if (borrowed) return [member.id, { ...desk, busyFor: borrowed }] as const
+      }
+      return [member.id, desk] as const
+    }),
   )
-  const busyRank = (member: Member) => (activity.get(member.id) === "working" ? 0 : activity.get(member.id) === "waiting" ? 1 : 2)
-  const orderedAgents = agents.map((member, index) => ({ member, index })).sort((a, b) => busyRank(a.member) - busyRank(b.member) || a.index - b.index).map((item) => item.member)
+  const orderedAgents = agents
+    .map((member, index) => ({ member, index }))
+    .sort((a, b) => deskRank(deskById.get(a.member.id)?.state) - deskRank(deskById.get(b.member.id)?.state) || a.index - b.index)
+    .map((item) => item.member)
   const foldAgents = orderedAgents.length > AGENT_FOLD_AT
   const isOpenChat = (member: Member) => {
     const dm = meId ? findDirect(all, meId, member.id) : undefined
     return dm ? pathname === `/c/${dm.id}` : false
   }
-  const foldable = foldAgents && !showAllAgents ? orderedAgents.filter((member) => activity.get(member.id) === "idle" && !isOpenChat(member)) : []
+  const foldable = foldAgents && !showAllAgents
+    ? orderedAgents.filter((member) => {
+        const desk = deskById.get(member.id)
+        return (desk?.state ?? "idle") === "idle" && !desk?.busyFor && !isOpenChat(member)
+      })
+    : []
   const keepIdle = Math.max(0, AGENT_MIN_SHOWN - (orderedAgents.length - foldable.length))
   const hiddenAgents = foldable.slice(keepIdle)
   const visibleAgents = orderedAgents.filter((member) => !hiddenAgents.includes(member))
@@ -195,14 +299,14 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
       </Link>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <Link
-          to="/approvals"
+          to="/"
           onClick={onNavigate}
-          className={cx(ROW, "mb-2 justify-between", waiting.length > 0 ? "bg-warn-soft font-medium text-warn" : IDLE_ROW)}
+          className={cx(ROW, "mb-2 justify-between", needsCount > 0 ? "bg-warn-soft font-medium text-warn" : IDLE_ROW)}
         >
           <span>Needs you</span>
-          {waiting.length > 0 && (
-            <span className={cx(BADGE, "bg-warn")} aria-label={`${waiting.length} waiting`}>
-              {waiting.length}
+          {needsCount > 0 && (
+            <span className={cx(BADGE, "bg-warn")} aria-label={`${needsCount} waiting`}>
+              {needsCount}
             </span>
           )}
         </Link>
@@ -265,10 +369,7 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
                   member={member}
                   channel={directOf(member)}
                   pathname={pathname}
-                  lanes={[]}
                   now={now}
-                  members={[]}
-                  runs={[]}
                   onNavigate={onNavigate}
                   onOpen={startDirect}
                 />
@@ -301,11 +402,8 @@ export function WorkspaceNav({ onNavigate }: { onNavigate?: () => void }) {
                   member={member}
                   channel={directOf(member)}
                   pathname={pathname}
-                  lanes={laneList}
                   now={now}
-                  members={members.data ?? []}
-                  runs={runList}
-                  activity={activity.get(member.id)}
+                  desk={deskById.get(member.id)}
                   onNavigate={onNavigate}
                   onOpen={startDirect}
                 />
@@ -571,78 +669,80 @@ function Unread({ count }: { count: number }) {
 }
 
 // One row per member. It links to the DM when there is one and opens it on
-// click otherwise, so a member is never listed twice.
+// click otherwise, so a member is never listed twice. A waiting agent opens
+// the approval instead, because that is what needs the person.
 function PeerRow({
   member,
   channel,
   pathname,
-  lanes,
   now,
-  members,
-  runs,
-  activity,
+  desk,
   onNavigate,
   onOpen,
 }: {
   member: Member
   channel: Channel | undefined
   pathname: string
-  lanes: Lane[]
   now: number
-  members: Member[]
-  runs: Run[]
-  activity?: AgentActivity
+  desk?: DeskInfo | undefined
   onNavigate: (() => void) | undefined
   onOpen: (member: Member) => void
 }) {
   const { openProfile } = useProfileNavigation()
-  const lane = lanes.find((item) => item.id === member.agent?.lanes[0])
-  // A quiet "busy for @persona" only when the CLI is not busy itself.
-  const busyFor = member.presence === "busy" ? null : laneBorrower(member, runs, members)
+  const waiting = desk?.state === "waiting_approval"
+  const failed = desk?.state === "failed"
   const active = channel ? pathname === `/c/${channel.id}` : false
-  const className = cx(ROW, "min-w-0 flex-1 text-left", rowClass(active, channel?.unread ?? 0))
-  const state: AgentActivity | undefined = member.kind === "agent" ? activity ?? "idle" : undefined
-  const stateWord = state ? (busyFor && state === "idle" ? "Busy" : ACTIVITY_LABEL[state]) : null
-  const quiet = state === "idle" && !busyFor
+  const className = cx(
+    ROW,
+    "min-w-0 flex-1 text-left",
+    member.kind === "agent" && "min-h-12 py-1 md:min-h-12",
+    waiting ? "bg-warn-soft font-semibold text-warn" : failed ? "bg-danger-soft font-semibold text-danger" : rowClass(active, channel?.unread ?? 0),
+  )
   const inner = (
     <>
       {member.kind === "agent" ? (
-        busyFor ? (
-          <span
-            title={`Busy for @${busyFor.handle}`}
-            data-busy-for={busyFor.handle}
-            className="flex shrink-0 rounded-full"
-            style={{
-              boxShadow: `0 0 0 1.5px color-mix(in srgb, var(--color-agent-${(identityOf(member).slot % 6) + 1}) 35%, transparent)`,
-            }}
-          >
-            <AgentAvatar member={member} size={20} decorative />
-          </span>
-        ) : (
-          <AgentAvatar member={member} size={20} state={state ? ACTIVITY_AVATAR[state] : undefined} decorative />
-        )
+        <AgentFace member={member} desk={desk} />
       ) : (
         <span className={cx("h-2 w-2 shrink-0 rounded-full", PRESENCE[member.presence])} aria-label={member.presence} />
       )}
-      <span className="min-w-0 flex-1 truncate">{member.display_name}</span>
-      {stateWord && (
-        <span
-          data-activity={state}
-          className={cx(
-            "shrink-0 text-[11px] font-normal transition-opacity",
-            state === "working" ? "text-accent" : "text-muted",
-            quiet && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-md:hidden",
-          )}
-        >
-          {stateWord}
-        </span>
-      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{member.display_name}</span>
+        {member.kind === "agent" && desk && <AgentActivity desk={desk} now={now} />}
+      </span>
       {channel && <Unread count={channel.unread} />}
     </>
   )
+  const approvalId = waiting ? desk?.pendingApproval?.id : undefined
+  const waitChannel = waiting ? desk?.approvalChannelId ?? desk?.currentRun?.channel_id : undefined
   return (
-    <li className="group flex items-center gap-1" data-member={member.id}>
-      {channel ? (
+    <li
+      className={cx("group flex items-center gap-1 rounded-md", waiting && "bg-warn-soft", failed && "bg-danger-soft")}
+      data-member={member.id}
+      data-state={desk?.state}
+      data-testid={member.kind === "agent" ? `agent-row-${member.id}` : undefined}
+    >
+      {approvalId ? (
+        <Link
+          to="/approvals"
+          search={{ a: approvalId }}
+          onClick={onNavigate}
+          aria-label={`${member.display_name}, waiting on you`}
+          data-testid={`agent-open-${member.id}`}
+          className={className}
+        >
+          {inner}
+        </Link>
+      ) : waiting && waitChannel ? (
+        <Link
+          to="/c/$channelId"
+          params={{ channelId: waitChannel }}
+          onClick={onNavigate}
+          aria-label={`${member.display_name}, waiting on you`}
+          className={className}
+        >
+          {inner}
+        </Link>
+      ) : channel ? (
         <Link to="/c/$channelId" params={{ channelId: channel.id }} onClick={onNavigate} aria-current={active ? "page" : undefined} className={className}>
           {inner}
         </Link>
@@ -651,32 +751,72 @@ function PeerRow({
           {inner}
         </button>
       )}
-      {member.kind === "agent" && <LaneDot lane={lane} now={now} />}
       <button type="button" onClick={() => openProfile(member.handle)} aria-label={`Profile: @${member.handle}`} title={`Profile: @${member.handle}`} className="shrink-0 rounded px-1 text-[11px] text-faint transition-opacity hover:bg-canvas hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent pointer-fine:opacity-0 pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100">Profile</button>
     </li>
   )
 }
 
-function LaneDot({ lane, now }: { lane: Lane | undefined; now: number }) {
-  const health: LaneHealth = lane?.health ?? "unknown"
-  const window = lane ? primaryWindow(lane) : undefined
+function AgentFace({ member, desk }: { member: Member; desk: DeskInfo | undefined }) {
+  const state = desk?.busyFor ? undefined : desk ? avatarForRun(desk.state) : undefined
+  if (desk?.busyFor) {
+    return (
+      <span
+        title={`Busy for @${desk.busyFor.handle}`}
+        data-busy-for={desk.busyFor.handle}
+        className="flex shrink-0 rounded-full"
+        style={{
+          boxShadow: `0 0 0 1.5px color-mix(in srgb, var(--color-agent-${(identityOf(member).slot % 6) + 1}) 35%, transparent)`,
+        }}
+      >
+        <AgentAvatar member={member} size={20} state={state} decorative />
+      </span>
+    )
+  }
+  return <AgentAvatar member={member} size={20} state={state} decorative />
+}
+
+function AgentActivity({ desk, now }: { desk: DeskInfo; now: number }) {
+  const live = desk.state === "working" || desk.state === "queued"
+  const lines = useAgentOutputLines(live ? desk.currentRun?.id : undefined)
+  const activity = liveActivityLine(desk, lines, now)
+  const loud = desk.state === "waiting_approval" || desk.state === "failed"
+  return (
+    <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+      <span
+        data-activity={desk.state}
+        data-testid={`agent-activity-${desk.member.id}`}
+        title={activity.title}
+        className={cx("min-w-0 truncate text-[11px] font-normal", loud ? "text-current" : "text-muted")}
+      >
+        {activity.text}
+      </span>
+      <LaneLabel memberId={desk.member.id} lane={desk.lane} now={now} />
+    </span>
+  )
+}
+
+// Lane health is words, not a second status dot beside the run.
+function LaneLabel({ memberId, lane, now }: { memberId: string; lane: Lane | undefined; now: number }) {
+  if (!lane) return null
+  const health: LaneHealth = lane.health
+  const meta = HEALTH_META[health]
+  const window = primaryWindow(lane)
   const age = formatAge(window?.measured_at, now)
-  const label = lane ? `${lane.id} ${health}` : "lane unknown"
+  const title = `${lane.id}: ${meta.label}. ${LANE_MEANING[health]}`
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center" aria-label={label}>
-          <span className={cx("h-2 w-2 rounded-full", healthDotClass(health))} />
+        <span data-testid={`agent-lane-${memberId}`} data-lane-health={health} title={title} className="shrink-0 text-[10px] font-normal text-faint">
+          Lane {meta.label.toLowerCase()}
         </span>
       </Tooltip.Trigger>
       <Tooltip.Portal>
-        <Tooltip.Content
-          sideOffset={6}
-          className="z-50 max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-[12px] text-ink shadow-md"
-        >
-          <p className="font-medium">{label}</p>
-          <p>{LANE_MEANING[health]}</p>
-          {lane?.health_reason && <p>{lane.health_reason}</p>}
+        <Tooltip.Content sideOffset={6} className="z-50 max-w-56 rounded-md border border-line bg-surface px-2 py-1 text-[12px] text-ink shadow-md">
+          <p className="font-medium">{lane.id}</p>
+          <p>
+            {meta.label}. {LANE_MEANING[health]}
+          </p>
+          {lane.health_reason && <p>{lane.health_reason}</p>}
           <p className="text-muted">
             {window?.source ?? "unknown"}, {age}
           </p>

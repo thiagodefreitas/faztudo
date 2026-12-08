@@ -414,3 +414,39 @@ textarea,
     color: var(--color-accent-text);
   }
 }
+
+/* The 2D floor uses warmer materials than the app chrome around it. */
+.office-floor-viewport {
+  --office-floor: #eee8dd;
+  --office-wall: #e6eced;
+  --office-seam: #ded4c6;
+  --office-paper: #fffaf1;
+  --office-wood: #dcc3a2;
+  --office-wood-edge: #b19a80;
+  --office-wood-highlight: #edd9bc;
+  --office-monitor: #f5f3ed;
+  --office-sage: #dce8df;
+  --office-sand: #f0e2ce;
+  --office-blue: #dae6ee;
+  --office-rose: #eadde5;
+  --office-sofa: #698b9c;
+  --office-sofa-edge: #456a7f;
+  background: var(--office-floor);
+}
+
+.dark .office-floor-viewport {
+  --office-floor: #263035;
+  --office-wall: #303e44;
+  --office-seam: #354044;
+  --office-paper: #adc0c5;
+  --office-wood: #756757;
+  --office-wood-edge: #5a4d41;
+  --office-wood-highlight: #91816d;
+  --office-monitor: #29353b;
+  --office-sage: #334c44;
+  --office-sand: #4a4038;
+  --office-blue: #354b5b;
+  --office-rose: #4a414e;
+  --office-sofa: #557388;
+  --office-sofa-edge: #405d75;
+}

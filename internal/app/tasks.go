@@ -148,6 +148,7 @@ func (a *App) StartTask(ctx context.Context, by domain.Member, id string) (domai
 		return domain.Task{}, err
 	}
 	t.MessageID, t.Status, t.RunIDs, t.ApprovalID, t.UpdatedAt = msg.ID, domain.TaskRunning, []string{}, "", time.Now().UTC()
+	t.DismissedAt, t.DismissedBy = nil, ""
 	if _, err := a.Store.Append(ctx, events.Draft{Type: events.TaskUpdated, Actor: events.Human(by.ID), ChannelID: channel.ID, Payload: t}); err != nil {
 		return domain.Task{}, err
 	}
@@ -194,6 +195,45 @@ func (a *App) CancelTask(ctx context.Context, by domain.Member, id string) (doma
 	t.Status, t.UpdatedAt = domain.TaskCancelled, time.Now().UTC()
 	if _, err := a.Store.Append(ctx, events.Draft{Type: events.TaskUpdated, Actor: events.Human(by.ID), ChannelID: t.ChannelID, Payload: t}); err != nil {
 		return domain.Task{}, err
+	}
+	return t, nil
+}
+
+// DismissTask hides a failed task and its failed runs from the human inbox.
+// All changes are logged; no run is cancelled and no worktree is touched.
+func (a *App) DismissTask(ctx context.Context, by domain.Member, id string) (domain.Task, error) {
+	if by.Kind != domain.MemberHuman {
+		return domain.Task{}, domain.UserError{Message: "Only a human can dismiss a task."}
+	}
+	a.taskMu.Lock()
+	defer a.taskMu.Unlock()
+	t, err := a.Store.Task(ctx, id)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if t.Status != domain.TaskFailed {
+		return domain.Task{}, domain.UserError{Message: "Only a failed task can be dismissed."}
+	}
+	if t.DismissedAt == nil {
+		now := time.Now().UTC()
+		t.DismissedAt, t.DismissedBy, t.UpdatedAt = &now, by.ID, now
+		if _, err := a.Store.Append(ctx, events.Draft{Type: events.TaskUpdated, Actor: events.Human(by.ID), ChannelID: t.ChannelID, Payload: t}); err != nil {
+			return domain.Task{}, err
+		}
+	}
+	for _, id := range t.RunIDs {
+		run, err := a.Store.Run(ctx, id)
+		if err != nil {
+			return domain.Task{}, err
+		}
+		if run.State != domain.RunFailed || run.DismissedAt != nil {
+			continue
+		}
+		now := time.Now().UTC()
+		run.DismissedAt, run.DismissedBy = &now, by.ID
+		if _, err := a.Store.Append(ctx, events.Draft{Type: events.RunUpdated, Actor: events.Human(by.ID), ChannelID: run.ChannelID, Payload: run}); err != nil {
+			return domain.Task{}, err
+		}
 	}
 	return t, nil
 }

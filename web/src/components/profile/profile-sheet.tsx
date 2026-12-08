@@ -18,6 +18,7 @@ import { HumanAvatar } from "../chat/human-avatar"
 import { healthDotClass } from "../lane-chip"
 import { LessonsDialog } from "../lessons/lessons-dialog"
 import { deriveMemberDesk, type DeskState } from "../office/state"
+import { setAgentNotify, useAgentNotify } from "../../lib/notify"
 import { PRIMARY_BUTTON, SECONDARY_BUTTON, SECTION_LABEL } from "../page-header"
 import { TaskBuilder } from "../tasks/task-builder"
 import { profileOpener, useProfileNavigation } from "./navigation"
@@ -51,6 +52,50 @@ const COMPUTER_STATE: Record<Computer["state"], string> = {
 
 function sentence(text: string): string {
   return text ? text[0]!.toUpperCase() + text.slice(1) : text
+}
+
+// A switch with no motion: the knob is either left or right.
+function NotifySwitch({ on, label, testId, onToggle }: { on: boolean; label: string; testId: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      title={label}
+      data-testid={testId}
+      onClick={onToggle}
+      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-md py-1 text-left text-[13px]"
+    >
+      <span>{label}</span>
+      <span className={cx("relative h-5 w-9 shrink-0 rounded-full", on ? "bg-accent" : "bg-line")} aria-hidden="true">
+        <span className={cx("absolute top-0.5 h-4 w-4 rounded-full border border-line bg-canvas", on ? "left-4" : "left-0.5")} />
+      </span>
+    </button>
+  )
+}
+
+function AgentNotifySwitches({ agent }: { agent: Member }) {
+  const prefs = useAgentNotify(agent.id)
+  return (
+    <section className={SECTION} aria-label={`Notifications for ${agent.display_name}`} data-testid="agent-notify">
+      <h3 className={SECTION_LABEL}>Notifications on this device</h3>
+      <p className="mt-1 text-[12px] text-muted">Only this browser. Waits on you stay on until you turn them off.</p>
+      <div className="mt-2">
+        <NotifySwitch
+          on={prefs.finishes}
+          label="Tell me when it finishes"
+          testId="notify-finishes"
+          onToggle={() => setAgentNotify(agent.id, { finishes: !prefs.finishes })}
+        />
+        <NotifySwitch
+          on={prefs.waits}
+          label="Tell me when it waits on me"
+          testId="notify-waits"
+          onToggle={() => setAgentNotify(agent.id, { waits: !prefs.waits })}
+        />
+      </div>
+    </section>
+  )
 }
 
 function resetAt(lane: Lane | undefined): string | undefined {
@@ -233,6 +278,7 @@ function ProfileBody({ handle, onAction }: { handle: string; onAction: (agent: M
                   {actionError && <p role="alert" className="mt-2 text-[12px] text-danger">{actionError}</p>}
                 </div>
                 {isAgent && desk && <>
+                  <AgentNotifySwitches agent={member} />
                   <section className={SECTION} aria-label="Live state">
                     <h3 className={SECTION_LABEL}>Now</h3>
                     <p className="mt-2 flex items-center gap-2 text-[13px] font-medium" data-state={desk.state}>
