@@ -1,7 +1,8 @@
 import { createMemoryHistory, createRootRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { Approval, ID, Member, Run } from "../../types"
+import { useWalks } from "./life-layers"
 import { OfficeScene, type OfficeSceneProps } from "./scene"
 import { deriveOfficeDesks } from "./state"
 
@@ -76,6 +77,36 @@ async function renderScene(runs: Run[], overrides: Partial<OfficeSceneProps> = {
 }
 
 describe("the lounge", () => {
+  it("walks on changes in both directions and settles in place during replay or a resize", () => {
+    const desk = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: noon }).find((item) => item.member.id === "m-idle")
+    if (!desk) throw new Error("Missing lounge agent")
+    const seat = { desk, x: 110, y: 120, scale: 1 }
+    const room = { width: 336, height: 360, seats: [seat], zones: [], lounge: null, rug: null }
+    const alone = [{ id: desk.member.id, x: 260, y: 310 }]
+    const props = { slots: alone, layout: "wide", enabled: true }
+    const { result, rerender } = renderHook(({ slots, layout, enabled }) => useWalks(
+      slots,
+      room,
+      (id) => id === desk.member.id ? seat : undefined,
+      layout,
+      enabled,
+    ), { initialProps: props })
+
+    expect(result.current.walks).toEqual([])
+    rerender({ ...props, slots: [] })
+    const returning = result.current.walks[0]!
+    expect(returning.toLounge).toBe(false)
+    expect(returning.points[0]).toEqual({ x: 260, y: 310 })
+    act(() => result.current.done(returning))
+    expect(result.current.walks).toEqual([])
+    rerender(props)
+    expect(result.current.walks[0]?.toLounge).toBe(true)
+    rerender({ ...props, layout: "compact" })
+    expect(result.current.walks).toEqual([])
+    rerender({ ...props, layout: "compact", slots: [], enabled: false })
+    expect(result.current.walks).toEqual([])
+  })
+
   it("shows an idle agent in the lounge with an empty chair and a mug, and counts who is free", async () => {
     await renderScene([run("run-work", "m-work", "running", { started_at: iso(noon - 60_000) })])
 
@@ -100,6 +131,17 @@ describe("the lounge", () => {
     fireEvent.click(screen.getByRole("button", { name: "Working" }))
     expect(screen.getByTestId("lounge-free")).toHaveTextContent("Free: 0")
     expect(screen.queryByTestId("lounge-agent-m-idle")).not.toBeInTheDocument()
+  })
+
+  it("keeps a selected overflow agent at one desk while the legend is filtering", async () => {
+    const extras = ["one", "two", "three", "four", "five"].map((id) => agent(`m-${id}`, id))
+    const desks = deriveOfficeDesks({ members: [...members, ...extras], runs: [], approvals: [], lanes: [], now: noon })
+    const selected = extras.at(-1)!
+    await renderScene([], { desks, compact: true, initialSelectedId: selected.id })
+    expect(screen.getByTestId("lounge-more")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Working" }))
+    expect(screen.getByTestId(`desk-${selected.id}`)).toHaveAttribute("data-seated", "true")
+    expect(screen.queryByTestId(`lounge-agent-${selected.id}`)).not.toBeInTheDocument()
   })
 
   it("opens the same desk panel when a lounge figure is clicked", async () => {

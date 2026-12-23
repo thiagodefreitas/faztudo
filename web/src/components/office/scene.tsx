@@ -21,7 +21,7 @@ import { Markdown } from "../markdown"
 import { WorkspaceNav } from "../sidebar"
 import { avatarState, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { DeskStateBadge, RoomDesk } from "./desk"
-import { DESK_H, DESK_W, layoutRoom, loungeSlots, roomAreas } from "./layout"
+import { DESK_H, DESK_W, layoutRoom, roomAreas } from "./layout"
 import { agentLinks, COURIER_MS, couriers as courierList, dayPhase, officeMoments, whereabouts } from "./life"
 import {
   ActivityBubbles,
@@ -32,6 +32,7 @@ import {
   MomentBanners,
   MomentEffects,
   momentsByZone,
+  useLoungeSeats,
   useWalks,
   Walkers,
 } from "./life-layers"
@@ -364,14 +365,15 @@ function OfficeSceneBody({
     .map((seat) => seat.desk.member.id)
     .join("|")
   const loungeIds = useMemo(() => (loungeKey ? loungeKey.split("|") : []), [loungeKey])
-  const loungeSet = useMemo(() => new Set(loungeIds), [loungeIds])
   const loungeDesks = useMemo(
     () => loungeIds.map((id) => seatById.get(id)?.desk).filter((d): d is DeskInfo => d !== undefined),
     [loungeIds, seatById],
   )
-  const slotsOf = (ids: readonly ID[]) => (room.lounge ? loungeSlots(room.lounge, ids).slots : [])
-  const visibleLoungeIds = legendOn.length > 0 ? loungeIds.filter((id) => id === selectedId) : loungeIds
-  const lounged = room.lounge ? loungeSlots(room.lounge, visibleLoungeIds) : { slots: [], hidden: 0 }
+  const loungePlaces = useLoungeSeats(room.lounge, loungeIds, !replaying)
+  const loungeSet = useMemo(() => new Set(loungePlaces.slots.map(({ id }) => id)), [loungePlaces.slots])
+  const filterLounge = legendOn.length > 0
+  const loungeFigures = filterLounge ? loungePlaces.slots.filter(({ id }) => id === selectedId) : loungePlaces.slots
+  const loungeFree = filterLounge ? loungeFigures.length : loungeIds.length
   const locateSeen = useRef<{ request: { id: ID }; layout: string } | undefined>(undefined)
   const focusRect = view.focusRect
   useEffect(() => {
@@ -379,13 +381,17 @@ function OfficeSceneBody({
     if (locateSeen.current?.request === locateRequest && locateSeen.current.layout === sig) return
     locateSeen.current = { request: locateRequest, layout: sig }
     const seat = seatById.get(locateRequest.id)
-    if (room.lounge && lounged.slots.some((slot) => slot.id === locateRequest.id)) {
+    if (room.lounge && loungeSet.has(locateRequest.id)) {
       focusRect(room.lounge)
     } else if (seat) {
       focusRect({ x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale })
     }
-  }, [locateRequest, selectedId, sig, focusRect, seatById, room.lounge, lounged.slots])
-  const { walks, done: walkDone } = useWalks(loungeIds, slotsOf, seatOf, !reducedMotion && room.lounge !== null)
+  }, [locateRequest, selectedId, sig, focusRect, seatById, room.lounge, loungeSet])
+  const walkLayout = useMemo(() => room.seats.map(({ desk, x, y, facing, scale }) =>
+    `${desk.member.id}:${x}:${y}:${facing}:${scale}`,
+  ).join("|"), [room.seats])
+  const { walks, done: walkDone } = useWalks(loungePlaces.slots, room, seatOf, `${sig}/${walkLayout}`, !reducedMotion && !replaying && room.lounge !== null)
+  const walking = new Set(walks.map(({ id }) => id))
   const moments = momentsByZone(officeMoments(runs, now), seatOf, room.zones, room.rug)
   const alarmZoneIds = new Set(moments.filter((m) => m.kind === "alarm").map((m) => m.zone.id))
   const authors = messageAuthors ?? EMPTY_AUTHORS
@@ -483,7 +489,8 @@ function OfficeSceneBody({
                   taskNotes={taskNotes}
                   laneBars={laneBars}
                   lounge={room.lounge}
-                  loungeFree={visibleLoungeIds.length}
+                  loungeFree={loungeFree}
+                  loungeSeats={loungePlaces.slots}
                   phase={phase}
                   alarmZoneIds={alarmZoneIds}
                   onAreaClick={view.focusRect}
@@ -500,8 +507,9 @@ function OfficeSceneBody({
                     lastMessageAt={lastMessageAtByAuthor.get(seat.desk.member.id)}
                     now={now}
                     selected={selectedDesk?.member.id === seat.desk.member.id}
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || replaying}
                     inLounge={loungeSet.has(seat.desk.member.id)}
+                    walking={walking.has(seat.desk.member.id)}
                     phase={phase}
                     onSelect={handleSelect}
                     onOpenApproval={handleApproval}
@@ -510,15 +518,23 @@ function OfficeSceneBody({
                 {room.lounge && (
                   <LoungeFigures
                     desks={loungeDesks}
-                    slots={lounged.slots}
-                    hidden={lounged.hidden}
+                    slots={loungeFigures}
+                    hidden={filterLounge ? 0 : loungePlaces.hidden}
                     lounge={room.lounge}
                     selectedId={selectedDesk?.member.id ?? null}
                     onSelect={handleSelect}
-                    reducedMotion={reducedMotion}
+                    reducedMotion={reducedMotion || replaying}
+                    walking={walking}
                   />
                 )}
-                <Walkers walks={walks} onDone={walkDone} />
+                <Walkers
+                  walks={walks}
+                  isVisible={(id) => {
+                    const desk = seatOf(id)?.desk
+                    return desk !== undefined && (desk === selectedDesk || deskMatchesLegend(desk, legendActive))
+                  }}
+                  onDone={walkDone}
+                />
                 <MomentEffects moments={moments} reducedMotion={reducedMotion} />
                 <Couriers
                   couriers={parcels}

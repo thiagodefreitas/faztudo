@@ -1,117 +1,69 @@
+import type { CSSProperties } from "react"
 import type { HeadSilhouette } from "./avatar"
+import atlas from "./studio-character-pixel.webp"
 
 type Expression = "friendly" | "focused" | "resting"
 
-// Original pixel masks. The shell shades are assigned at render time so each
-// agent keeps its lane color in every pose, including when its expression changes.
-const ROBOT = [
-  "....OOOOOOO....",
-  "..OOHHHHHHHOO..",
-  ".OHHLLLLLLLMMO.",
-  ".OLLLLLLLLLMMO.",
-  "OTLLDDDDDDDMMSO",
-  "OTLDDVVVVVDDMSO",
-  "OTLDVVVVVVVDMSO",
-  "OSLDVVVVVVVDMSO",
-  ".OLDDVVVVVDDMO.",
-  ".OLMDDDDDDDMMO.",
-  "..OMMLLLMMMO...",
-  "...OOOOOOOO....",
-]
-const ROUND = [
-  ".....OOOOO.....",
-  "...OOHHHHHOO...",
-  "..OHLLLLLLLMO..",
-  ".OHLLLLLLLLMMO.",
-  ".OLDDDDDDDDMMO.",
-  "OTDDVVVVVVDDMSO",
-  "OTDVVVVVVVVDMSO",
-  ".ODVVVVVVVVDMO.",
-  ".OLDDVVVVDDMMO.",
-  "..OLMDDDDMMMO..",
-  "...OMLLLLMMO...",
-  "....OOOOOOO....",
-]
-const HUMAN = [
-  "....OOOOOOO....",
-  "..OOHHHHHHHOO..",
-  ".OHHHLLLLHMMMO.",
-  ".OHLLLLLHHHMMO.",
-  ".OLLLLHHHHHMMO.",
-  "OTLLHHFFFFFFMSO",
-  "OTLFFFFFFFFFMSO",
-  ".OFFFFFFFFFFSO.",
-  ".OFFWFFFFFFWSO.",
-  "..OFFFFJFFFMO..",
-  "...OMFFFFMO....",
-  "....OOOOOO.....",
-]
+const TILE = 48
+const SPRITES = {
+  square_visor: 0,
+  round_one_antenna: 0,
+  round_pointed_ears: 1,
+  wide_two_antennae: 2,
+  one_big_eye: 3,
+  square_side_bolts: 4,
+  neutral: 4,
+  human: 5,
+} satisfies Record<HeadSilhouette, number>
 
-function makeSprite(rows: readonly string[]) {
-  const paths = new Map<string, string>()
-  rows.forEach((row, y) => {
-    for (const match of row.matchAll(/([A-Z])\1*/g)) {
-      const [run, color] = match
-      if (!color || match.index === undefined) continue
-      paths.set(color, (paths.get(color) ?? "") + `M${match.index} ${y}h${run.length}v1h-${run.length}Z`)
-    }
-  })
-  return [...paths]
-}
+// Coordinates are in the sprite sheet's logical pixels. Each lid covers only
+// the illuminated part of the face, leaving its frame and reflections intact.
+const LIDS = [
+  { cover: "M16 28h6v10h-6ZM28 28h6v10h-6Z", eyes: "M17 33h4v1h-4ZM29 33h4v1h-4Z", glass: "#21484d" },
+  { cover: "M17 34h5v6h-5ZM27 34h5v6h-5Z", eyes: "M18 37h3v1h-3ZM28 37h3v1h-3Z", glass: "#182f3a" },
+  { cover: "M14 30h6v7h-6ZM27 30h6v7h-6Z", eyes: "M15 34h4v1h-4ZM28 34h4v1h-4Z", glass: "#202e39" },
+  { cover: "M19 23h10v3h3v12h-3v2H19v-2h-2V26h2Z", eyes: "M19 32h10v1H19Z", glass: "#2b5560" },
+  { cover: "M14 30h6v8h-6ZM27 30h6v8h-6Z", eyes: "M15 34h4v1h-4ZM28 34h4v1h-4Z", glass: "#20323c" },
+  { cover: "M10 31h9v9h-9ZM26 30h9v9h-9Z", eyes: "M11 35h7v1h-7ZM27 34h7v1h-7Z", glass: "#cc886b" },
+] as const
 
-const ROBOT_SPRITE = makeSprite(ROBOT)
-const ROUND_SPRITE = makeSprite(ROUND)
-const HUMAN_SPRITE = makeSprite(HUMAN)
-const ROUND_HEADS: readonly HeadSilhouette[] = ["round_one_antenna", "round_pointed_ears", "one_big_eye"]
-const EYE_LIGHT = "#d4f7d9"
-
-export function CharacterHead2D({ silhouette, accent, soft, expression }: {
+export function CharacterHead2D({ silhouette, accent, expression, blink = false, seed = 0 }: {
   silhouette: HeadSilhouette
   accent: string
-  soft: string
   expression: Expression
+  blink?: boolean
+  seed?: number
 }) {
-  const human = silhouette === "human"
-  const sprite = human ? HUMAN_SPRITE : ROUND_HEADS.includes(silhouette) ? ROUND_SPRITE : ROBOT_SPRITE
-  const colors: Record<string, string> = human
-    ? { O: "#292737", H: "#545064", L: "#393449", M: "#8e5446", T: "#da885d", S: "#a76556", F: "#f0b887", W: "#e49172", J: "#a94e53" }
-    : {
-        O: "#233440", H: soft,
-        L: `color-mix(in srgb, ${accent} 46%, #f7e3b2)`,
-        M: `color-mix(in srgb, ${accent} 77%, #314759)`,
-        T: "#a9e3ce", S: "#475c72", D: "#243847", V: "#162d37",
-      }
+  const sprite = SPRITES[silhouette]
+  const lids = LIDS[sprite]
   const resting = expression === "resting"
-  const focused = expression === "focused"
-  const scaleX = silhouette === "wide_two_antennae" ? 1.82 : 1.66
+  const antenna = silhouette === "round_one_antenna"
+  const filter = antenna ? "hue-rotate(43deg)" : silhouette === "neutral" ? "saturate(0.35)" : undefined
   return (
-    <g transform={`translate(${-7.5 * scaleX} -10) scale(${scaleX} 1.66)`} shapeRendering="crispEdges" aria-hidden="true">
-      {silhouette === "round_one_antenna" && (
-        <path d="M7 0V-2H8V-3H10V-1H8V0Z" fill="#edb46f" />
+    <g aria-hidden="true">
+      {antenna && (
+        <path d="M-1 -14v-7h4v-3h4v4H2v6Z" fill={accent} stroke="#263441" strokeWidth="1" shapeRendering="crispEdges" />
       )}
-      {silhouette === "wide_two_antennae" && (
-        <path d="M3 2V0H2V-2H4V0H5V2ZM11 2V0H12V-2H14V0H13V2Z" fill="#77caba" />
-      )}
-      {silhouette === "round_pointed_ears" && (
-        <path d="M1 4V0H2V1H3V2H4V3ZM11 3V2H12V1H13V0H14V4Z" fill={colors.M} />
-      )}
-      {silhouette === "square_side_bolts" && (
-        <path d="M-1 5H1V8H-1ZM14 5H16V8H14Z" fill="#8ca7b2" />
-      )}
-      {sprite.map(([color, path]) => <path key={color} d={path} fill={colors[color]} />)}
-      {human ? (
-        <path d={resting ? "M5 7h2v1H5ZM9 7h2v1H9Z" : "M6 7h1v2H6ZM9 7h1v2H9Z"} fill="#473746" />
-      ) : silhouette === "one_big_eye" ? (
-        <path d={resting ? "M5 7h5v1H5Z" : "M6 5h3v1h1v2H9v1H6V8H5V6h1ZM7 6v2h1V6Z"} fill={EYE_LIGHT} fillRule="evenodd" />
-      ) : (
-        <>
-          <path
-            d={resting ? "M4 7h2v1H4ZM9 7h2v1H9Z" : focused ? "M4 6h2v2H4ZM9 6h2v2H9Z" : "M4 5h2v3H4ZM9 5h2v3H9Z"}
-            fill={EYE_LIGHT}
-          />
-          <path d="M7 8h1v1H7Z" fill="#669f95" />
-        </>
-      )}
+      <svg x="-17.5" y="-21" width="35" height="35" viewBox="0 0 48 48" overflow="hidden">
+        <image
+          href={atlas}
+          x={-sprite * TILE}
+          width={TILE * LIDS.length}
+          height={TILE}
+          className="office-pixel-sprite"
+          style={{ filter }}
+        />
+        {(resting || blink) && (
+          <g
+            className={resting ? undefined : "office-character-blink"}
+            style={{ "--blink-period": `${4.9 + (seed % 8) * 0.39}s`, "--blink-offset": `-${(seed % 13) * 0.32}s` } as CSSProperties}
+            shapeRendering="crispEdges"
+          >
+            <path d={lids.cover} fill={lids.glass} />
+            <path d={lids.eyes} fill={silhouette === "human" ? "#513a3c" : "#7fa89f"} />
+          </g>
+        )}
+      </svg>
     </g>
   )
 }

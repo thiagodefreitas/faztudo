@@ -212,4 +212,12 @@ describe("lounge layout", () => {
     expect(many.hidden).toBeGreaterThan(0)
     expect(loungeSlots(lounge, []).slots).toEqual([])
   })
+
+  it("keeps someone's lounge seat when another agent starts working", () => {
+    const lounge = { x: 10, y: 400, w: 300, h: 76 }
+    const before = loungeSlots(lounge, ["a", "b", "c"])
+    const after = loungeSlots(lounge, ["b", "c"], before.slots)
+    expect(after.slots).toEqual(before.slots.slice(1))
+    expect(loungeSlots(lounge, ["b", "c", "d"], after.slots).slots.map((slot) => slot.id)).toEqual(["d", "b", "c"])
+  })
 })

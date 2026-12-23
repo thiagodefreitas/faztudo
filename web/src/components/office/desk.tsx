@@ -439,8 +439,9 @@ function SeatedCharacter2D({
             <CharacterHead2D
               silhouette={identity.headSilhouette}
               accent={hue.accent}
-              soft={hue.soft}
               expression={eyesClosed || dozing ? "resting" : pose.pose === "working" ? "focused" : "friendly"}
+              blink={animate && !eyesClosed && !dozing}
+              seed={seedFromId(memberId)}
             />
           </g>
         </motion.g>
@@ -465,6 +466,7 @@ export function RoomDesk({
   onSelect,
   onOpenApproval,
   inLounge = false,
+  walking = false,
   phase = "day",
 }: OfficeDeskProps & {
   x: number
@@ -475,6 +477,7 @@ export function RoomDesk({
   now?: number | undefined
   // The agent is in the lounge: the chair is empty and a mug stays on the desk.
   inLounge?: boolean
+  walking?: boolean
   phase?: DayPhase
 }) {
   const { member, state: deskState, outOfQuota, elapsedText, runTitle } = desk
@@ -502,7 +505,7 @@ export function RoomDesk({
   // Waiting on a person escalates with time; only a desk that shows the approval card does.
   const waitStage = pose.showApprovalCard && now !== undefined ? deskWaitStage(desk, now) : undefined
   const waitLabel = waitStage ? WAIT_STAGE_LABEL[waitStage] : undefined
-  const seated = view.seated && !inLounge
+  const seated = view.seated && !inLounge && !walking
   const lampLit = phase === "night" && !pose.showRedLamp && !dimmed
   const describe = [inLounge ? "in the lounge, free" : undefined, waitLabel].filter(Boolean).join(", ")
 
@@ -805,7 +808,7 @@ export function RoomDesk({
           )}
           {faceUp && waitStage && waitStage !== "fresh" && waitStage !== "restless" && <ChairCobweb faceUp={faceUp} memberId={member.id} />}
 
-          {state === "working" && (
+          {state === "working" && seated && (
             <g data-testid={`typing-hands-${member.id}`} data-animated={animate ? "true" : "false"}>
               <path
                 d={`M${view.leftShoulder.x} ${view.leftShoulder.y}Q${view.leftHand.x - 4} ${view.leftHand.y} ${view.leftHand.x} ${view.leftHand.y}`}

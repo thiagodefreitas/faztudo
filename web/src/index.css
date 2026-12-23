@@ -428,6 +428,7 @@ textarea,
   --office-sage: #9eb59a;
   --office-sand: #d7ae83;
   --office-blue: #8eacb4;
+  --office-lounge: #90b2ad;
   --office-rose: #cba199;
   --office-sofa: #4b7d73;
   --office-sofa-edge: #294b50;
@@ -449,6 +450,7 @@ textarea,
   --office-sage: #416458;
   --office-sand: #755442;
   --office-blue: #3b5868;
+  --office-lounge: #426760;
   --office-rose: #704d57;
   --office-sofa: #547f8c;
   --office-sofa-edge: #233e48;
@@ -460,6 +462,20 @@ textarea,
 
 .office-pixel-sprite {
   image-rendering: pixelated;
+}
+
+.office-character-blink {
+  opacity: 0;
+  animation: office-blink var(--blink-period) steps(1, end) var(--blink-offset) infinite;
+}
+
+@keyframes office-blink {
+  0%, 74%, 77%, 100% { opacity: 0; }
+  75%, 76% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .office-character-blink { animation: none; }
 }
 
 .dark .office-pixel-prop {

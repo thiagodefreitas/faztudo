@@ -8,7 +8,7 @@ import type { DeskInfo } from "./state"
 export const ROOM_W = 1200
 export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
-export const STUDIO_WINDOW_H = 36
+export const STUDIO_WINDOW_H = 50
 export const DESK_W = 120
 export const DESK_H = 108
 export const DIRECTOR_SCALE = 1.2
@@ -343,15 +343,25 @@ export interface LoungeSlots {
 
 // Where each lounging agent stands: one row after the label, left to right. `y` is the
 // feet line of a figure. When the row overflows the last slot becomes the "+N" marker.
-export function loungeSlots(lounge: Rect, ids: readonly string[]): LoungeSlots {
+export function loungeSlots(lounge: Rect, ids: readonly string[], previous: readonly LoungeSlot[] = []): LoungeSlots {
   const room = Math.max(0, lounge.w - LOUNGE_LABEL_W - 8)
   const fit = Math.max(0, Math.floor(room / LOUNGE_SLOT_W))
   const shown = ids.length > fit ? Math.max(0, fit - 1) : ids.length
-  const slots = ids.slice(0, shown).map((id, i) => ({
-    id,
-    x: lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2 + i * LOUNGE_SLOT_W,
-    y: lounge.y + lounge.h - 28,
-  }))
+  const capacity = ids.length > fit ? shown : fit
+  const x = lounge.x + LOUNGE_LABEL_W + LOUNGE_SLOT_W / 2
+  const y = lounge.y + lounge.h - 28
+  const waiting = new Set(ids)
+  const seats = Array.from({ length: capacity }, (_, i) => previous.find((slot) =>
+    slot.x === x + i * LOUNGE_SLOT_W && slot.y === y && waiting.has(slot.id),
+  ))
+  for (const seat of seats) if (seat) waiting.delete(seat.id)
+  const slots = seats.flatMap((seat, i) => {
+    if (seat) return [seat]
+    const id = waiting.values().next().value
+    if (id === undefined) return []
+    waiting.delete(id)
+    return [{ id, x: x + i * LOUNGE_SLOT_W, y }]
+  })
   return { slots, hidden: ids.length - shown }
 }
 

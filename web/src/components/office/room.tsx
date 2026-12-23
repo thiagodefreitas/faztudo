@@ -1,6 +1,6 @@
 import { useId } from "react"
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
-import type { PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
+import type { LoungeSlot, PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
 import { LOUNGE_LABEL_W, LOUNGE_SLOT_W, layoutWallFixtures, ROOM_W, STUDIO_WINDOW_H, WALL_H } from "./layout"
 import type { DayPhase } from "./life"
 import studioSkyline from "./studio-skyline-pixel.webp"
@@ -32,17 +32,36 @@ function Plant({ x, y, size = 1 }: { x: number; y: number; size?: number }) {
 }
 
 function StudioWindow({ x, width, phase }: { x: number; width: number; phase: DayPhase }) {
-  const clip = useId()
-  const panes = [0.2, 0.4, 0.6, 0.8]
+  const glassHeight = STUDIO_WINDOW_H - 14
+  const panes = [0.25, 0.5, 0.75]
   return (
-    <g transform={`translate(${x} 6)`} aria-hidden="true">
-      <defs><clipPath id={clip}><rect x="3" y="3" width={width - 6} height="27" rx="1" /></clipPath></defs>
-      <rect x="2" y="3" width={width + 1} height="32" rx="3" fill="#362820" opacity="0.22" />
-      <rect width={width} height="33" rx="2" fill="var(--office-wood-edge)" />
-      <image className="office-pixel-sprite" href={studioSkyline} x="3" y="3" width={width - 6} height="27" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} />
-      {phase === "night" && <rect x="3" y="3" width={width - 6} height="27" fill="#18324a" opacity="0.26" />}
-      {panes.map((pane) => <path key={pane} d={`M${width * pane} 2V31`} stroke="var(--office-wood-edge)" strokeWidth="1.8" />)}
-      <path d={`M3 3H${width - 3}M-2 33H${width + 2}`} stroke="var(--office-wood-highlight)" strokeWidth="1.4" />
+    <g transform={`translate(${x} 7)`} aria-hidden="true">
+      <rect x="-4" y="2" width={width + 9} height={glassHeight + 9} fill="#291b1c" opacity="0.28" />
+      <rect x="-3" y="-2" width={width + 6} height={glassHeight + 8} fill="var(--office-wood-edge)" />
+      <rect width={width} height={glassHeight + 4} fill="#232e39" />
+      <svg x="2" y="2" width={width - 4} height={glassHeight} overflow="hidden">
+        <image className="office-pixel-sprite" href={studioSkyline} width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />
+        {phase === "night" && <rect width="100%" height="100%" fill="#142143" opacity="0.34" />}
+      </svg>
+      {panes.map((pane) => (
+        <g key={pane} transform={`translate(${Math.round(width * pane)} 0)`}>
+          <path d={`M0 1V${glassHeight + 3}`} stroke="var(--office-wood-edge)" strokeWidth="4" />
+          <path d={`M-1 1V${glassHeight + 3}`} stroke="var(--office-wood-highlight)" strokeOpacity="0.75" />
+        </g>
+      ))}
+      <path d={`M-3 -1H${width + 3}M-5 ${glassHeight + 5}H${width + 5}`} stroke="var(--office-wood-highlight)" strokeWidth="2" />
+    </g>
+  )
+}
+
+function WallLight({ x, glow }: { x: number; glow: string }) {
+  return (
+    <g transform={`translate(${x} 18)`} aria-hidden="true">
+      <ellipse cx="0" cy="12" rx="36" ry="25" fill={`url(#${glow})`} opacity="0.64" />
+      <path d="M-5 0H5V3H8V13H4V17H-4V13H-8V3H-5Z" fill="#574033" />
+      <path d="M-5 4H5V11H-5Z" fill="#ffe2a6" />
+      <path d="M-4 4H4V6H-4Z" fill="#fff1ce" />
+      <path d="M-3 12H3V15H-3Z" fill="#b98756" />
     </g>
   )
 }
@@ -224,12 +243,18 @@ export function AreaLabelTargets({
 
 // The strip where agents with nothing to do wait. It says how many are free, so the number
 // reads at a glance; the figures themselves are drawn by LoungeFigures after the desks.
-function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number; onClick: ((area: Rect) => void) | undefined }) {
+function LoungeBackdrop({ lounge, free, seats, onClick }: {
+  lounge: Rect
+  free: number
+  seats: readonly LoungeSlot[]
+  onClick: ((area: Rect) => void) | undefined
+}) {
   const base = lounge.y + lounge.h - 28
   const sx = lounge.x + LOUNGE_LABEL_W + 2
   const sw = Math.max(0, lounge.w - LOUNGE_LABEL_W - 16)
   const moduleWidth = LOUNGE_SLOT_W * 2
-  const sofaCount = Math.max(1, Math.min(Math.ceil(free / 2), Math.ceil(sw / moduleWidth)))
+  const lastSeat = seats.at(-1)
+  const sofaCount = lastSeat ? Math.max(1, Math.ceil((lastSeat.x - sx) / moduleWidth)) : 1
   const propX = sx + sofaCount * moduleWidth
   return (
     <g data-testid="lounge" role="group" aria-label={`Lounge, ${free} free`}>
@@ -239,10 +264,12 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
         width={lounge.w}
         height={lounge.h}
         rx="3"
-        fill="var(--office-blue)"
-        stroke="var(--color-line)"
+        fill="var(--office-lounge)"
+        stroke="var(--office-seam)"
         {...(onClick ? { onClick: () => onClick(lounge), style: AREA_CLICK_STYLE } : {})}
       />
+      <rect x={lounge.x + 5} y={lounge.y + 5} width={lounge.w - 10} height={lounge.h - 10} rx="2" fill="none" stroke="var(--office-paper)" strokeOpacity="0.55" pointerEvents="none" />
+      <path d={`M${lounge.x + 10} ${lounge.y + lounge.h - 11}h${lounge.w - 20}`} stroke="var(--office-label)" strokeOpacity="0.3" strokeDasharray="2 4" pointerEvents="none" />
       <text x={lounge.x + 14} y={lounge.y + 20} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
         Lounge
       </text>
@@ -250,7 +277,9 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
         Free: {free}
       </text>
       {/* Each sofa sits under two fixed character slots. */}
-      <g aria-hidden="true">
+      <g aria-hidden="true" pointerEvents="none">
+        <ellipse cx={lounge.x + 37} cy={base + 15} rx="22" ry="7" fill="#fdcf8f" opacity="0.28" />
+        <StudioProp sprite="readingLamp" x={lounge.x + 13} y={base - 25} width={47} height={43} />
         {Array.from({ length: sofaCount }, (_, index) => {
           const x = sx + index * moduleWidth
           const width = Math.min(moduleWidth - 3, sw - index * moduleWidth)
@@ -261,7 +290,12 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
             </g>
           )
         })}
-        {sw - sofaCount * moduleWidth >= 53 && (
+        {sw - sofaCount * moduleWidth >= 83 ? (
+          <g>
+            <ellipse cx={propX + 41} cy={base + 12} rx="33" ry="5" fill="#253b3e" opacity="0.32" />
+            <StudioProp sprite="coffee" x={propX + 5} y={base - 49} width={73} height={62} />
+          </g>
+        ) : sw - sofaCount * moduleWidth >= 53 && (
           <g transform={`translate(${propX + 6} ${base - 17})`} shapeRendering="crispEdges">
             <path d="M4 13H40V22H36V26H33V22H11V26H8V22H4Z" fill="#594232" />
             <path d="M4 11H39V13H43V18H0V13H4Z" fill="#b68e64" />
@@ -271,7 +305,7 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
             <path d="M28 7h6v2h2v3h-2v2h-6Zm6 1v3h1V8Z" fill="#e8c891" fillRule="evenodd" />
           </g>
         )}
-        {sw - sofaCount * moduleWidth >= 103 && <Plant x={sx + sw - 25} y={base + 6} size={0.9} />}
+        {sw - sofaCount * moduleWidth >= 118 && <Plant x={sx + sw - 10} y={base + 9} size={0.82} />}
       </g>
     </g>
   )
@@ -310,6 +344,7 @@ export function RoomBackdrop({
   laneBars = [],
   lounge = null,
   loungeFree = 0,
+  loungeSeats = [],
   phase = "day",
   alarmZoneIds,
   onAreaClick,
@@ -323,6 +358,7 @@ export function RoomBackdrop({
   lounge?: Rect | null
   // Agents standing in the lounge, for the "Free: N" count.
   loungeFree?: number
+  loungeSeats?: readonly LoungeSlot[]
   phase?: DayPhase
   // Zones whose floor is tinted red while a failed check has not cleared.
   alarmZoneIds?: ReadonlySet<string>
@@ -335,12 +371,15 @@ export function RoomBackdrop({
   const fixtures = layoutWallFixtures(width, taskNotes, laneBars)
   const fixtureOffset = lounge ? STUDIO_WINDOW_H : 0
   const wallHeight = WALL_H + fixtureOffset
-  const windowWidth = Math.min(width - 28, 380)
+  const windowWidth = Math.min(width - 28, 540, width * 0.78)
+  const wallFlank = (width - windowWidth) / 2
   const floorPattern = useId()
   const wallLight = useId()
   const weave = useId()
   const wallBricks = useId()
   const lightBands = useId()
+  const roomShade = useId()
+  const sconceGlow = useId()
   return (
     <g>
       <defs>
@@ -351,17 +390,27 @@ export function RoomBackdrop({
           <path d="M5 4H46V5H5ZM72 11H98V12H72ZM141 5H184V6H141ZM10 24H36V25H10ZM77 21H119V22H77ZM142 26H171V27H142ZM26 37H64V38H26ZM83 43H109V44H83ZM132 36H175V37H132Z" fill="var(--office-paper)" opacity="0.19" />
           <path d="M21 11h7v1h-7Zm88-4h13v1h-13ZM41 24h9v1h-9Zm125-4h11v1h-11ZM33 42h10v1H33Zm122 0h19v1h-19Z" fill="var(--office-seam)" opacity="0.28" />
         </pattern>
-        <pattern id={weave} width="8" height="8" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
-          <path d="M1 1H3V3H1ZM5 5H7V7H5Z" fill="var(--office-paper)" opacity="0.2" />
-          <path d="M5 1H7V3H5ZM1 5H3V7H1Z" fill="var(--office-label)" opacity="0.13" />
+        <pattern id={weave} width="12" height="8" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
+          <path d="M1 1H7V2H1ZM6 5H11V6H6Z" fill="var(--office-paper)" opacity="0.26" />
+          <path d="M2 3H6V4H2ZM6 7H10V8H6Z" fill="var(--office-label)" opacity="0.18" />
         </pattern>
         <pattern id={wallBricks} width="62" height="26" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
           <path d="M0 0H62V1H0ZM0 13H62V14H0ZM12 0H13V13H12ZM44 13H45V26H44Z" fill="var(--office-seam)" opacity="0.2" />
           <path d="M2 3H11V4H2ZM16 3H53V4H16ZM3 16H38V17H3ZM47 16H62V17H47Z" fill="var(--office-paper)" opacity="0.26" />
         </pattern>
         <linearGradient id={lightBands} x2="0" y2="1">
-          <stop stopColor="var(--office-floor-light)" stopOpacity={phase === "night" ? 0.1 : 0.28} />
+          <stop stopColor="var(--office-floor-light)" stopOpacity={phase === "night" ? 0.05 : 0.38} />
           <stop offset="1" stopColor="var(--office-floor-light)" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id={sconceGlow}>
+          <stop stopColor="#ffc970" stopOpacity="0.95" />
+          <stop offset="1" stopColor="#ffba72" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={roomShade} x2="0" y2="1">
+          <stop stopColor="#221d28" stopOpacity="0.2" />
+          <stop offset="0.45" stopColor="#221d28" stopOpacity="0" />
+          <stop offset="0.83" stopColor="#221d28" stopOpacity="0" />
+          <stop offset="1" stopColor="#221d28" stopOpacity="0.15" />
         </linearGradient>
         <linearGradient id={wallLight} x2="0" y2="1">
           <stop stopColor="var(--office-wall)" />
@@ -370,7 +419,12 @@ export function RoomBackdrop({
       </defs>
       <rect width={width} height={height} fill="var(--office-floor)" />
       <rect width={width} height={height} fill={`url(#${floorPattern})`} />
-      <path d={`M${width * 0.24} ${wallHeight}h${width * 0.22}l-${width * 0.085} 108H${width * 0.11}ZM${width * 0.52} ${wallHeight}h${width * 0.17}l-${width * 0.04} 94H${width * 0.44}Z`} fill={`url(#${lightBands})`} pointerEvents="none" />
+      <rect y={wallHeight} width={width} height={height - wallHeight} fill={`url(#${roomShade})`} pointerEvents="none" />
+      {lounge && [0, 1, 2, 3].map((pane) => {
+        const x = (width - windowWidth) / 2 + pane * windowWidth / 4
+        const beam = windowWidth / 4 - 8
+        return <path key={pane} d={`M${x + 4} ${wallHeight}h${beam}l-62 183h-${beam + 30}Z`} fill={`url(#${lightBands})`} pointerEvents="none" />
+      })}
 
       <rect width={width} height={wallHeight} fill={`url(#${wallLight})`} />
       <rect width={width} height={wallHeight} fill={`url(#${wallBricks})`} />
@@ -378,7 +432,19 @@ export function RoomBackdrop({
       <rect y={wallHeight - 6} width={width} height="6" fill="var(--office-wood-edge)" />
       <rect y={wallHeight} width={width} height="4" fill="#3c2415" opacity="0.15" />
       <path d={`M0 0H${width}V4H0ZM0 ${wallHeight}h3V${height}H0ZM${width - 3} ${wallHeight}h3V${height}h-3Z`} fill="var(--office-frame)" />
-      {lounge && <StudioWindow x={(width - windowWidth) / 2} width={windowWidth} phase={phase} />}
+      {lounge && <StudioWindow x={wallFlank} width={windowWidth} phase={phase} />}
+      {lounge && wallFlank > 50 && (
+        <>
+          <WallLight x={wallFlank / 2} glow={sconceGlow} />
+          <WallLight x={width - wallFlank / 2} glow={sconceGlow} />
+        </>
+      )}
+      {lounge && wallFlank >= 180 && (
+        <>
+          <StudioProp sprite="shelves" x={wallFlank - 78} y={5} width={66} height={43} />
+          <StudioProp sprite="planter" x={width - wallFlank + 12} y={9} width={77} height={39} />
+        </>
+      )}
       <g transform={`translate(0 ${fixtureOffset})`}>
         {fixtures.shelves.map((x) => <Shelf key={x} x={x} />)}
         {fixtures.taskBoard && <WallTaskBoard board={fixtures.taskBoard} />}
@@ -444,10 +510,11 @@ export function RoomBackdrop({
         </g>
       )}
 
-      {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} onClick={onAreaClick} />}
+      {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} seats={loungeSeats} onClick={onAreaClick} />}
       <DayTint width={width} height={height} phase={phase} />
 
       {!compact && <Plant x={width - 30} y={wallHeight - 6} size={0.85} />}
+      <path d={`M3 ${height - 4}H${width - 3}v4H3Z`} fill="var(--office-wood-edge)" pointerEvents="none" />
     </g>
   )
 }
