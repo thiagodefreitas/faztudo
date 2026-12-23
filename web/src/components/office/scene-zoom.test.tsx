@@ -69,6 +69,12 @@ describe("OfficeScene zoom", () => {
     expect(toolbar).toContainElement(screen.getByRole("group", { name: "Legend" }))
   })
 
+  it("frames the selected agent on a request from the office controls", async () => {
+    const id = baseMembers.find((member) => member.kind === "agent")!.id
+    await renderScene({ selectedId: id, locateRequest: { id } })
+    expect(zoom()).toBeGreaterThan(1)
+  })
+
   it("zooms with the buttons and returns with Fit all", async () => {
     await renderScene()
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))

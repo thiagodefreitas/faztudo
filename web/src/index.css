@@ -417,36 +417,62 @@ textarea,
 
 /* The 2D floor uses warmer materials than the app chrome around it. */
 .office-floor-viewport {
-  --office-floor: #eee8dd;
-  --office-wall: #e6eced;
-  --office-seam: #ded4c6;
-  --office-paper: #fffaf1;
-  --office-wood: #dcc3a2;
-  --office-wood-edge: #b19a80;
-  --office-wood-highlight: #edd9bc;
-  --office-monitor: #f5f3ed;
-  --office-sage: #dce8df;
-  --office-sand: #f0e2ce;
-  --office-blue: #dae6ee;
-  --office-rose: #eadde5;
-  --office-sofa: #698b9c;
-  --office-sofa-edge: #456a7f;
-  background: var(--office-floor);
+  --office-floor: #ba8c64;
+  --office-wall: #c3ad88;
+  --office-seam: #70573f;
+  --office-paper: #f7e4b7;
+  --office-wood: #cf9a64;
+  --office-wood-edge: #684536;
+  --office-wood-highlight: #e9b879;
+  --office-monitor: #293d45;
+  --office-sage: #9eb59a;
+  --office-sand: #d7ae83;
+  --office-blue: #8eacb4;
+  --office-rose: #cba199;
+  --office-sofa: #4b7d73;
+  --office-sofa-edge: #294b50;
+  --office-frame: #484446;
+  --office-label: #243d43;
+  --office-floor-light: #ffd48b;
+  background: #e4ded1;
 }
 
 .dark .office-floor-viewport {
-  --office-floor: #263035;
-  --office-wall: #303e44;
-  --office-seam: #354044;
-  --office-paper: #adc0c5;
-  --office-wood: #756757;
-  --office-wood-edge: #5a4d41;
-  --office-wood-highlight: #91816d;
-  --office-monitor: #29353b;
-  --office-sage: #334c44;
-  --office-sand: #4a4038;
-  --office-blue: #354b5b;
-  --office-rose: #4a414e;
-  --office-sofa: #557388;
-  --office-sofa-edge: #405d75;
+  --office-floor: #584237;
+  --office-wall: #455354;
+  --office-seam: #30272c;
+  --office-paper: #d0c0a3;
+  --office-wood: #a87b59;
+  --office-wood-edge: #523528;
+  --office-wood-highlight: #d6a77a;
+  --office-monitor: #202c38;
+  --office-sage: #416458;
+  --office-sand: #755442;
+  --office-blue: #3b5868;
+  --office-rose: #704d57;
+  --office-sofa: #547f8c;
+  --office-sofa-edge: #233e48;
+  --office-frame: #1f303a;
+  --office-label: #1d3039;
+  --office-floor-light: #f8b969;
+  background: #19262e;
+}
+
+.office-pixel-sprite {
+  image-rendering: pixelated;
+}
+
+.dark .office-pixel-prop {
+  filter: brightness(0.82) saturate(0.85);
+}
+
+html:fullscreen #root:has([data-office-page]) {
+  visibility: hidden;
+}
+
+html:fullscreen [data-office-page] {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  visibility: visible;
 }

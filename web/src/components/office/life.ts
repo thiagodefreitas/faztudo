@@ -226,7 +226,7 @@ export function replayBounds(runs: readonly Run[], now: number): ReplayBounds | 
   let first = Infinity
   for (const run of runs) {
     const start = at(run.started_at)
-    if (start !== undefined && start >= startOfDay && start < first) first = start
+    if (start !== undefined && start >= startOfDay && start <= now && start < first) first = start
   }
   return first === Infinity ? undefined : { start: first, end: now }
 }
@@ -258,9 +258,15 @@ export function dayPhase(now: number): DayPhase {
   return "night"
 }
 
+export function desksNeedingAttention(desks: readonly DeskInfo[]): DeskInfo[] {
+  return desks.filter((desk) =>
+    desk.state === "waiting_approval" || (desk.state === "failed" && !desk.currentRun?.dismissed_at),
+  )
+}
+
 // The next desk that needs a person, after the one in focus, for the P shortcut.
 export function nextNeedsYou(desks: readonly DeskInfo[], currentId: ID | null): DeskInfo | undefined {
-  const waiting = desks.filter((desk) => desk.state === "waiting_approval" || desk.state === "failed")
+  const waiting = desksNeedingAttention(desks)
   if (waiting.length === 0) return undefined
   const index = currentId ? waiting.findIndex((desk) => desk.member.id === currentId) : -1
   return waiting[(index + 1) % waiting.length]

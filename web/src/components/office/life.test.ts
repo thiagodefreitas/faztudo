@@ -177,6 +177,8 @@ describe("dayPhase and nextNeedsYou", () => {
     expect(nextNeedsYou([a, b, c], "a")?.member.id).toBe("b")
     expect(nextNeedsYou([a, b, c], "b")?.member.id).toBe("a")
     expect(nextNeedsYou([c], null)).toBeUndefined()
+    const dismissed = { ...b, currentRun: run({ state: "failed", dismissed_at: iso(0) }) }
+    expect(nextNeedsYou([dismissed, a], "a")).toBe(a)
   })
 })
 

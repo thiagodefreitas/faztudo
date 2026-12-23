@@ -8,6 +8,7 @@ import type { DeskInfo } from "./state"
 export const ROOM_W = 1200
 export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
+export const STUDIO_WINDOW_H = 36
 export const DESK_W = 120
 export const DESK_H = 108
 export const DIRECTOR_SCALE = 1.2
@@ -152,6 +153,8 @@ interface ZoneBox extends PlacedZone {
 // Sizes a zone and places its desks relative to the zone origin (0, 0).
 function boxZone(spec: ZoneSpec, maxCols: number): ZoneBox {
   const pods = Math.ceil(spec.desks.length / POD_SIZE)
+  // Keep a little breathing room for a single desk without reserving a second bay.
+  const podWidth = spec.desks.length === 1 ? DESK_W + 2 * POD_PAD + DESK_GAP_X * 2 : POD_W
   const cols = Math.min(pods, maxCols)
   const rows = Math.ceil(pods / cols)
   const rowHeights: number[] = []
@@ -164,7 +167,7 @@ function boxZone(spec: ZoneSpec, maxCols: number): ZoneBox {
     }
     rowHeights.push(tallest)
   }
-  const width = cols * POD_W + (cols - 1) * POD_GAP + 2 * ZONE_PAD
+  const width = cols * podWidth + (cols - 1) * POD_GAP + 2 * ZONE_PAD
   const height =
     ZONE_HEAD + rowHeights.reduce((sum, h) => sum + h, 0) + (rows - 1) * POD_GAP + ZONE_PAD
   const placedPods: Rect[] = []
@@ -175,13 +178,13 @@ function boxZone(spec: ZoneSpec, maxCols: number): ZoneBox {
     for (let col = 0; col < inRow; col += 1) {
       const index = row * cols + col
       const members = spec.desks.slice(index * POD_SIZE, (index + 1) * POD_SIZE)
-      const pod = { x: ZONE_PAD + col * (POD_W + POD_GAP), y, w: POD_W, h: podHeight(members.length) }
+      const pod = { x: ZONE_PAD + col * (podWidth + POD_GAP), y, w: podWidth, h: podHeight(members.length) }
       placedPods.push(pod)
       members.forEach((desk, i) => {
         const podRow = Math.floor(i / POD_COLS)
         seats.push({
           desk,
-          x: pod.x + POD_PAD + (i % POD_COLS) * (DESK_W + DESK_GAP_X),
+          x: pod.x + POD_PAD + (spec.desks.length === 1 ? DESK_GAP_X : (i % POD_COLS) * (DESK_W + DESK_GAP_X)),
           y: pod.y + POD_PAD + podRow * (DESK_H + DESK_GAP_Y),
           scale: 1,
           facing: "down",
@@ -245,7 +248,8 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
 
   const zones: PlacedZone[] = []
   const seats: Seat[] = []
-  let y = WALL_H + 8
+  const studioWindow = options?.lounge && desks.some((desk) => !desk.isDirector)
+  let y = WALL_H + (studioWindow ? STUDIO_WINDOW_H : 0) + 8
   function placeBox(box: ZoneBox, x: number, top: number) {
     zones.push({ id: box.id, label: box.label, x, y: top, w: box.w, h: box.h,
       pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + top })) })
@@ -300,7 +304,8 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     const boxes: Rect[] = rug ? [...zones, rug] : [...zones]
     const minX = boxes.length > 0 ? Math.min(...boxes.map((box) => box.x)) : margin
     const maxX = boxes.length > 0 ? Math.max(...boxes.map((box) => box.x + box.w)) : roomWidth - margin
-    const span = Math.min(roomWidth - 2 * margin, maxX - minX)
+    const sideBySideWidth = rug ? rug.w + LOUNGE_GAP + LOUNGE_MIN_W : 0
+    const span = Math.min(roomWidth - 2 * margin, Math.max(maxX - minX, sideBySideWidth))
     // Beside the rug when there is room: the pair shares one row, so the room grows less and
     // the lounge stays clear of the corner controls. Otherwise it goes under the rug.
     const beside = rug !== null && span - rug.w - LOUNGE_GAP >= LOUNGE_MIN_W
@@ -397,7 +402,6 @@ export interface PlacedLaneStrip extends Rect {
 export interface WallFixtures {
   taskBoard: PlacedTaskBoard | null
   laneStrip: PlacedLaneStrip | null
-  windows: number[]
   shelves: number[]
 }
 
@@ -428,7 +432,7 @@ function overlapsRange(aStart: number, aEnd: number, bStart: number, bEnd: numbe
 }
 
 // Places the task board and lane meter strip along the back wall above the room
-// when they fit the available wall width, trimming non-essential windows/shelves
+// when they fit the available wall width, trimming decorative shelves
 // that would overlap.
 export function layoutWallFixtures(
   width: number,
@@ -436,7 +440,6 @@ export function layoutWallFixtures(
   bars: readonly LaneMeterBar[],
 ): WallFixtures {
   const compact = width < 640
-  const baseWindows = compact ? [64, 240] : [70, 210, 390, 740, 900]
   const baseShelves = compact ? [154] : [560, 1040]
 
   // Side insets stay small so a cropped room still fits a note and its lanes.
@@ -450,7 +453,7 @@ export function layoutWallFixtures(
   const minOneNote = boardWidthForNotes(1, labelWidth, noteWidth)
   const minOneBar = stripWidthForBars(1, labelWidth, barWidth)
   if (availW < Math.min(minOneNote, minOneBar)) {
-    return { taskBoard: null, laneStrip: null, windows: [], shelves: [] }
+    return { taskBoard: null, laneStrip: null, shelves: [] }
   }
 
   const maxNoteCap = compact ? 2 : 5
@@ -527,14 +530,11 @@ export function layoutWallFixtures(
   if (taskBoard) occupied.push([taskBoard.x, taskBoard.x + taskBoard.w])
   if (laneStrip) occupied.push([laneStrip.x, laneStrip.x + laneStrip.w])
 
-  const windows = baseWindows.filter(
-    (wx) => wx + 86 <= width - 16 && !occupied.some(([s, e]) => overlapsRange(wx, wx + 86, s, e)),
-  )
   const shelves = baseShelves.filter(
     (sx) => sx + 84 <= width - 16 && !occupied.some(([s, e]) => overlapsRange(sx, sx + 84, s, e)),
   )
 
-  return { taskBoard, laneStrip, windows, shelves }
+  return { taskBoard, laneStrip, shelves }
 }
 
 export interface RoomArea extends Rect {

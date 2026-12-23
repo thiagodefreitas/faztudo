@@ -102,8 +102,10 @@ to open its detail panel with its lane, quota health and current or last run,
 jump to a pending approval in its channel, or start a direct message.
 Personas and agent CLIs sit in separate pods, with the Director in front.
 
-The 3D view (the 3D toggle on the Office page) shows the same room with
-each agent as a character built from its avatar, acting out its state.
+The 2D floor uses original pixel art for the agents, furniture and view
+through the windows. The **3D** toggle opens the same office with modeled
+characters and lighting. A close 3D view cuts away the wall nearest the
+camera when it would block the agent.
 
 The room also lives on its own. An agent with nothing running, nothing
 waiting and nothing failed for five minutes leaves its desk for the lounge:
@@ -134,11 +136,18 @@ editing, reading, searching, running a command or thinking -- guessed from
 the last lines of its output. The room follows your local day: faint warm
 light at dawn and dusk, lit desk lamps at night.
 
-Both office pages share the same header controls. **Replay today** rebuilds
+Both office pages share the same header controls. Use **Find a desk** to
+search by name or @handle and open that agent's details. Press Enter when
+one desk matches. **Needs you**
+cycles through desks with a pending approval or a recent, undismissed
+failure. These controls and the activity feed frame the selected agent.
+The **Expand office** button gives the floor the full screen on supported
+browsers.
+**Replay today** rebuilds
 the whole office from the day's runs at 60x, 180x or 600x; approvals are not
 replayed. **My day** lists, per agent, the runs, time working, time waiting
 on you and failures. The **?** button lists the shortcuts: P jumps to the
-next desk that needs you, F fits the room, R starts the replay, Esc clears
+next desk that needs you, F fits the room, R toggles replay, Esc clears
 the selection. The desk panel has a steer box: type a line and it is posted
 in the run's channel and thread, mentioning that agent. Under the office, an
 activity feed lists the latest happenings; click one to open that desk. It

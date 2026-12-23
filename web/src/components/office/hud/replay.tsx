@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { replayBounds, replayDensity } from "../life"
+import { replayBounds, replayDensity, type ReplayBounds } from "../life"
 import type { Run } from "../../../types"
 
 export type ReplaySpeed = 60 | 180 | 600
@@ -9,31 +9,34 @@ function clockTime(t: number): string {
 }
 
 export function useReplay(runs: readonly Run[], now: number) {
-  const day = new Date(now)
-  day.setHours(0, 0, 0, 0)
-  const dayStart = day.getTime()
-  // Keep the replay's starting bounds fixed through clock ticks.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const bounds = useMemo(() => replayBounds(runs, now), [runs, dayStart])
-  const endRef = useRef(now)
-  useEffect(() => { endRef.current = now }, [now])
+  const [snapshot, setSnapshot] = useState<ReplayBounds>()
+  const bounds = useMemo(() => snapshot ?? replayBounds(runs, now), [snapshot, runs, now])
   const previousRef = useRef(now)
-  const [active, setActive] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState<ReplaySpeed>(180)
   const [t, setT] = useState(now)
-  const hasBounds = Boolean(bounds)
-  const isPlaying = playing && hasBounds && t < now
+  const active = snapshot !== undefined
+  const end = snapshot?.end ?? now
+  const isPlaying = playing && Boolean(bounds) && t < end
 
   const start = () => {
     if (!bounds) return
     setT(bounds.start)
-    setActive(true)
+    setSnapshot(bounds)
     setPlaying(true)
   }
   const backToLive = () => {
-    setActive(false)
+    setSnapshot(undefined)
     setPlaying(false)
+  }
+  const togglePlayback = () => {
+    if (!snapshot || snapshot.start === end) return
+    if (t >= end) {
+      setT(snapshot.start)
+      setPlaying(true)
+    } else {
+      setPlaying(!isPlaying)
+    }
   }
 
   useEffect(() => {
@@ -43,19 +46,19 @@ export function useReplay(runs: readonly Run[], now: number) {
       const current = Date.now()
       const elapsed = current - previousRef.current
       previousRef.current = current
-      setT((value) => Math.min(endRef.current, value + elapsed * speed))
+      setT((value) => Math.min(end, value + elapsed * speed))
     }, 250)
     return () => clearInterval(timer)
-  }, [active, isPlaying, speed])
+  }, [active, end, isPlaying, speed])
 
-  return { active, t, playing: isPlaying, speed, bounds, end: now, start, backToLive, setT, setPlaying, setSpeed }
+  return { active, t, playing: isPlaying, speed, bounds, end, start, backToLive, togglePlayback, setT, setPlaying, setSpeed }
 }
 
 export type ReplayController = ReturnType<typeof useReplay>
 
 export function Replay({ runs, replay }: { runs: readonly Run[]; replay: ReplayController }) {
-  const { active, t, playing, speed, bounds, start, backToLive, setT, setPlaying, setSpeed } = replay
-  const density = useMemo(() => bounds ? replayDensity(runs, bounds) : [], [runs, bounds])
+  const { active, t, playing, speed, bounds, end, start, backToLive, togglePlayback, setT, setPlaying, setSpeed } = replay
+  const density = useMemo(() => bounds ? replayDensity(runs, { start: bounds.start, end }) : [], [runs, bounds, end])
   const max = Math.max(1, ...density)
   return (
     <section aria-label="Office replay" data-testid="office-replay" className="rounded-lg border border-line bg-surface p-2 text-[12px]">
@@ -74,8 +77,8 @@ export function Replay({ runs, replay }: { runs: readonly Run[]; replay: ReplayC
             <span data-testid="office-replay-badge" className="rounded bg-accent-soft px-2 py-1 font-medium text-accent">
               Replay {clockTime(t)}
             </span>
-            <button type="button" onClick={() => setPlaying(!playing)} className="min-h-9 rounded px-2 hover:bg-sidebar focus-visible:outline-2 focus-visible:outline-accent">
-              {playing ? "Pause" : "Play"}
+            <button type="button" onClick={togglePlayback} disabled={bounds?.start === end} className="min-h-9 rounded px-2 hover:bg-sidebar disabled:text-muted focus-visible:outline-2 focus-visible:outline-accent">
+              {playing ? "Pause" : t >= end && bounds?.start !== end ? "Play again" : "Play"}
             </button>
             <label>
               Speed
@@ -94,8 +97,8 @@ export function Replay({ runs, replay }: { runs: readonly Run[]; replay: ReplayC
                 aria-label="Replay time"
                 aria-valuetext={clockTime(t)}
                 min={bounds.start}
-                max={Math.max(bounds.end, replay.end)}
-                value={Math.min(Math.max(bounds.end, replay.end), t)}
+                max={end}
+                value={t}
                 onChange={(event) => { setPlaying(false); setT(Number(event.target.value)) }}
                 className="mt-2 w-full accent-accent"
                 data-testid="office-replay-scrubber"

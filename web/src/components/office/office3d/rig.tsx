@@ -247,8 +247,8 @@ export function CharacterHead({
 }) {
   const { headSilhouette, mainColor, fgColor } = identity
   const { shell, eyes } = useMemo(() => ({
-    shell: stdMat(`#${new Color(mainColor).lerp(new Color("#d9e7f8"), 0.26).getHexString()}`, 0.48),
-    eyes: basicMat(`#${new Color("#e9f8ff").lerp(new Color(mainColor), 0.17).getHexString()}`),
+    shell: stdMat(`#${new Color(mainColor).lerp(new Color("#e5f0ec"), 0.34).getHexString()}`, 0.36),
+    eyes: basicMat(`#${new Color("#e6f9e3").lerp(new Color(mainColor), 0.12).getHexString()}`),
   }), [mainColor])
   if (headSilhouette === "human") {
     const ink = basicMat(fgColor)
@@ -297,7 +297,7 @@ export function CharacterHead({
       )}
       <mesh
         geometry={GEO.glass}
-        material={stdMat("#23354c", 0.32)}
+        material={stdMat("#182f3f", 0.2)}
         position={[0, 0.006, 0.124]}
         scale={orb ? [0.074, 0.073, 0.025] : [0.119, 0.06, 0.025]}
       />

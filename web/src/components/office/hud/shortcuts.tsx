@@ -16,7 +16,7 @@ export interface OfficeShortcutOptions {
 export function handleOfficeShortcut(event: KeyboardEvent, options: OfficeShortcutOptions): boolean {
   const target = event.target
   if (
-    event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+    event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
     document.querySelector("[role='dialog']") ||
     (target instanceof HTMLElement && (
       target.isContentEditable ||
@@ -56,8 +56,8 @@ export function useOfficeShortcuts(options: OfficeShortcutOptions) {
   useEffect(() => { latest.current = options }, [options])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { handleOfficeShortcut(event, latest.current) }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
   }, [])
 }
 

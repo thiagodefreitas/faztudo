@@ -254,7 +254,7 @@ export function CommandPalette() {
         setOpen((value) => !value)
         return
       }
-      if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target)) {
+      if (event.key === "?" && !event.defaultPrevented && !document.querySelector('[role="dialog"]') && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target)) {
         event.preventDefault()
         setShortcuts(true)
       }
@@ -656,6 +656,9 @@ function shortcutSections(mod: string): { title: string; items: Shortcut[] }[] {
         { keys: [["+"], ["-"]], what: "Zoom in or out" },
         { keys: [["0"]], what: "Fit the whole room" },
         { keys: [["Up"], ["Down"], ["Left"], ["Right"]], what: "Pan once zoomed" },
+        { keys: [["P"]], what: "Next desk that needs you" },
+        { keys: [["F"]], what: "Fit the whole room" },
+        { keys: [["R"]], what: "Replay today or return to live" },
         { keys: [["Esc"]], what: "Close the desk card" },
       ],
     },

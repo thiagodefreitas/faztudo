@@ -7,6 +7,7 @@ import { qk } from "../../../state/keys"
 import type { Approval, Channel, Member, Run } from "../../../types"
 import type { DeskInfo } from "../state"
 import { ActivityFeed } from "./activity-feed"
+import { OfficeHudControls, useOfficeHud } from "./frame"
 import { feedEvents, myDayRows } from "./model"
 import { MyDay } from "./my-day"
 import { Replay, useReplay } from "./replay"
@@ -66,6 +67,34 @@ describe("office HUD data", () => {
 })
 
 describe("office HUD components", () => {
+  it("finds desks by handle and cycles attention from the current selection", () => {
+    const qc = client()
+    qc.setQueryData(qk.approvals, [])
+    const onSelect = vi.fn()
+    const desks = [desk(coder, "waiting_approval"), desk(architect, "failed")]
+    function Harness() {
+      const hud = useOfficeHud({ desks, runs: [], members: [coder, architect], lanes: [], now: NOW, theme: "light", onSelect })
+      return <OfficeHudControls hud={hud} />
+    }
+
+    render(<Harness />, { wrapper: provider(qc) })
+    fireEvent.click(screen.getByRole("button", { name: "Find a desk" }))
+    const search = screen.getByRole("searchbox", { name: "Search desks" })
+    fireEvent.change(search, { target: { value: "unknown" } })
+    expect(screen.getByRole("status")).toHaveTextContent("No desks match your search.")
+    fireEvent.change(search, { target: { value: " @CODER " } })
+    expect(screen.queryByRole("button", { name: /Architect/ })).toBeNull()
+    expect(screen.getByRole("button", { name: /Coder.*waiting/i })).toBeVisible()
+    fireEvent.keyDown(search, { key: "Enter" })
+    expect(onSelect).toHaveBeenLastCalledWith("coder")
+    fireEvent.click(screen.getByRole("button", { name: "Needs you (2)" }))
+    expect(onSelect).toHaveBeenLastCalledWith("architect")
+    fireEvent.keyDown(window, { key: "p" })
+    expect(onSelect).toHaveBeenLastCalledWith("coder")
+    fireEvent.click(screen.getByRole("button", { name: "Find a desk" }))
+    expect(screen.getByRole("searchbox")).toHaveValue("")
+  })
+
   it("renders feed events, selects an agent and persists collapse", () => {
     const qc = client()
     qc.setQueryData(qk.runs, [run])
@@ -90,6 +119,9 @@ describe("office HUD components", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Replay speed" }), { target: { value: "600" } })
     fireEvent.change(screen.getByRole("slider", { name: "Replay time" }), { target: { value: String(NOW) } })
     expect(screen.getByTestId("office-replay-density").children.length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole("button", { name: "Play again" }))
+    expect(screen.getByRole("slider", { name: "Replay time" })).toHaveValue(String(NOW - 10 * 60_000))
+    expect(screen.getByRole("button", { name: "Pause" })).toBeVisible()
     fireEvent.click(screen.getByRole("button", { name: "Back to live" }))
     expect(screen.getByRole("button", { name: "Replay today" })).toBeInTheDocument()
   })
@@ -115,6 +147,17 @@ describe("office HUD components", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("keeps the replay endpoint fixed while new live time passes", () => {
+    const replayRuns = [{ ...run, started_at: iso(-1) }]
+    function Harness({ now }: { now: number }) {
+      return <Replay runs={replayRuns} replay={useReplay(replayRuns, now)} />
+    }
+    const view = render(<Harness now={NOW} />)
+    fireEvent.click(screen.getByRole("button", { name: "Replay today" }))
+    view.rerender(<Harness now={NOW + 1000} />)
+    expect(screen.getByRole("slider", { name: "Replay time" })).toHaveAttribute("max", String(NOW))
   })
 
   it("plays replay when reduced motion is requested", () => {

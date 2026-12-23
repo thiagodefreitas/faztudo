@@ -1,17 +1,69 @@
-import { useId } from "react"
 import type { HeadSilhouette } from "./avatar"
 
 type Expression = "friendly" | "focused" | "resting"
 
-const SHELL: Record<Exclude<HeadSilhouette, "human">, string> = {
-  round_one_antenna: "M-11 0C-11-7-7-10 0-10S11-7 11 0 7 9 0 9-11 6-11 0Z",
-  square_visor: "M-11-3Q-11-9-5-9H5Q11-9 11-3V4Q11 9 5 9H-5Q-11 9-11 4Z",
-  round_pointed_ears: "M-11 0Q-11-7-6-8Q0-10 6-8Q11-7 11 0Q11 9 0 9Q-11 9-11 0Z",
-  one_big_eye: "M-10.5 0A10.5 10 0 1 1 10.5 0A10.5 10 0 1 1-10.5 0Z",
-  square_side_bolts: "M-10-4Q-10-8-6-9H6Q10-8 10-4V5Q10 9 6 9H-6Q-10 9-10 5Z",
-  wide_two_antennae: "M-12 0Q-12-8-4-8H4Q12-8 12 0Q12 8 4 8H-4Q-12 8-12 0Z",
-  neutral: "M-10 0Q-10-9 0-9Q10-9 10 0Q10 9 0 9Q-10 9-10 0Z",
+// Original pixel masks. The shell shades are assigned at render time so each
+// agent keeps its lane color in every pose, including when its expression changes.
+const ROBOT = [
+  "....OOOOOOO....",
+  "..OOHHHHHHHOO..",
+  ".OHHLLLLLLLMMO.",
+  ".OLLLLLLLLLMMO.",
+  "OTLLDDDDDDDMMSO",
+  "OTLDDVVVVVDDMSO",
+  "OTLDVVVVVVVDMSO",
+  "OSLDVVVVVVVDMSO",
+  ".OLDDVVVVVDDMO.",
+  ".OLMDDDDDDDMMO.",
+  "..OMMLLLMMMO...",
+  "...OOOOOOOO....",
+]
+const ROUND = [
+  ".....OOOOO.....",
+  "...OOHHHHHOO...",
+  "..OHLLLLLLLMO..",
+  ".OHLLLLLLLLMMO.",
+  ".OLDDDDDDDDMMO.",
+  "OTDDVVVVVVDDMSO",
+  "OTDVVVVVVVVDMSO",
+  ".ODVVVVVVVVDMO.",
+  ".OLDDVVVVDDMMO.",
+  "..OLMDDDDMMMO..",
+  "...OMLLLLMMO...",
+  "....OOOOOOO....",
+]
+const HUMAN = [
+  "....OOOOOOO....",
+  "..OOHHHHHHHOO..",
+  ".OHHHLLLLHMMMO.",
+  ".OHLLLLLHHHMMO.",
+  ".OLLLLHHHHHMMO.",
+  "OTLLHHFFFFFFMSO",
+  "OTLFFFFFFFFFMSO",
+  ".OFFFFFFFFFFSO.",
+  ".OFFWFFFFFFWSO.",
+  "..OFFFFJFFFMO..",
+  "...OMFFFFMO....",
+  "....OOOOOO.....",
+]
+
+function makeSprite(rows: readonly string[]) {
+  const paths = new Map<string, string>()
+  rows.forEach((row, y) => {
+    for (const match of row.matchAll(/([A-Z])\1*/g)) {
+      const [run, color] = match
+      if (!color || match.index === undefined) continue
+      paths.set(color, (paths.get(color) ?? "") + `M${match.index} ${y}h${run.length}v1h-${run.length}Z`)
+    }
+  })
+  return [...paths]
 }
+
+const ROBOT_SPRITE = makeSprite(ROBOT)
+const ROUND_SPRITE = makeSprite(ROUND)
+const HUMAN_SPRITE = makeSprite(HUMAN)
+const ROUND_HEADS: readonly HeadSilhouette[] = ["round_one_antenna", "round_pointed_ears", "one_big_eye"]
+const EYE_LIGHT = "#d4f7d9"
 
 export function CharacterHead2D({ silhouette, accent, soft, expression }: {
   silhouette: HeadSilhouette
@@ -19,82 +71,47 @@ export function CharacterHead2D({ silhouette, accent, soft, expression }: {
   soft: string
   expression: Expression
 }) {
-  const shellId = useId()
-  if (silhouette === "human") {
-    return (
-      <g aria-hidden="true">
-        <path d="M-10-1C-11-7-7-11-1-11 6-12 11-7 10 0Z" fill="#304354" />
-        <circle cx="-8.8" cy="1" r="2" fill="#e3a980" />
-        <circle cx="8.8" cy="1" r="2" fill="#e3a980" />
-        <path d="M-8-0.8Q-4-2-2-6Q0-2 8-2V2Q7 9 0 9Q-7 9-8 2Z" fill="#f1c29f" />
-        <path d="M-4 0H-2M2 0H4" stroke="#754b40" strokeWidth="0.9" strokeLinecap="round" />
-        <ellipse cx="-3" cy="1.9" rx="0.9" ry="1.15" fill="#293344" />
-        <ellipse cx="3" cy="1.9" rx="0.9" ry="1.15" fill="#293344" />
-        <path d="M-2.2 5Q0 6.7 2.2 5" fill="none" stroke="#975749" strokeWidth="0.9" strokeLinecap="round" />
-      </g>
-    )
-  }
-
+  const human = silhouette === "human"
+  const sprite = human ? HUMAN_SPRITE : ROUND_HEADS.includes(silhouette) ? ROUND_SPRITE : ROBOT_SPRITE
+  const colors: Record<string, string> = human
+    ? { O: "#292737", H: "#545064", L: "#393449", M: "#8e5446", T: "#da885d", S: "#a76556", F: "#f0b887", W: "#e49172", J: "#a94e53" }
+    : {
+        O: "#233440", H: soft,
+        L: `color-mix(in srgb, ${accent} 46%, #f7e3b2)`,
+        M: `color-mix(in srgb, ${accent} 77%, #314759)`,
+        T: "#a9e3ce", S: "#475c72", D: "#243847", V: "#162d37",
+      }
   const resting = expression === "resting"
-  const focus = expression === "focused"
-  const edge = `color-mix(in srgb, ${accent} 52%, #455169)`
-  const warm = `color-mix(in srgb, ${accent} 14%, #fff8f0)`
-  const face = `url(#${shellId})`
+  const focused = expression === "focused"
+  const scaleX = silhouette === "wide_two_antennae" ? 1.82 : 1.66
   return (
-    <g aria-hidden="true">
-      <defs>
-        <linearGradient id={shellId} x1="0" x2="0.65" y1="0" y2="1">
-          <stop stopColor={`color-mix(in srgb, ${accent} 28%, #f5f8ff)`} />
-          <stop offset="1" stopColor={`color-mix(in srgb, ${accent} 68%, #778ba6)`} />
-        </linearGradient>
-      </defs>
+    <g transform={`translate(${-7.5 * scaleX} -10) scale(${scaleX} 1.66)`} shapeRendering="crispEdges" aria-hidden="true">
       {silhouette === "round_one_antenna" && (
-        <g transform="rotate(-10 -2 -8)">
-          <path d="M-2-8V-12.5" stroke={edge} strokeWidth="1.65" strokeLinecap="round" />
-          <circle cx="-2" cy="-13" r="2" fill="#ffce73" stroke={edge} strokeWidth="0.7" />
-        </g>
-      )}
-      {silhouette === "round_pointed_ears" && (
-        <path d="M-10-3-9-12Q-8-13-3-8M10-3 9-12Q8-13 3-8" fill={face} stroke={edge} strokeWidth="1.1" strokeLinejoin="round" />
+        <path d="M7 0V-2H8V-3H10V-1H8V0Z" fill="#edb46f" />
       )}
       {silhouette === "wide_two_antennae" && (
-        <path d="M-6-6-9-10M6-6 9-10" fill="none" stroke={edge} strokeWidth="2.5" strokeLinecap="round" />
+        <path d="M3 2V0H2V-2H4V0H5V2ZM11 2V0H12V-2H14V0H13V2Z" fill="#77caba" />
+      )}
+      {silhouette === "round_pointed_ears" && (
+        <path d="M1 4V0H2V1H3V2H4V3ZM11 3V2H12V1H13V0H14V4Z" fill={colors.M} />
       )}
       {silhouette === "square_side_bolts" && (
-        <path d="M-10 0H-12M10 0H12" fill="none" stroke={edge} strokeWidth="4.6" strokeLinecap="round" />
+        <path d="M-1 5H1V8H-1ZM14 5H16V8H14Z" fill="#8ca7b2" />
       )}
-      <path d={SHELL[silhouette]} fill={face} stroke={edge} strokeWidth="0.8" />
-      <path d="M-6.5-6.4Q-3-8.1 2-7.5" fill="none" stroke="white" strokeOpacity="0.74" strokeWidth="1.1" strokeLinecap="round" />
-      {silhouette === "one_big_eye" ? (
-        <>
-          <circle cy="-0.5" r="6.25" fill="#53536f" />
-          <circle cy="-0.4" r="4.9" fill={warm} />
-          {resting ? <path d="M-2.3-0.3Q0 1 2.3-0.3" fill="none" stroke="#33374f" strokeWidth="1.1" strokeLinecap="round" /> : (
-            <>
-              <circle cx="0.35" cy="-0.35" r="2.6" fill="#343b55" />
-              <circle cx="-0.45" cy="-1.25" r="0.8" fill="#fff" />
-            </>
-          )}
-          <path d="M-2.1 6.1Q0 7.7 2.1 6.1" fill="none" stroke={edge} strokeWidth="0.9" strokeLinecap="round" />
-        </>
+      {sprite.map(([color, path]) => <path key={color} d={path} fill={colors[color]} />)}
+      {human ? (
+        <path d={resting ? "M5 7h2v1H5ZM9 7h2v1H9Z" : "M6 7h1v2H6ZM9 7h1v2H9Z"} fill="#473746" />
+      ) : silhouette === "one_big_eye" ? (
+        <path d={resting ? "M5 7h5v1H5Z" : "M6 5h3v1h1v2H9v1H6V8H5V6h1ZM7 6v2h1V6Z"} fill={EYE_LIGHT} fillRule="evenodd" />
       ) : (
         <>
-          <path d="M-8 0Q-8-4.9-2.9-4.9H2.9Q8-4.9 8 0Q8 5.6 0 5.6Q-8 5.6-8 0Z" fill={warm} stroke={edge} strokeWidth="0.65" />
-          {resting ? (
-            <path d="M-5-0.4Q-3.1 1.2-1.4-0.4M1.4-0.4Q3.1 1.2 5-0.4" fill="none" stroke="#313c53" strokeWidth="1.15" strokeLinecap="round" />
-          ) : (
-            <>
-              <ellipse cx="-3" cy="-0.45" rx="1.45" ry={focus ? 1.5 : 2} fill="#313c53" />
-              <ellipse cx="3" cy="-0.45" rx="1.45" ry={focus ? 1.5 : 2} fill="#313c53" />
-              <circle cx="-3.4" cy="-1.15" r="0.44" fill="white" />
-              <circle cx="2.6" cy="-1.15" r="0.44" fill="white" />
-              {!focus && <path d="M-6.1 2.15H-5M5 2.15H6.1" stroke="#db8178" strokeWidth="1" strokeLinecap="round" />}
-            </>
-          )}
-          <path d={focus || resting ? "M-1.45 2.7H1.45" : "M-1.8 2.2Q0 3.8 1.8 2.2"} fill="none" stroke="#624d56" strokeWidth="0.8" strokeLinecap="round" />
+          <path
+            d={resting ? "M4 7h2v1H4ZM9 7h2v1H9Z" : focused ? "M4 6h2v2H4ZM9 6h2v2H9Z" : "M4 5h2v3H4ZM9 5h2v3H9Z"}
+            fill={EYE_LIGHT}
+          />
+          <path d="M7 8h1v1H7Z" fill="#669f95" />
         </>
       )}
-      <path d="M-4.2 7.2H3.5" stroke={soft} strokeOpacity="0.56" strokeWidth="0.75" strokeLinecap="round" />
     </g>
   )
 }

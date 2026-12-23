@@ -24,7 +24,7 @@ import {
   WAIT_BUBBLE_FADE_OUT_MS,
   waitVisual,
 } from "./life"
-import { basicMat, CONTACT_SHADOW_MAT, GEO } from "./materials"
+import { basicMat, CONTACT_SHADOW_MAT, GEO, LAMP_POOL_MAT, WALNUT_DETAIL } from "./materials"
 import { RainCloud3D } from "./moments"
 import { lifeSeconds, sceneNowAt, smoothstep } from "./motion"
 import {
@@ -57,8 +57,8 @@ export function useCompactCanvas(): boolean {
 }
 
 // Instanced static geometry for all desks: desk, monitor, chair, the hue lip on the
-// desk front and a baked contact shadow under each desk and chair. Ten draw calls
-// for the whole floor whatever the number of desks.
+// desk front and a baked contact shadow under each desk and chair. The number
+// of draw calls stays fixed as the office grows.
 export function InstancedDeskFurniture({
   seats,
   roomWidth,
@@ -76,6 +76,7 @@ export function InstancedDeskFurniture({
 }) {
   const count = seats.length
   const deskBaseRef = useRef<InstancedMesh>(null)
+  const legRef = useRef<InstancedMesh>(null)
   const deskTopRef = useRef<InstancedMesh>(null)
   const standRef = useRef<InstancedMesh>(null)
   const bezelRef = useRef<InstancedMesh>(null)
@@ -85,6 +86,8 @@ export function InstancedDeskFurniture({
   const lipRef = useRef<InstancedMesh>(null)
   const shadowRef = useRef<InstancedMesh>(null)
   const lampRef = useRef<InstancedMesh>(null)
+  const lampPoolRef = useRef<InstancedMesh>(null)
+  const keyboardRef = useRef<InstancedMesh>(null)
 
   const dummy = useMemo(() => new Object3D(), [])
   const colors = useMemo(
@@ -128,10 +131,13 @@ export function InstancedDeskFurniture({
       const deskZ = z + deskOffsetZ
       const chairZ = z + chairOffsetZ
       const director = seat.desk.isDirector
-      // The body is a panel under the far side of the top: the sitter's knees fit under the near side.
-      const bodyD = g.bodyD * scale
-      const bodyZ = deskZ + (deskD / 2 - bodyD / 2 - 0.03 * scale) * zSign
-      put(deskBaseRef.current, i, [x, underY / 2, bodyZ], [deskW * 0.92, underY, bodyD], colors.body)
+      // The drawer runs along the far edge. Four slender legs keep the underside open.
+      const drawerHeight = underY * 0.26
+      put(deskBaseRef.current, i, [x, underY - drawerHeight / 2, deskZ + deskD * 0.22 * zSign], [deskW * 0.8, drawerHeight, deskD * 0.46], colors.body)
+      const legCorners = [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const
+      legCorners.forEach(([side, depth], corner) => {
+        put(legRef.current, i * 4 + corner, [x + side * deskW * 0.41, underY / 2, deskZ + depth * deskD * 0.35], [0.07 * scale, underY, 0.075 * scale])
+      })
       put(deskTopRef.current, i, [x, topY - topH / 2, deskZ], [deskW, topH, deskD], director ? colors.director : colors.top)
       const monitorBottom = topY + g.monitorBottom * scale
       put(standRef.current, i, [x, topY + (g.monitorBottom * scale) / 2, deskZ], [0.14 * scale, g.monitorBottom * scale + 0.01, 0.1 * scale])
@@ -141,6 +147,7 @@ export function InstancedDeskFurniture({
         [x, monitorBottom + (g.monitorH * scale) / 2, deskZ],
         [g.monitorW * scale, g.monitorH * scale, g.monitorT * scale],
       )
+      put(keyboardRef.current, i, [x, topY + 0.014 * scale, deskZ - 0.24 * scale * zSign], [0.43 * scale, 0.028 * scale, 0.12 * scale])
       const seatTop = (g.seatY - g.seatH / 2) * scale
       put(chairStemRef.current, i, [x, seatTop / 2, chairZ], [0.18 * scale, seatTop, 0.18 * scale], colors.line)
       put(chairSeatRef.current, i, [x, g.seatY * scale, chairZ], [g.seatW * scale, g.seatH * scale, g.seatD * scale], colors.chair)
@@ -156,21 +163,24 @@ export function InstancedDeskFurniture({
         lipRef.current,
         i,
         [x, topY + 0.02, deskZ + 0.38 * scale * zSign],
-        [deskW * 0.86, 0.03, 0.05],
+        [deskW * 0.32, 0.02, 0.035],
         scratch.set(deriveCharacterIdentity(seat.desk, theme).mainColor),
       )
       // Two flat discs: a wide one under the desk and a round one under the chair.
-      put(shadowRef.current, i * 2, [x, 0.004, deskZ], [deskW * 1.12, deskD * 1.4, 1], undefined, -Math.PI / 2)
-      put(shadowRef.current, i * 2 + 1, [x, 0.005, chairZ], [0.78 * scale, 0.78 * scale, 1], undefined, -Math.PI / 2)
+      put(shadowRef.current, i * 2, [x, 0.013, deskZ], [deskW * 1.7, deskD * 2.45, 1], undefined, -Math.PI / 2)
+      put(shadowRef.current, i * 2 + 1, [x, 0.014, chairZ], [1.01 * scale, 1.01 * scale, 1], undefined, -Math.PI / 2)
+      const lampX = x + 0.56 * scale
+      const lampZ = deskZ - 0.23 * scale * zSign
       put(
         lampRef.current,
         i,
-        [x + 0.58 * scale, topY + 0.1 * scale, deskZ - 0.28 * scale * zSign],
-        [0.07 * scale, 0.18 * scale, 0.07 * scale],
+        [lampX, topY + 0.14 * scale, lampZ],
+        [0.22 * scale, 0.28 * scale, 0.22 * scale],
       )
+      put(lampPoolRef.current, i, [lampX - 0.07 * scale, topY + 0.004, lampZ], [0.73 * scale, 0.49 * scale, 1], undefined, -Math.PI / 2)
     })
 
-    for (const ref of [deskBaseRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lipRef, shadowRef, lampRef]) {
+    for (const ref of [deskBaseRef, legRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lipRef, shadowRef, lampRef, lampPoolRef, keyboardRef]) {
       if (ref.current) {
         ref.current.instanceMatrix.needsUpdate = true
         if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
@@ -184,42 +194,41 @@ export function InstancedDeskFurniture({
   return (
     <group>
       <instancedMesh ref={shadowRef} args={[GEO.disc, CONTACT_SHADOW_MAT, count * 2]} renderOrder={-1} />
-      <instancedMesh ref={deskBaseRef} args={[GEO.unitBox, undefined, count]}>
-        <meshStandardMaterial color="#ffffff" roughness={0.84} />
+      <instancedMesh ref={deskBaseRef} args={[GEO.furnitureBox, undefined, count]} castShadow receiveShadow>
+        <meshStandardMaterial color="#ffffff" map={WALNUT_DETAIL} roughness={0.78} />
       </instancedMesh>
-      <instancedMesh ref={deskTopRef} args={[GEO.unitBox, undefined, count]}>
-        <meshStandardMaterial color="#ffffff" roughness={0.72} />
+      <instancedMesh ref={legRef} args={[GEO.unitBox, undefined, count * 4]} castShadow>
+        <meshStandardMaterial color="#335051" roughness={0.44} metalness={0.22} />
+      </instancedMesh>
+      <instancedMesh ref={deskTopRef} args={[GEO.furnitureBox, undefined, count]} castShadow receiveShadow>
+        <meshStandardMaterial color="#ffffff" map={WALNUT_DETAIL} bumpMap={WALNUT_DETAIL} bumpScale={0.008} roughness={0.57} />
       </instancedMesh>
       <instancedMesh ref={standRef} args={[GEO.unitBox, undefined, count]}>
         <meshStandardMaterial color={palette.deskBody} roughness={0.75} />
       </instancedMesh>
-      <instancedMesh ref={bezelRef} args={[GEO.unitBox, undefined, count]}>
-        <meshStandardMaterial color={palette.deskBody} roughness={0.62} />
+      <instancedMesh ref={bezelRef} args={[GEO.furnitureBox, undefined, count]} castShadow>
+        <meshStandardMaterial color="#35454d" roughness={0.44} />
+      </instancedMesh>
+      <instancedMesh ref={keyboardRef} args={[GEO.keyboard, undefined, count]}>
+        <meshStandardMaterial vertexColors roughness={0.56} />
       </instancedMesh>
       <instancedMesh ref={chairStemRef} args={[undefined, undefined, count]}>
         <cylinderGeometry args={[0.45, 0.7, 1, 8]} />
         <meshStandardMaterial color="#ffffff" roughness={0.7} />
       </instancedMesh>
-      <instancedMesh ref={chairSeatRef} args={[GEO.unitBox, undefined, count]}>
+      <instancedMesh ref={chairSeatRef} args={[GEO.furnitureBox, undefined, count]}>
         <meshStandardMaterial color="#ffffff" roughness={0.78} />
       </instancedMesh>
-      <instancedMesh ref={chairBackRef} args={[GEO.unitBox, undefined, count]}>
+      <instancedMesh ref={chairBackRef} args={[GEO.furnitureBox, undefined, count]} castShadow>
         <meshStandardMaterial color="#ffffff" roughness={0.78} />
       </instancedMesh>
       <instancedMesh ref={lipRef} args={[GEO.unitBox, undefined, count]}>
         <meshBasicMaterial color="#ffffff" />
       </instancedMesh>
-      {lampsOn && (
-        <instancedMesh ref={lampRef} args={[undefined, undefined, count]}>
-          <cylinderGeometry args={[0.55, 0.7, 1, 8]} />
-          <meshStandardMaterial
-            color={palette.warn}
-            emissive={palette.warn}
-            emissiveIntensity={1.15}
-            roughness={0.4}
-          />
-        </instancedMesh>
-      )}
+      <instancedMesh ref={lampRef} args={[GEO.deskLamp, undefined, count]}>
+        <meshStandardMaterial color="#ba8b57" emissive="#ffc276" emissiveIntensity={lampsOn ? 0.56 : 0} roughness={0.42} metalness={0.22} />
+      </instancedMesh>
+      {lampsOn && <instancedMesh ref={lampPoolRef} args={[GEO.disc, LAMP_POOL_MAT, count]} />}
     </group>
   )
 }

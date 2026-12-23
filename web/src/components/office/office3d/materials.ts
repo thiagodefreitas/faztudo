@@ -5,10 +5,13 @@
 
 import {
   BoxGeometry,
+  AdditiveBlending,
   CapsuleGeometry,
   CircleGeometry,
+  Color,
   ConeGeometry,
   CylinderGeometry,
+  Float32BufferAttribute,
   type Material,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -17,6 +20,7 @@ import {
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import { RIG } from "./motion"
+import { studioFalloffTexture, studioWalnutTexture } from "./studio-textures"
 
 const standard = new Map<string, MeshStandardMaterial>()
 const basic = new Map<string, MeshBasicMaterial>()
@@ -41,13 +45,25 @@ export function basicMat(color: string, opacity = 1): MeshBasicMaterial {
   return mat
 }
 
-// Soft dark disc laid on the floor under a desk or a figure: a baked contact shadow
-// in place of a real-time shadow map.
+const FALLOFF = studioFalloffTexture()
+export const WALNUT_DETAIL = studioWalnutTexture()
+
 export const CONTACT_SHADOW_MAT: Material = new MeshBasicMaterial({
-  color: "#0b1418",
+  color: "#1d1b32",
+  map: FALLOFF,
   transparent: true,
-  opacity: 0.16,
+  opacity: 0.46,
   depthWrite: false,
+})
+
+export const LAMP_POOL_MAT: Material = new MeshBasicMaterial({
+  color: "#ffc276",
+  map: FALLOFF,
+  transparent: true,
+  opacity: 0.28,
+  blending: AdditiveBlending,
+  depthWrite: false,
+  toneMapped: false,
 })
 
 // The two eye LEDs move as one and share a single draw call per face.
@@ -55,9 +71,44 @@ const led = new CapsuleGeometry(0.013, 0.024, 2, 6)
 const leftLed = led.clone().translate(-0.049, 0, 0)
 const rightLed = led.clone().translate(0.049, 0, 0)
 const eyePair = mergeGeometries([leftLed, rightLed])
+const lampBase = new CylinderGeometry(0.35, 0.42, 0.12, 12).translate(0, -0.44, 0)
+const lampStem = new CylinderGeometry(0.11, 0.11, 0.66, 10).translate(0, -0.06, 0)
+const lampShade = new CylinderGeometry(0.25, 0.5, 0.31, 16).translate(0, 0.33, 0)
+const deskLamp = mergeGeometries([lampBase, lampStem, lampShade])
+lampBase.dispose()
+lampStem.dispose()
+lampShade.dispose()
+
+function keyboardGeometry() {
+  const housing = new BoxGeometry(1, 0.56, 1).translate(0, -0.22, 0)
+  const parts = [housing]
+  const color = new Color()
+  function paint(geometry: BoxGeometry, hex: string) {
+    color.set(hex)
+    const vertexColors = Float32Array.from(
+      { length: geometry.attributes.position.count * 3 },
+      (_, index) => [color.r, color.g, color.b][index % 3] ?? 0,
+    )
+    geometry.setAttribute("color", new Float32BufferAttribute(vertexColors, 3))
+  }
+  paint(housing, "#334952")
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 8; column += 1) {
+      const key = new BoxGeometry(0.089, 0.35, 0.17).translate(-0.385 + column * 0.11, 0.16, -0.28 + row * 0.25)
+      paint(key, column === 7 ? "#85ada6" : "#c2cdbe")
+      parts.push(key)
+    }
+  }
+  const geometry = mergeGeometries(parts)
+  parts.forEach((part) => part.dispose())
+  return geometry
+}
 
 export const GEO = {
   unitBox: new BoxGeometry(1, 1, 1),
+  furnitureBox: new RoundedBoxGeometry(1, 1, 1, 2, 0.1),
+  deskLamp,
+  keyboard: keyboardGeometry(),
   disc: new CircleGeometry(0.5, 20),
   torso: new RoundedBoxGeometry(RIG.torsoW, RIG.torsoH, RIG.torsoD, 1, 0.052),
   arm: new CapsuleGeometry(RIG.armRadius, RIG.armLength, 3, 6),

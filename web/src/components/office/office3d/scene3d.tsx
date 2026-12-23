@@ -1,7 +1,6 @@
 import { SceneLabel } from "./scene-label"
 import * as Dialog from "@radix-ui/react-dialog"
-import { Edges } from "@react-three/drei"
-import type { GridHelper, Mesh } from "three"
+import type { Mesh } from "three"
 import { Canvas, useFrame, useThree } from "@react-three/fiber"
 import { useQueryClient } from "@tanstack/react-query"
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
@@ -104,6 +103,7 @@ import {
   type TimeOfDayLighting,
 } from "./poses"
 import { CameraRig, type LabelAnchor, LabelPlacement, NameLabelDriver } from "./view-rig"
+import { STUDIO_WALL_THICKNESS, StudioArchitecture, StudioKeyLight, StudioRug } from "./studio-stage"
 import {
   areaCameraPose,
   defaultCameraPose,
@@ -151,13 +151,13 @@ export const OFFICE_MAX_DPR = 1.5
 
 // Dark zone tints sit clearly above the dark floor, so the teams read as areas at night.
 const ZONE_TINTS: Record<ThemeChoice, readonly string[]> = {
-  light: ["#d5efe8", "#f4e4c8", "#d5e2f6", "#f4dbe6", "#d5f0e0"],
-  dark: ["#2b544d", "#57492f", "#33496a", "#553a4d", "#2e5440"],
+  light: ["#94b8a7", "#ddae85", "#91abc3", "#d3a6a4", "#aeba94"],
+  dark: ["#52746b", "#87664f", "#506987", "#825e6d", "#657655"],
 }
 
 export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
   light: {
-    canvas: "#f7f9fa",
+    canvas: "#d9d7cd",
     surface: "#ffffff",
     sidebar: "#eef2f5",
     line: "#dfe6eb",
@@ -168,12 +168,12 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     warn: "#8a4b08",
     danger: "#b42318",
     code: "#eef2f5",
-    deskTop: "#ede7dd",
-    deskBody: "#b0a69a",
-    chair: "#867668",
-    directorTop: "#d7efe9",
-    floor: "#f2f5f7",
-    wall: "#e3e9ee",
+    deskTop: "#d6a177",
+    deskBody: "#855943",
+    chair: "#486d67",
+    directorTop: "#c9a276",
+    floor: "#e2b185",
+    wall: "#d2c8b3",
     hemiSky: "#fffdf8",
     hemiGround: "#e7dfd4",
     keyLight: "#fff6ea",
@@ -194,12 +194,12 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     code: "#0b0f12",
     // Lighter wood and a mid-grey floor: the room has to stand out from the dark page
     // and the furniture from the floor (the dark theme read as one murky block).
-    deskTop: "#a69581",
-    deskBody: "#746959",
-    chair: "#9b856f",
-    directorTop: "#2f6a60",
-    floor: "#465b68",
-    wall: "#5f7787",
+    deskTop: "#c69265",
+    deskBody: "#78523f",
+    chair: "#477473",
+    directorTop: "#7da392",
+    floor: "#ba986d",
+    wall: "#52676d",
     hemiSky: "#d7e6f0",
     hemiGround: "#2a241e",
     keyLight: "#f4efe6",
@@ -472,22 +472,9 @@ function RoomWorld({
   )
   const floorW = width * SCALE_3D
   const floorD = height * SCALE_3D
-  const wallH = 1.25
-  const wallT = 0.22
-  const gridSize = Math.ceil(Math.max(floorW, floorD))
-  const gridDivisions = Math.max(12, Math.round(gridSize / 0.8))
+  const wallT = STUDIO_WALL_THICKNESS
   const placementsRef = useRef(new Map<string, NameLabelPlacement>())
-  const gridRef = useRef<GridHelper>(null)
   const zoneTints = ZONE_TINTS[theme]
-
-  useLayoutEffect(() => {
-    const material = gridRef.current?.material
-    const mats = Array.isArray(material) ? material : material ? [material] : []
-    for (const mat of mats) {
-      mat.transparent = true
-      mat.opacity = 0.28
-    }
-  }, [gridSize, gridDivisions, palette.line])
 
   const seatsByMember = useMemo(() => {
     const map = new Map<string, Seat>()
@@ -602,11 +589,11 @@ function RoomWorld({
     return anchors
   }, [seats, visibleIds, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId])
   const visibleSeats = useMemo(() => seats.filter((seat) => visibleIds.has(seat.desk.member.id)), [seats, visibleIds])
+  const shadowLayoutKey = visibleSeats.map((seat) => `${seat.desk.member.id}:${seat.x},${seat.y},${seat.scale}`).join("|")
 
   return (
     <group>
-      {/* Soft fill plus the day/twilight/night key, so desks are not flat grey. */}
-      <ambientLight color={lighting.keyLight} intensity={theme === "dark" ? 0.5 : 0.34} />
+      <ambientLight color={lighting.keyLight} intensity={theme === "dark" ? 0.43 : 0.38} />
       <hemisphereLight
         args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity * 0.72]}
         position={[0, 18, 0]}
@@ -615,62 +602,21 @@ function RoomWorld({
       <pointLight
         color="#ffcf9a"
         position={[lounge.x, 1.7, lounge.z]}
-        intensity={lighting.deskLamps ? 5 : 0}
+        intensity={lighting.deskLamps ? 6.2 : 0}
         distance={5}
         decay={2}
       />
-      {/* One key light and no shadow map: desks and figures stand on baked contact discs. */}
-      <directionalLight color={lighting.keyLight} position={lighting.sunPosition} intensity={lighting.keyIntensity} />
-
-      {/* Lighter floor from the canvas token with a subtle grid */}
-      <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[floorW, floorD]} />
-        <meshStandardMaterial color={palette.floor} roughness={0.92} />
-      </mesh>
-      <gridHelper
-        ref={gridRef}
-        args={[gridSize, gridDivisions, palette.line, palette.line]}
-        position={[0, -0.01, 0]}
+      <StudioKeyLight lighting={lighting} span={Math.max(floorW, floorD)} layoutKey={shadowLayoutKey} />
+      <directionalLight color="#ffe0bd" position={[-6, 8, 6]} intensity={lighting.deskLamps ? 0.77 : 0.42} />
+      <directionalLight color="#b4d7f0" position={[4, 5, -6]} intensity={lighting.deskLamps ? 0.25 : 0.29} />
+      <StudioArchitecture
+        width={floorW}
+        depth={floorD}
+        palette={palette}
+        lighting={lighting}
+        rearDisplay={<TaskBoard3D notes={taskNotes} floorD={floorD} wallT={wallT} palette={palette} />}
+        leftDisplay={<LaneMeterStrip3D bars={laneBars} floorW={floorW} wallT={wallT} palette={palette} />}
       />
-
-      {/* Low back and side walls */}
-      <mesh position={[0, wallH / 2, -floorD / 2 + wallT / 2]}>
-        <boxGeometry args={[floorW, wallH, wallT]} />
-        <meshStandardMaterial color={palette.wall} roughness={0.85} />
-        <Edges threshold={15} color={palette.line} />
-      </mesh>
-      <mesh position={[-floorW / 2 + wallT / 2, wallH * 0.45, 0]}>
-        <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={palette.wall} roughness={0.85} />
-        <Edges threshold={15} color={palette.line} />
-      </mesh>
-      <mesh position={[floorW / 2 - wallT / 2, wallH * 0.45, 0]}>
-        <boxGeometry args={[wallT, wallH * 0.9, floorD]} />
-        <meshStandardMaterial color={palette.wall} roughness={0.85} />
-        <Edges threshold={15} color={palette.line} />
-      </mesh>
-      {/* Two simple windows and a baseboard so the room is not an empty box. */}
-      {[-0.28, 0.28].map((side) => (
-        <mesh key={side} position={[floorW * side, wallH * 0.62, -floorD / 2 + wallT + 0.02]}>
-          <boxGeometry args={[Math.min(1.6, floorW * 0.18), 0.62, 0.04]} />
-          <meshStandardMaterial
-            color={lighting.windowGlow}
-            emissive={lighting.windowGlow}
-            emissiveIntensity={0.18}
-            roughness={0.45}
-          />
-        </mesh>
-      ))}
-      <mesh position={[0, 0.04, -floorD / 2 + wallT + 0.01]}>
-        <boxGeometry args={[floorW - wallT * 2, 0.08, 0.06]} />
-        <meshStandardMaterial color={palette.deskBody} roughness={0.8} />
-      </mesh>
-
-      {/* Back wall task board with one sticky note per active run */}
-      <TaskBoard3D notes={taskNotes} floorD={floorD} wallT={wallT} palette={palette} />
-
-      {/* Side wall lane meter strip with one bar per lane in its health color */}
-      <LaneMeterStrip3D bars={laneBars} floorW={floorW} wallT={wallT} palette={palette} />
 
       {/* Subtle team zones on the floor. Names sit low and hide when a desk label would cover them. */}
       {zones.map((zone, index) => {
@@ -679,23 +625,7 @@ function RoomWorld({
         const tint = zoneTints[index % zoneTints.length] ?? palette.surface
         return (
           <group key={zone.id}>
-            <mesh position={[zWorld.x, 0.005, zWorld.z]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[zWorld.w, zWorld.d]} />
-              <meshStandardMaterial color={tint} roughness={0.94} />
-            </mesh>
-            {zone.pods.map((pod) => {
-              const pWorld = toWorld(pod, width, height)
-              return (
-                <mesh
-                  key={`${pod.x}-${pod.y}`}
-                  position={[pWorld.x, 0.009, pWorld.z]}
-                  rotation={[-Math.PI / 2, 0, 0]}
-                >
-                  <planeGeometry args={[pWorld.w * 0.96, pWorld.d * 0.96]} />
-                  <meshStandardMaterial color={palette.surface} roughness={0.9} transparent opacity={0.55} />
-                </mesh>
-              )
-            })}
+            <StudioRug bounds={zWorld} tint={tint} />
             <FloorName
               id={`zone-${zone.id}`}
               position={[zoneLabel.x, zoneLabel.y, zoneLabel.z]}
@@ -715,10 +645,7 @@ function RoomWorld({
         const rugLabel = directorLabelAnchor(rWorld)
         return (
           <group>
-            <mesh position={[rWorld.x, 0.008, rWorld.z]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[rWorld.w, rWorld.d]} />
-              <meshStandardMaterial color={palette.accentSoft} roughness={0.88} />
-            </mesh>
+            <StudioRug bounds={rWorld} tint={zoneTints[0] ?? palette.directorTop} height={0.008} />
             <FloorName
               id="zone-director"
               position={[rugLabel.x, rugLabel.y, rugLabel.z]}
@@ -926,6 +853,7 @@ export interface Office3DSceneProps {
   // Wall-clock page time. During a replay `now` is the replayed moment while this stays
   // live; stream animations (handoff walks, merge pops) are stamped and pruned in it.
   liveNow?: number | undefined
+  replaying?: boolean
   theme?: ThemeChoice
   reducedMotion?: boolean
   webglAvailable?: boolean
@@ -954,6 +882,7 @@ export function Office3DScene({
   lastMessageAtByMember: lastMessageAtProp,
   now,
   liveNow: liveNowProp,
+  replaying = false,
   theme = "light",
   reducedMotion = false,
   webglAvailable: webglProp,
@@ -1036,7 +965,6 @@ export function Office3DScene({
   // arrives, so they are pruned and sampled with the live clock, never the replay clock.
   // A replay shows the office as it was, so it shows none of today's live walks.
   const liveNow = liveNowProp ?? now
-  const replaying = liveNow !== now
   const activeQueue = useMemo(() => {
     if (replaying) return createAnimationQueue()
     let q = pruneAnimationQueue(streamQueue, liveNow)
@@ -1119,16 +1047,6 @@ export function Office3DScene({
     return () => observer.disconnect()
   }, [webglAvailable, desks.length])
   const areas = useMemo(() => roomAreas(room), [room])
-  const destinationPose = useMemo(() => {
-    if (cameraArea && !cameraTargetId) {
-      return areaCameraPose(toWorld(cameraArea, room.width, room.height), overviewPose, canvasAspect)
-    }
-    if (!cameraTargetId) return restPose
-    const seat = room.seats.find((item) => item.desk.member.id === cameraTargetId)
-    if (!seat) return restPose
-    const coords = seatWorldCoords(seat, room.width, room.height)
-    return deskCameraPose({ x: coords.x, z: coords.z, facing: seat.facing, scale: coords.scale })
-  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, restPose, room])
   const openingPose = useMemo(
     () => openingCameraPose(homePose, reducedMotion),
     [homePose, reducedMotion],
@@ -1142,10 +1060,11 @@ export function Office3DScene({
     [eventsProp, members],
   )
   const mentionIds = useMemo(() => {
+    if (replaying) return new Set<string>()
     const ids = new Set(activeMentionIds(propMentions, now))
     for (const id of activeMentionIds(liveMentions, now)) ids.add(id)
     return ids
-  }, [propMentions, liveMentions, now])
+  }, [propMentions, liveMentions, now, replaying])
 
   const authors = useMemo(
     () => authorsProp ?? authorMap(messagesProp ?? []),
@@ -1183,6 +1102,18 @@ export function Office3DScene({
     () => (gathering ? gatherSlots(loungeIds, lounge, deskRects) : assignLoungeSlots(loungeIds, lounge)),
     [gathering, loungeIds, lounge, deskRects],
   )
+  const destinationPose = useMemo(() => {
+    if (cameraArea && !cameraTargetId) {
+      return areaCameraPose(toWorld(cameraArea, room.width, room.height), overviewPose, canvasAspect)
+    }
+    if (!cameraTargetId) return restPose
+    const loungeSlot = loungeSlots.get(cameraTargetId)
+    if (loungeSlot) return deskCameraPose({ x: loungeSlot.x, z: loungeSlot.z, yaw: loungeSlot.yaw })
+    const seat = room.seats.find((item) => item.desk.member.id === cameraTargetId)
+    if (!seat) return restPose
+    const coords = seatWorldCoords(seat, room.width, room.height)
+    return deskCameraPose({ x: coords.x, z: coords.z, facing: seat.facing, scale: coords.scale })
+  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, restPose, room, loungeSlots])
   const chat = useMemo(
     () => (gathering && !reducedMotion ? chatTurn(loungeIds, now) : null),
     [gathering, reducedMotion, loungeIds, now],
@@ -1261,8 +1192,8 @@ export function Office3DScene({
   }, [])
 
   const visibleSeats = useMemo(
-    () => room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)),
-    [room.seats, legendActive],
+    () => room.seats.filter((seat) => seat.desk === selectedDesk || deskMatchesLegend(seat.desk, legendActive)),
+    [room.seats, legendActive, selectedDesk],
   )
   const visibleIds = useMemo(() => new Set(visibleSeats.map((seat) => seat.desk.member.id)), [visibleSeats])
   const hasWorkingScreens = visibleSeats.some(({ desk }) => desk.state === "working")
@@ -1407,7 +1338,7 @@ export function Office3DScene({
   function handleApproval(desk: DeskInfo) {
     setSelectedId(desk.member.id)
     focusDesk(desk.member.id)
-    onOpenApproval?.(desk)
+    if (!replaying) onOpenApproval?.(desk)
   }
 
   function handleResetView() {
@@ -1534,15 +1465,15 @@ export function Office3DScene({
             role="region"
             aria-label="3D office. Bracket keys cycle desks. Enter opens details."
             onKeyDown={onSurfaceKeyDown}
-            className="relative flex min-h-[60dvh] flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:min-h-[420px] sm:rounded-xl sm:border sm:shadow-xs"
+            className="relative flex min-h-56 flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:rounded-xl sm:border sm:shadow-xs"
           >
             {/* What needs you and the Room toggle sit in a bar above the canvas, never over
                 it, so no pill over the far row hides under them. */}
             {roomOverlay("bar")}
-            {/* The canvas takes all the height left under the page header and the bar; on a
-                phone at least 40% of the screen, so the toolbar under it stays in view. */}
-            <div ref={frameRef} data-testid="office3d-frame" className="relative min-h-[40dvh] flex-1 sm:min-h-0">
+            {/* The canvas yields height to the Room bar and toolbar on short viewports. */}
+            <div ref={frameRef} data-testid="office3d-frame" className="relative min-h-0 flex-1">
             <Canvas
+              shadows="percentage"
               dpr={[1, OFFICE_MAX_DPR]}
               frameloop={frameloop}
               camera={{ position: openingPose.position, fov: 38, near: 0.5, far: 120 }}
@@ -1608,7 +1539,7 @@ export function Office3DScene({
                 framing already leaves this bar out. */}
             <div
               data-testid="office3d-toolbar"
-              className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line bg-surface p-2"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-line bg-surface p-2"
             >
               <Legend
                 active={legendActive}
@@ -1629,14 +1560,15 @@ export function Office3DScene({
 
       {selectedDesk && (
         <DeskDetailPanel
+          key={selectedDesk.member.id}
           desk={selectedDesk}
           channels={channels}
           now={now}
           reducedMotion={reducedMotion}
           onClose={closePanel}
-          onOpenApproval={onOpenApproval}
-          onResolveApproval={onResolveApproval}
-          onMessage={onMessage}
+          onOpenApproval={replaying ? undefined : onOpenApproval}
+          onResolveApproval={replaying ? undefined : onResolveApproval}
+          onMessage={replaying ? undefined : onMessage}
           extra={renderDeskExtra?.(selectedDesk)}
         />
       )}
@@ -1646,11 +1578,11 @@ export function Office3DScene({
 
 export function Office3DPage() {
   const qc = useQueryClient()
-  const { desks: liveDesks, channels, lanes, runs: liveRuns, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
+  const { desks: liveDesks, channels, lanes, runs: liveRuns, approvals, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
     useOfficeDesks()
   const [selectRequest, setSelectRequest] = useState<{ id: string | null; nonce: number }>()
   const requestSelect = (id: string | null) => setSelectRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }))
-  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, members, lanes, triggerMessages, now: liveNow, theme, onSelect: requestSelect })
+  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme, onSelect: requestSelect })
   const { desks, runs, now } = hud
   const lastMessageAtByMember = useMemo(() => {
     const seen: Message[] = []
@@ -1679,7 +1611,7 @@ export function Office3DPage() {
   }
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section data-office-page="" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
         <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
           <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
@@ -1695,10 +1627,10 @@ export function Office3DPage() {
         </Dialog.Root>
         <h1 className="text-[15px] font-semibold">Office</h1>
         <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="order-last basis-full sm:order-none sm:ml-auto sm:basis-auto">
           <OfficeHudControls hud={hud} />
-          <OfficeViewToggle mode="3d" />
         </div>
+        <OfficeViewToggle mode="3d" />
       </header>
       {isPending ? (
         <p className="p-4 text-[13px] text-muted">Loading office</p>
@@ -1716,6 +1648,7 @@ export function Office3DPage() {
             departments={departments}
             now={now}
             liveNow={liveNow}
+            replaying={hud.replay.active}
             theme={theme}
             reducedMotion={reducedMotion}
             selectRequest={selectRequest}
@@ -1729,7 +1662,9 @@ export function Office3DPage() {
             onResolveApproval={handleResolveApproval}
             onMessage={handleMessage}
           />
-          <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={requestSelect} />
+          {!hud.replay.active && (
+            <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.selectDesk} />
+          )}
         </>
       )}
     </section>

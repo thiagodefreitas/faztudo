@@ -95,9 +95,15 @@ function LoungeFigure({
         className="opacity-0 group-focus-visible:opacity-100"
       />
       {selected && <rect x="-28" y="-45" width="56" height="68" rx="11" fill="var(--color-accent-soft)" fillOpacity="0.6" />}
-      {/* Settled on the sofa: a small torso in the agent's hue and its own head. */}
-      <rect x="-11" y="-17" width="22" height="16" rx="7" fill={hue.accent} />
-      <path d="M-5 -15.5H5" stroke={hue.soft} strokeWidth="1.6" strokeLinecap="round" />
+      {/* Bent knees and feet overlap the seat edge. The head sways above a still body. */}
+      <ellipse cx="1" cy="3" rx="16" ry="3.2" fill="#132f39" opacity="0.35" />
+      <g shapeRendering="crispEdges">
+        <path d="M-9-9H-3V-1H-2V4H-10V1H-9ZM3-9H8V-1H10V4H3Z" fill="#213744" />
+        <path d="M-10 1h6v1h-6ZM4 1h6v1H4Z" fill="#9db0b4" />
+        <path d="M-7-18H7V-16H11V-13H14V-7H10V-4H-10V-7H-14V-13H-11V-16H-7Z" fill="#2b4952" />
+        <path d="M-7-16H7V-14H10V-6H-10V-14H-7ZM-13-12h2v4h-2ZM11-12h2v4h-2Z" fill={hue.accent} />
+        <path d="M-6-15H6V-13H-6ZM-4-10H4V-8H-4Z" fill={hue.soft} fillOpacity="0.86" />
+      </g>
       <g transform="translate(0 -29) scale(1.2)">
         <motion.g
           {...(reducedMotion ? {} : { animate: { y: [0, -0.8, 0] }, transition: { duration: 3.4 + (bob % 5) * 0.3, repeat: Infinity, ease: "easeInOut", delay: (bob % 7) * 0.25 } })}

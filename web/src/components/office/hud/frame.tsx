@@ -2,12 +2,13 @@
 // that rebuilds the whole office at a past moment, and the toolbar with replay, My day
 // and the shortcut help. The page keeps its scene; this only decides what it is fed.
 import * as Dialog from "@radix-ui/react-dialog"
-import { useMemo, useState } from "react"
+import { type MouseEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import type { ThemeChoice } from "../../../lib/theme"
 import type { Approval, ID, Lane, Member, Run } from "../../../types"
 import { useApprovals } from "../../../state/queries"
-import { runsAt } from "../life"
+import { desksNeedingAttention, nextNeedsYou, runsAt } from "../life"
 import { type DeskInfo, deriveOfficeDesks } from "../state"
+import { DeskPicker } from "./desk-picker"
 import { MyDay } from "./my-day"
 import { Replay, useReplay } from "./replay"
 import { OfficeShortcutHelp, useOfficeShortcuts } from "./shortcuts"
@@ -42,13 +43,15 @@ export function useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, memb
     [replay.active, members, runs, lanes, triggerMessages, t, theme, liveDesks],
   )
 
+  function selectDesk(id: ID | null) {
+    setSelectedId(id)
+    onSelect?.(id)
+  }
+
   useOfficeShortcuts({
-    desks,
+    desks: replay.active ? [] : desks,
     selectedId,
-    onSelect: (id) => {
-      setSelectedId(id)
-      onSelect?.(id)
-    },
+    onSelect: selectDesk,
     onFit: () => setFitRequest((n) => n + 1),
     onReplay: () => (replay.active ? replay.backToLive() : replay.start()),
     onHelp: () => setHelpOpen(true),
@@ -61,6 +64,7 @@ export function useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, memb
     now: t,
     selectedId,
     setSelectedId,
+    selectDesk,
     fitRequest,
     helpOpen,
     setHelpOpen,
@@ -75,10 +79,88 @@ export function useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, memb
 
 export type OfficeHud = ReturnType<typeof useOfficeHud>
 
+let officeFullscreen = false
+
+function releaseFullscreenOutsideOffice() {
+  const path = window.location.pathname.replace(/\/$/, "")
+  if (path === "/office" || path === "/office/3d" || !officeFullscreen) return
+  officeFullscreen = false
+  if (document.fullscreenElement === document.documentElement) {
+    void document.exitFullscreen().catch(() => undefined)
+  }
+}
+
+function subscribeFullscreen(listener: () => void) {
+  function onChange() {
+    if (!document.fullscreenElement) officeFullscreen = false
+    listener()
+  }
+  document.addEventListener("fullscreenchange", onChange)
+  return () => document.removeEventListener("fullscreenchange", onChange)
+}
+
+function OfficeExpandButton() {
+  const expanded = useSyncExternalStore(
+    subscribeFullscreen,
+    () => document.fullscreenElement === document.documentElement,
+    () => false,
+  )
+  const [unavailable, setUnavailable] = useState(false)
+  useEffect(() => () => {
+    queueMicrotask(releaseFullscreenOutsideOffice)
+  }, [])
+  if (typeof document === "undefined" || !document.fullscreenEnabled || unavailable) return null
+
+  async function toggle(event: MouseEvent<HTMLButtonElement>) {
+    if (!event.currentTarget.closest("[data-office-page]")) return
+    try {
+      if (expanded) await document.exitFullscreen()
+      // Radix portals are mounted under body, so the document enters fullscreen.
+      else {
+        await document.documentElement.requestFullscreen()
+        officeFullscreen = true
+        releaseFullscreenOutsideOffice()
+      }
+    } catch {
+      setUnavailable(true)
+    }
+  }
+
+  const label = expanded ? "Exit full screen" : "Expand office"
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={(event) => void toggle(event)}
+      className="flex min-h-8 min-w-8 items-center justify-center rounded-md border border-line bg-surface text-ink hover:bg-sidebar"
+    >
+      <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={expanded ? "M2 5h3V2m6 0v3h3m0 6h-3v3m-6 0v-3H2" : "M6 2H2v4m8-4h4v4m0 4v4h-4m-4 0H2v-4"} />
+      </svg>
+    </button>
+  )
+}
+
 // The controls that sit in the page header: replay, My day and the shortcut help.
 export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
+  const needsAttention = hud.replay.active ? [] : desksNeedingAttention(hud.desks)
   return (
-    <div data-testid="office-hud-controls" className="flex items-center gap-1.5 text-[12px]">
+    <div data-testid="office-hud-controls" className="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <DeskPicker desks={hud.desks} onSelect={hud.selectDesk} />
+      {needsAttention.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            const next = nextNeedsYou(hud.desks, hud.selectedId)
+            if (next) hud.selectDesk(next.member.id)
+          }}
+          title="Next desk that needs you (P)"
+          className="min-h-8 rounded-md border border-warn bg-warn-soft px-2.5 font-medium text-warn hover:bg-surface"
+        >
+          Needs you ({needsAttention.length})
+        </button>
+      )}
       {!hud.replay.active && (
         <button
           type="button"
@@ -114,6 +196,7 @@ export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
       >
         ?
       </button>
+      <OfficeExpandButton />
       <OfficeShortcutHelp open={hud.helpOpen} onOpenChange={hud.setHelpOpen} />
     </div>
   )

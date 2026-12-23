@@ -43,12 +43,13 @@ export function LoungeSet3D({
   // sofa instead. The names and buttons are in the Room panel over the canvas.
   compactNames?: readonly string[] | undefined
 }) {
-  const frame = stdMat(palette.deskBody, 0.8)
+  const frame = stdMat("#3f6570", 0.87)
+  const cushions = stdMat("#649a9c", 0.92)
   return (
     <group>
       <mesh position={[layout.x, 0.006, layout.z]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[layout.w, layout.d]} />
-        <meshStandardMaterial color={palette.accentSoft} roughness={0.92} />
+        <meshStandardMaterial color="#7796ac" roughness={0.96} />
       </mesh>
       <mesh
         geometry={GEO.disc}
@@ -57,9 +58,7 @@ export function LoungeSet3D({
         rotation={[-Math.PI / 2, 0, 0]}
         scale={[layout.sofa.w * 1.3, layout.sofa.d * 1.8, 1]}
       />
-      <mesh position={[layout.sofa.x, layout.sofa.y, layout.sofa.z]} material={stdMat(palette.chair, 0.78)}>
-        <boxGeometry args={[layout.sofa.w, layout.sofa.h, layout.sofa.d]} />
-      </mesh>
+      <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x, layout.sofa.y, layout.sofa.z]} scale={[layout.sofa.w, layout.sofa.h, layout.sofa.d]} material={frame} />
       {/* The backrest stands behind the sitters, on the side away from the table. */}
       <mesh
         position={[
@@ -67,31 +66,30 @@ export function LoungeSet3D({
           layout.sofa.y + layout.sofa.h * 0.55,
           layout.sofa.z - layout.facing * layout.sofa.d * 0.38,
         ]}
+        geometry={GEO.furnitureBox}
+        scale={[layout.sofa.w * 0.96, layout.sofa.h * 0.95, 0.15]}
         material={frame}
-      >
-        <boxGeometry args={[layout.sofa.w * 0.96, layout.sofa.h * 0.7, 0.08]} />
-      </mesh>
-      <mesh position={[layout.table.x, layout.table.y, layout.table.z]} material={stdMat(palette.deskTop, 0.7)}>
-        <boxGeometry args={[layout.table.w, layout.table.h, layout.table.d]} />
-      </mesh>
+      />
+      <mesh geometry={GEO.furnitureBox} position={[layout.table.x, layout.table.y, layout.table.z]} scale={[layout.table.w, 0.09, layout.table.d]} material={stdMat(palette.deskTop, 0.68)} />
+      <mesh geometry={GEO.furnitureBox} position={[layout.table.x, layout.table.y / 2, layout.table.z]} scale={[layout.table.w * 0.55, layout.table.y, layout.table.d * 0.55]} material={stdMat(palette.deskBody, 0.82)} />
       {[-1, 1].map((side) => (
-        <mesh
-          key={`arm-${side}`}
-          position={[layout.sofa.x + side * (layout.sofa.w / 2 + SOFA_ARM_W / 2), layout.sofa.y + 0.08, layout.sofa.z]}
-          material={frame}
-        >
-          <boxGeometry args={[SOFA_ARM_W, layout.sofa.h + 0.16, layout.sofa.d]} />
-        </mesh>
+        <group key={side}>
+          <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * (layout.sofa.w / 2 + SOFA_ARM_W / 2), layout.sofa.y + 0.08, layout.sofa.z]} scale={[SOFA_ARM_W, layout.sofa.h + 0.16, layout.sofa.d]} material={frame} />
+          <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * layout.sofa.w * 0.25, layout.sofa.y + layout.sofa.h / 2 + 0.035, layout.sofa.z]} scale={[layout.sofa.w * 0.47, 0.1, layout.sofa.d * 0.83]} material={cushions} />
+        </group>
       ))}
+      <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + layout.sofa.w * 0.34, layout.sofa.y + layout.sofa.h * 0.8, layout.sofa.z - layout.facing * 0.15]} rotation={[0.18 * layout.facing, 0.2, -0.22]} scale={[0.24, 0.24, 0.10]} material={stdMat("#d9a86f", 0.9)} />
       <mesh position={[layout.table.x, layout.table.y + layout.table.h / 2 + 0.03, layout.table.z]} material={stdMat(palette.accent, 0.6)}>
         <cylinderGeometry args={[0.05, 0.04, 0.07, 10]} />
       </mesh>
-      <mesh position={[layout.plant.x, 0.08, layout.plant.z]} material={stdMat(palette.deskBody, 0.74)}>
-        <cylinderGeometry args={[0.07, 0.09, 0.16, 8]} />
-      </mesh>
-      <mesh position={[layout.plant.x, 0.28, layout.plant.z]} material={stdMat(palette.accent, 0.85)}>
-        <sphereGeometry args={[0.16, 10, 8]} />
-      </mesh>
+      <group position={[layout.plant.x, 0, layout.plant.z]}>
+        <mesh position={[0, 0.12, 0]} material={stdMat("#b97759", 0.74)}>
+          <cylinderGeometry args={[0.14, 0.11, 0.24, 12]} />
+        </mesh>
+        {[-2, -1, 0, 1, 2].map((side) => (
+          <mesh key={side} geometry={GEO.glass} position={[side * 0.062, 0.43 - Math.abs(side) * 0.035, side % 2 * 0.055]} rotation={[0.3, side * 0.23, -side * 0.37]} scale={[0.062, 0.24, 0.029]} material={stdMat(side % 2 ? "#79a580" : "#4f826a", 0.68)} />
+        ))}
+      </group>
       <SceneLabel position={[layout.x, 1.55, layout.z]} center layer={11} interactive={false}>
         {compactNames && compactNames.length > 0 ? (
           <span

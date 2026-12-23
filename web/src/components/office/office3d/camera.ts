@@ -22,7 +22,7 @@ export const CAMERA_LIMITS: CameraLimits = {
 export const ORBIT_YAW_STEP = Math.PI / 36
 export const ORBIT_PITCH_STEP = Math.PI / 48
 export const ZOOM_STEP = 0.8
-export const INTRO_MS = 1400
+export const INTRO_MS = 750
 export const GLIDE_MS = 900
 
 export interface OrbitDelta {
@@ -333,7 +333,7 @@ export interface ContentBounds {
   maxZ: number
 }
 
-// The view on load: the desks edge to edge, from the overview's direction, so figures
+// The view on load: the desks edge to edge, with a slight angle toward the lounge so figures
 // read as characters and not as dots. Only the desks have to fit: the floor round them,
 // the walls and the far side of the lounge may fall outside (the lounge's middle is kept
 // in, so the lounge always shows). Every row's heads and the pills over the back row stay
@@ -362,7 +362,11 @@ export function homeCameraPose(
     return corners
   }
   const fill = { x: HOME_FILL, top: HOME_FILL, bottom: HOME_FILL }
-  const best = bestFrame(pointsFor, dirOf(overview), aspect, fill, CAMERA_LIMITS.minDistance)
+  const straight = dirOf(overview)
+  const homeDirection = lounge && !isPortrait(aspect)
+    ? normalize([-straight[2] * 0.22, straight[1], straight[2]])
+    : straight
+  const best = bestFrame(pointsFor, homeDirection, aspect, fill, CAMERA_LIMITS.minDistance)
   if (poseRadius(best) > poseRadius(overview)) return overview
   return { position: best.position, target: best.target }
 }
@@ -392,12 +396,12 @@ export function introCameraPose(settled: CameraPose, limits: CameraLimits = CAME
   const dx = settled.position[0] - settled.target[0]
   const dy = settled.position[1] - settled.target[1]
   const dz = settled.position[2] - settled.target[2]
-  const pull = 1.22
+  const pull = 1.09
   return clampCameraPose(
     {
       position: [
         settled.target[0] + dx * pull,
-        settled.target[1] + dy * pull + 1.1,
+        settled.target[1] + dy * pull + 0.38,
         settled.target[2] + dz * pull,
       ],
       target: [settled.target[0], settled.target[1], settled.target[2]],
@@ -415,18 +419,20 @@ export interface DeskAnchor {
   x: number
   z: number
   facing?: "up" | "down" | undefined
+  yaw?: number | undefined
   scale?: number | undefined
 }
 
 // Frame one desk from in front of the sitter so the glide lands on their face and desk.
 export function deskCameraPose(anchor: DeskAnchor, limits: CameraLimits = CAMERA_LIMITS): CameraPose {
   const scale = anchor.scale ?? 1
-  const forwardZ = anchor.facing === "up" ? -1 : 1
+  const forwardX = anchor.yaw === undefined ? 0 : Math.sin(anchor.yaw)
+  const forwardZ = anchor.yaw === undefined ? (anchor.facing === "up" ? -1 : 1) : Math.cos(anchor.yaw)
   const lookY = 0.78 * scale
   return clampCameraPose(
     {
       target: [anchor.x, lookY, anchor.z],
-      position: [anchor.x + 1.05, lookY + 1.65, anchor.z + forwardZ * 4.4],
+      position: [anchor.x + 1.05 + forwardX * 4.4, lookY + 1.65, anchor.z + forwardZ * 4.4],
     },
     limits,
   )

@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog"
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { motion } from "motion/react"
-import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { api } from "../../api/client"
 import { cx } from "../../lib/cx"
 import { plainPreview } from "../../lib/inbox"
@@ -21,7 +21,7 @@ import { Markdown } from "../markdown"
 import { WorkspaceNav } from "../sidebar"
 import { avatarState, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { DeskStateBadge, RoomDesk } from "./desk"
-import { layoutRoom, loungeSlots, roomAreas } from "./layout"
+import { DESK_H, DESK_W, layoutRoom, loungeSlots, roomAreas } from "./layout"
 import { agentLinks, COURIER_MS, couriers as courierList, dayPhase, officeMoments, whereabouts } from "./life"
 import {
   ActivityBubbles,
@@ -91,17 +91,21 @@ export function deskMatchesLegend(desk: DeskInfo, active: ReadonlySet<LegendKey>
   return key !== null && active.has(key)
 }
 
-export function useCompactRoom(): boolean {
+function useOfficeMedia(query: string): boolean {
   return useSyncExternalStore(
     (listener) => {
       if (typeof matchMedia !== "function") return () => undefined
-      const media = matchMedia("(max-width: 639px)")
+      const media = matchMedia(query)
       media.addEventListener?.("change", listener)
       return () => media.removeEventListener?.("change", listener)
     },
-    () => typeof matchMedia === "function" && matchMedia("(max-width: 639px)").matches,
+    () => typeof matchMedia === "function" && matchMedia(query).matches,
     () => false,
   )
+}
+
+export function useCompactRoom(): boolean {
+  return useOfficeMedia("(max-width: 639px)")
 }
 
 export function Legend({
@@ -157,6 +161,7 @@ export interface OfficeSceneProps {
   messageAuthors?: ReadonlyMap<ID, ID> | undefined
   // Output lines by run id for the activity bubble, for callers without a query client.
   outputLines?: ReadonlyMap<ID, readonly string[]> | undefined
+  replaying?: boolean
   now: number
   theme?: ThemeChoice
   reducedMotion?: boolean
@@ -166,6 +171,7 @@ export interface OfficeSceneProps {
   onSelectedChange?: ((id: string | null) => void) | undefined
   // Bumped by the page to fit the room, for the F shortcut.
   fitRequest?: number | undefined
+  locateRequest?: { id: ID } | undefined
   // Extra content for the desk panel, such as the steer box.
   renderDeskExtra?: ((desk: DeskInfo) => ReactNode) | undefined
   onOpenApproval?: (desk: DeskInfo) => void
@@ -203,6 +209,7 @@ function OfficeSceneBody({
   runs = NO_RUNS,
   messageAuthors,
   outputLines,
+  replaying = false,
   now,
   theme = "light",
   reducedMotion = false,
@@ -210,6 +217,7 @@ function OfficeSceneBody({
   selectedId: selectedProp,
   onSelectedChange,
   fitRequest,
+  locateRequest,
   renderDeskExtra,
   onOpenApproval,
   onResolveApproval,
@@ -362,14 +370,28 @@ function OfficeSceneBody({
     [loungeIds, seatById],
   )
   const slotsOf = (ids: readonly ID[]) => (room.lounge ? loungeSlots(room.lounge, ids).slots : [])
-  const lounged = room.lounge ? loungeSlots(room.lounge, legendOn.length > 0 ? [] : loungeIds) : { slots: [], hidden: 0 }
+  const visibleLoungeIds = legendOn.length > 0 ? loungeIds.filter((id) => id === selectedId) : loungeIds
+  const lounged = room.lounge ? loungeSlots(room.lounge, visibleLoungeIds) : { slots: [], hidden: 0 }
+  const locateSeen = useRef<{ request: { id: ID }; layout: string } | undefined>(undefined)
+  const focusRect = view.focusRect
+  useEffect(() => {
+    if (!locateRequest || locateRequest.id !== selectedId) return
+    if (locateSeen.current?.request === locateRequest && locateSeen.current.layout === sig) return
+    locateSeen.current = { request: locateRequest, layout: sig }
+    const seat = seatById.get(locateRequest.id)
+    if (room.lounge && lounged.slots.some((slot) => slot.id === locateRequest.id)) {
+      focusRect(room.lounge)
+    } else if (seat) {
+      focusRect({ x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale })
+    }
+  }, [locateRequest, selectedId, sig, focusRect, seatById, room.lounge, lounged.slots])
   const { walks, done: walkDone } = useWalks(loungeIds, slotsOf, seatOf, !reducedMotion && room.lounge !== null)
   const moments = momentsByZone(officeMoments(runs, now), seatOf, room.zones, room.rug)
   const alarmZoneIds = new Set(moments.filter((m) => m.kind === "alarm").map((m) => m.zone.id))
   const authors = messageAuthors ?? EMPTY_AUTHORS
   const links = agentLinks(runs, authors, now)
   const parcels = courierList(runs, authors, now)
-  const bubbleDesks = activityDesks(desks, selectedId)
+  const bubbleDesks = replaying ? [] : activityDesks(desks, selectedId)
 
   function handleSelect(desk: DeskInfo) {
     setSelectedId((prev) => (prev === desk.member.id ? prev : desk.member.id))
@@ -377,7 +399,7 @@ function OfficeSceneBody({
 
   function handleApproval(desk: DeskInfo) {
     setSelectedId(desk.member.id)
-    onOpenApproval?.(desk)
+    if (!replaying) onOpenApproval?.(desk)
   }
 
   return (
@@ -461,13 +483,13 @@ function OfficeSceneBody({
                   taskNotes={taskNotes}
                   laneBars={laneBars}
                   lounge={room.lounge}
-                  loungeFree={legendOn.length > 0 ? 0 : loungeIds.length}
+                  loungeFree={visibleLoungeIds.length}
                   phase={phase}
                   alarmZoneIds={alarmZoneIds}
                   onAreaClick={view.focusRect}
                 />
                 <HandoffLinks links={links} seatOf={seatOf} nameOf={nameOf} />
-                {room.seats.filter((seat) => deskMatchesLegend(seat.desk, legendActive)).map((seat) => (
+                {room.seats.filter((seat) => seat.desk === selectedDesk || deskMatchesLegend(seat.desk, legendActive)).map((seat) => (
                   <RoomDesk
                     key={seat.desk.member.id}
                     desk={seat.desk}
@@ -532,14 +554,15 @@ function OfficeSceneBody({
 
       {selectedDesk && (
         <DeskDetailPanel
+          key={selectedDesk.member.id}
           desk={selectedDesk}
           channels={channels}
           now={now}
           reducedMotion={reducedMotion}
           onClose={() => setSelectedId(null)}
-          onOpenApproval={onOpenApproval}
-          onResolveApproval={onResolveApproval}
-          onMessage={onMessage}
+          onOpenApproval={replaying ? undefined : onOpenApproval}
+          onResolveApproval={replaying ? undefined : onResolveApproval}
+          onMessage={replaying ? undefined : onMessage}
           extra={renderDeskExtra?.(selectedDesk)}
         />
       )}
@@ -570,6 +593,28 @@ export function DeskDetailPanel({
 }) {
   const { member, lane, laneId, outOfQuota, currentRun, runTitle, pendingApproval, approvalChannelId } = desk
   const [resolving, setResolving] = useState(false)
+  const [approvalError, setApprovalError] = useState<{ id: ID; text: string }>()
+  const narrow = useOfficeMedia("(width < 48rem)")
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const previous = useRef<HTMLElement | SVGElement | null>(null)
+  const restoreFocus = useCallback(() => {
+    if (document.querySelector("[data-office-desk-details], [role='dialog']")) return
+    const active = document.activeElement
+    if (active && active !== document.body && active !== document.documentElement) return
+    const trigger = previous.current
+    const target = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>("[data-office-desk-picker]")
+    target?.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if ((active instanceof HTMLElement || active instanceof SVGElement) &&
+      active !== document.body && !active.closest("[data-office-desk-details], [role='dialog']")) {
+      previous.current = active
+    }
+    if (narrow) return
+    closeButton.current?.focus({ preventScroll: true })
+    return () => queueMicrotask(restoreFocus)
+  }, [narrow, restoreFocus])
   const window = lane ? primaryWindow(lane) : undefined
   const pct = window && lane ? displayPct(window, lane.health) : undefined
   const runChannel = currentRun ? channels.find((item) => item.id === currentRun.channel_id) : undefined
@@ -589,11 +634,14 @@ export function DeskDetailPanel({
         ]
 
   async function handleMiniResolve(option: string) {
-    if (!pendingApproval || !onResolveApproval) return
+    if (!pendingApproval || !onResolveApproval || resolving) return
     setResolving(true)
+    setApprovalError(undefined)
     try {
       const commitMessage = option === "merge" ? pendingApproval.commit_message : undefined
       await onResolveApproval(pendingApproval, option, commitMessage)
+    } catch (error) {
+      setApprovalError({ id: pendingApproval.id, text: error instanceof Error ? error.message : "Could not answer the approval." })
     } finally {
       setResolving(false)
     }
@@ -613,6 +661,7 @@ export function DeskDetailPanel({
           <p className="truncate font-mono text-[12px] text-muted">@{member.handle}</p>
         </div>
         <button
+          ref={closeButton}
           type="button"
           onClick={onClose}
           className="min-h-8 rounded border border-line px-2 text-[12px] text-ink hover:bg-canvas"
@@ -632,13 +681,15 @@ export function DeskDetailPanel({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => onMessage?.(member)}
-            className="min-h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-canvas hover:opacity-95"
-          >
-            Message
-          </button>
+          {onMessage && (
+            <button
+              type="button"
+              onClick={() => onMessage(member)}
+              className="min-h-8 rounded-md bg-accent px-3 text-[12px] font-medium text-canvas hover:opacity-95"
+            >
+              Message
+            </button>
+          )}
         </div>
         {extra}
 
@@ -660,7 +711,7 @@ export function DeskDetailPanel({
                     <Markdown text={pendingApproval.detail} />
                   </div>
                 )}
-                {pendingApproval.state === "pending" && (
+                {pendingApproval.state === "pending" && onResolveApproval && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {approvalOptions.map((option) => (
                       <button
@@ -679,6 +730,9 @@ export function DeskDetailPanel({
                       </button>
                     ))}
                   </div>
+                )}
+                {approvalError?.id === pendingApproval.id && (
+                  <p role="alert" className="mt-2 text-[12px] text-danger">{approvalError.text}</p>
                 )}
               </>
             )}
@@ -792,11 +846,32 @@ export function DeskDetailPanel({
   )
 
   const panelClass =
-    "fixed inset-0 z-30 flex min-h-0 flex-col bg-surface md:static md:z-auto md:w-80 md:shrink-0 md:border-l md:border-line lg:w-96"
+    "flex min-h-0 w-80 shrink-0 flex-col border-l border-line bg-surface lg:w-96"
+
+  if (narrow) {
+    return (
+      <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+        <Dialog.Portal>
+          <Dialog.Content
+            data-office-desk-details=""
+            aria-describedby={undefined}
+            className="fixed inset-0 z-50 flex min-h-0 flex-col bg-surface"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              restoreFocus()
+            }}
+          >
+            <Dialog.Title className="sr-only">{member.display_name} details</Dialog.Title>
+            {content}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    )
+  }
 
   if (reducedMotion) {
     return (
-      <aside aria-label={`${member.display_name} details`} className={panelClass}>
+      <aside data-office-desk-details="" aria-label={`${member.display_name} details`} className={panelClass}>
         {content}
       </aside>
     )
@@ -804,6 +879,7 @@ export function DeskDetailPanel({
 
   return (
     <motion.aside
+      data-office-desk-details=""
       aria-label={`${member.display_name} details`}
       className={panelClass}
       initial={{ opacity: 0, x: 12 }}
@@ -817,7 +893,7 @@ export function DeskDetailPanel({
 
 export function OfficeViewToggle({ mode }: { mode: "2d" | "3d" }) {
   return (
-    <nav aria-label="Office view mode" className="ml-auto inline-flex items-center rounded-lg border border-line bg-sidebar p-0.5 text-[12px]">
+    <nav aria-label="Office view mode" className="ml-auto inline-flex items-center rounded-lg border border-line bg-sidebar p-0.5 text-[12px] sm:ml-0">
       <Link
         to="/office"
         aria-current={mode === "2d" ? "page" : undefined}
@@ -845,7 +921,11 @@ export function OfficeViewToggle({ mode }: { mode: "2d" | "3d" }) {
 export function OfficePage() {
   const { desks: liveDesks, channels, lanes, runs: liveRuns, approvals, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
     useOfficeDesks()
-  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme })
+  const [locateRequest, setLocateRequest] = useState<{ id: ID }>()
+  function locateDesk(id: ID | null) {
+    setLocateRequest(id ? { id } : undefined)
+  }
+  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme, onSelect: locateDesk })
   const { desks, runs, now } = hud
   const reducedMotion = useReducedMotion()
   const openDirect = useOpenDirect()
@@ -872,7 +952,7 @@ export function OfficePage() {
   }
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section data-office-page="" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
         <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
           <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
@@ -888,10 +968,10 @@ export function OfficePage() {
         </Dialog.Root>
         <h1 className="text-[15px] font-semibold">Office</h1>
         <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="order-last basis-full sm:order-none sm:ml-auto sm:basis-auto">
           <OfficeHudControls hud={hud} />
-          <OfficeViewToggle mode="2d" />
         </div>
+        <OfficeViewToggle mode="2d" />
       </header>
       {isPending ? (
         <p className="p-4 text-[13px] text-muted">Loading office</p>
@@ -909,14 +989,21 @@ export function OfficePage() {
             now={now}
             theme={theme}
             reducedMotion={reducedMotion}
+            replaying={hud.replay.active}
             selectedId={hud.selectedId}
-            onSelectedChange={hud.setSelectedId}
+            onSelectedChange={(id) => {
+              setLocateRequest(undefined)
+              hud.setSelectedId(id)
+            }}
             fitRequest={hud.fitRequest}
+            locateRequest={locateRequest}
             renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox key={desk.member.id} desk={desk} channels={channels} />}
             onResolveApproval={handleResolveApproval}
             onMessage={handleMessage}
           />
-          <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.setSelectedId} />
+          {!hud.replay.active && (
+            <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.selectDesk} />
+          )}
         </>
       )}
     </section>

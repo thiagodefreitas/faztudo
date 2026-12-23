@@ -512,7 +512,6 @@ export interface TimeOfDayLighting {
   hemiIntensity: number
   keyIntensity: number
   sunPosition: [number, number, number]
-  windowGlow: string
   deskLamps: boolean
   monitorsLit: boolean
 }
@@ -542,7 +541,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.55,
             keyIntensity: 1.3,
             sunPosition: [7, 15, 9],
-            windowGlow: "#7dd3fc",
           }
         : {
             period,
@@ -553,7 +551,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.38,
             keyIntensity: 1.18,
             sunPosition: [7, 15, 9],
-            windowGlow: "#bae6fd",
           },
       false,
     )
@@ -571,7 +568,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.28,
             keyIntensity: 1.05,
             sunPosition: [10, 9, 6],
-            windowGlow: "#fb923c",
           }
         : {
             period,
@@ -582,7 +578,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.18,
             keyIntensity: 0.98,
             sunPosition: [10, 9, 6],
-            windowGlow: "#fdba74",
           },
       false,
     )
@@ -600,7 +595,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.35,
             keyIntensity: 1.1,
             sunPosition: [-9, 11, 8],
-            windowGlow: "#fb923c",
           }
         : {
             period,
@@ -611,7 +605,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
             hemiIntensity: 1.25,
             keyIntensity: 1.02,
             sunPosition: [-9, 11, 8],
-            windowGlow: "#fdba74",
           },
       false,
     )
@@ -631,7 +624,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
           hemiIntensity: 2.1,
           keyIntensity: 1.1,
           sunPosition: [-5, 13, -7],
-          windowGlow: "#1e3a8a",
         }
       : {
           period,
@@ -642,7 +634,6 @@ export function deriveTimeOfDayLighting(now: number, theme: ThemeChoice = "light
           hemiIntensity: 0.68,
           keyIntensity: 0.48,
           sunPosition: [-5, 13, -7],
-          windowGlow: "#3b82f6",
         },
     true,
   )

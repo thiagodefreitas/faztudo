@@ -1,8 +1,10 @@
 import { useId } from "react"
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
 import type { PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
-import { LOUNGE_LABEL_W, layoutWallFixtures, ROOM_W, WALL_H } from "./layout"
+import { LOUNGE_LABEL_W, LOUNGE_SLOT_W, layoutWallFixtures, ROOM_W, STUDIO_WINDOW_H, WALL_H } from "./layout"
 import type { DayPhase } from "./life"
+import studioSkyline from "./studio-skyline-pixel.webp"
+import { StudioProp } from "./studio-props-2d"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
 const ZONE_TINTS = [
@@ -23,20 +25,24 @@ function clipText(text: string, max: number): string {
 function Plant({ x, y, size = 1 }: { x: number; y: number; size?: number }) {
   return (
     <g transform={`translate(${x} ${y}) scale(${size})`} aria-hidden="true">
-      <ellipse cx="0" cy="2" rx="14" ry="4" fill="var(--color-ink)" fillOpacity="0.08" />
-      <path d="M-9 -12H9L6 2H-6Z" fill="var(--color-agent-2-soft)" stroke="var(--color-agent-2)" strokeWidth="1.2" strokeLinejoin="round" />
-      <path d="M0 -12C-12 -18 -14 -30 -8 -36C-4 -28 0 -22 0 -12Z" fill="var(--color-ok)" fillOpacity="0.8" />
-      <path d="M0 -12C12 -18 14 -30 8 -36C4 -28 0 -22 0 -12Z" fill="var(--color-ok)" fillOpacity="0.65" />
-      <path d="M0 -12C-3 -24 0 -34 0 -42C4 -34 4 -22 0 -12Z" fill="var(--color-ok)" />
+      <ellipse cx="2" cy="1" rx="13" ry="4" fill="#2b2525" fillOpacity="0.26" />
+      <StudioProp sprite="plant" x={-16} y={-44} width={32} height={45} />
     </g>
   )
 }
 
-function Window({ x }: { x: number }) {
+function StudioWindow({ x, width, phase }: { x: number; width: number; phase: DayPhase }) {
+  const clip = useId()
+  const panes = [0.2, 0.4, 0.6, 0.8]
   return (
-    <g aria-hidden="true">
-      <rect x={x} y="14" width="86" height="30" rx="4" fill="var(--color-accent-soft)" stroke="var(--color-line)" />
-      <path d={`M${x + 43} 14V44`} stroke="var(--color-line)" />
+    <g transform={`translate(${x} 6)`} aria-hidden="true">
+      <defs><clipPath id={clip}><rect x="3" y="3" width={width - 6} height="27" rx="1" /></clipPath></defs>
+      <rect x="2" y="3" width={width + 1} height="32" rx="3" fill="#362820" opacity="0.22" />
+      <rect width={width} height="33" rx="2" fill="var(--office-wood-edge)" />
+      <image className="office-pixel-sprite" href={studioSkyline} x="3" y="3" width={width - 6} height="27" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} />
+      {phase === "night" && <rect x="3" y="3" width={width - 6} height="27" fill="#18324a" opacity="0.26" />}
+      {panes.map((pane) => <path key={pane} d={`M${width * pane} 2V31`} stroke="var(--office-wood-edge)" strokeWidth="1.8" />)}
+      <path d={`M3 3H${width - 3}M-2 33H${width + 2}`} stroke="var(--office-wood-highlight)" strokeWidth="1.4" />
     </g>
   )
 }
@@ -45,9 +51,14 @@ function Shelf({ x }: { x: number }) {
   const books = ["var(--color-agent-1)", "var(--color-agent-4)", "var(--color-agent-3)", "var(--color-agent-2)", "var(--color-agent-5)"]
   return (
     <g aria-hidden="true">
-      <rect x={x} y="40" width="84" height="5" rx="2" fill="var(--color-line)" />
+      <rect x={x + 2} y="42" width="84" height="7" rx="2" fill="#211915" opacity="0.17" />
+      <rect x={x} y="41" width="84" height="5" rx="1.5" fill="var(--office-wood-edge)" />
+      <rect x={x} y="38" width="84" height="4" rx="1.5" fill="var(--office-wood-highlight)" />
       {books.map((fill, i) => (
-        <rect key={fill} x={x + 6 + i * 12} y={i % 2 === 0 ? 20 : 25} width="9" height={i % 2 === 0 ? 20 : 15} rx="1.5" fill={fill} fillOpacity="0.75" />
+        <g key={fill} transform={`translate(${x + 7 + i * 12} ${i % 2 === 0 ? 18 : 23})`}>
+          <rect width="9" height={i % 2 === 0 ? 20 : 15} rx="1.2" fill={fill} fillOpacity="0.86" />
+          <path d="M2 4H7M2 8H5" stroke="var(--office-paper)" strokeWidth="0.8" />
+        </g>
       ))}
     </g>
   )
@@ -217,6 +228,9 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
   const base = lounge.y + lounge.h - 28
   const sx = lounge.x + LOUNGE_LABEL_W + 2
   const sw = Math.max(0, lounge.w - LOUNGE_LABEL_W - 16)
+  const moduleWidth = LOUNGE_SLOT_W * 2
+  const sofaCount = Math.max(1, Math.min(Math.ceil(free / 2), Math.ceil(sw / moduleWidth)))
+  const propX = sx + sofaCount * moduleWidth
   return (
     <g data-testid="lounge" role="group" aria-label={`Lounge, ${free} free`}>
       <rect
@@ -224,7 +238,7 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
         y={lounge.y}
         width={lounge.w}
         height={lounge.h}
-        rx="16"
+        rx="3"
         fill="var(--office-blue)"
         stroke="var(--color-line)"
         {...(onClick ? { onClick: () => onClick(lounge), style: AREA_CLICK_STYLE } : {})}
@@ -235,14 +249,29 @@ function LoungeBackdrop({ lounge, free, onClick }: { lounge: Rect; free: number;
       <text data-testid="lounge-free" x={lounge.x + 14} y={lounge.y + 37} fontSize="12" fontFamily={SANS} fontWeight="600" fill="var(--color-muted)">
         Free: {free}
       </text>
-      {/* A warm corner: a long sofa for the figures to sit on, and a cushion. */}
+      {/* Each sofa sits under two fixed character slots. */}
       <g aria-hidden="true">
-        <rect x={sx - 2} y={base - 46} width={sw + 4} height="57" rx="16" fill="#233647" opacity="0.18" />
-        <rect x={sx} y={base - 50} width={sw} height="55" rx="16" fill="var(--office-sofa-edge)" />
-        <rect x={sx + 5} y={base - 46} width={sw - 10} height="35" rx="10" fill="var(--office-sofa)" />
-        <rect x={sx + 8} y={base - 11} width={sw - 16} height="13" rx="6" fill="var(--office-sofa)" />
-        <rect x={sx + sw - 35} y={base - 43} width="18" height="15" rx="4" fill="var(--office-sand)" transform={`rotate(13 ${sx + sw - 26} ${base - 35})`} />
-        <path d={`M${sx + 19} ${base - 42}H${sx + sw - 19}`} stroke="white" strokeOpacity="0.22" strokeWidth="1.1" strokeLinecap="round" />
+        {Array.from({ length: sofaCount }, (_, index) => {
+          const x = sx + index * moduleWidth
+          const width = Math.min(moduleWidth - 3, sw - index * moduleWidth)
+          return (
+            <g key={x}>
+              <ellipse cx={x + width / 2} cy={base + 4} rx={width / 2} ry="6" fill="#253b3e" opacity="0.28" />
+              <StudioProp sprite="sofa" x={x} y={base - 47} width={width} height={54} />
+            </g>
+          )
+        })}
+        {sw - sofaCount * moduleWidth >= 53 && (
+          <g transform={`translate(${propX + 6} ${base - 17})`} shapeRendering="crispEdges">
+            <path d="M4 13H40V22H36V26H33V22H11V26H8V22H4Z" fill="#594232" />
+            <path d="M4 11H39V13H43V18H0V13H4Z" fill="#b68e64" />
+            <path d="M5 13H35V14H5Z" fill="#e1ba7d" />
+            <path d="M9 10h12v5H9Z" fill="#547d83" />
+            <path d="M9 10h12v1H9ZM12 12h6v1h-6Z" fill="#d4d8b8" />
+            <path d="M28 7h6v2h2v3h-2v2h-6Zm6 1v3h1V8Z" fill="#e8c891" fillRule="evenodd" />
+          </g>
+        )}
+        {sw - sofaCount * moduleWidth >= 103 && <Plant x={sx + sw - 25} y={base + 6} size={0.9} />}
       </g>
     </g>
   )
@@ -304,28 +333,58 @@ export function RoomBackdrop({
     onAreaClick ? { onClick: () => onAreaClick(area), style: AREA_CLICK_STYLE } : {}
   const compact = width < 640
   const fixtures = layoutWallFixtures(width, taskNotes, laneBars)
+  const fixtureOffset = lounge ? STUDIO_WINDOW_H : 0
+  const wallHeight = WALL_H + fixtureOffset
+  const windowWidth = Math.min(width - 28, 380)
   const floorPattern = useId()
+  const wallLight = useId()
+  const weave = useId()
+  const wallBricks = useId()
+  const lightBands = useId()
   return (
     <g>
       <defs>
-        <pattern id={floorPattern} width="136" height="48" patternUnits="userSpaceOnUse">
-          <path d="M0 0H136M0 24H136M41 0V24M109 24V48" fill="none" stroke="var(--office-seam)" strokeWidth="0.8" />
+        <pattern id={floorPattern} width="192" height="48" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
+          <path d="M0 0H58V16H0ZM58 16H130V32H58ZM22 32H118V48H22Z" fill="var(--office-wood-highlight)" opacity="0.24" />
+          <path d="M58 0H134V16H58ZM130 16H192V32H130ZM118 32H192V48H118Z" fill="var(--office-wood-edge)" opacity="0.14" />
+          <path d="M0 0H192V1H0ZM0 16H192V17H0ZM0 32H192V33H0ZM57 1H59V16H57ZM133 1H135V16H133ZM129 17H131V32H129ZM21 33H23V48H21ZM117 33H119V48H117Z" fill="var(--office-seam)" opacity="0.54" />
+          <path d="M5 4H46V5H5ZM72 11H98V12H72ZM141 5H184V6H141ZM10 24H36V25H10ZM77 21H119V22H77ZM142 26H171V27H142ZM26 37H64V38H26ZM83 43H109V44H83ZM132 36H175V37H132Z" fill="var(--office-paper)" opacity="0.19" />
+          <path d="M21 11h7v1h-7Zm88-4h13v1h-13ZM41 24h9v1h-9Zm125-4h11v1h-11ZM33 42h10v1H33Zm122 0h19v1h-19Z" fill="var(--office-seam)" opacity="0.28" />
         </pattern>
+        <pattern id={weave} width="8" height="8" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
+          <path d="M1 1H3V3H1ZM5 5H7V7H5Z" fill="var(--office-paper)" opacity="0.2" />
+          <path d="M5 1H7V3H5ZM1 5H3V7H1Z" fill="var(--office-label)" opacity="0.13" />
+        </pattern>
+        <pattern id={wallBricks} width="62" height="26" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
+          <path d="M0 0H62V1H0ZM0 13H62V14H0ZM12 0H13V13H12ZM44 13H45V26H44Z" fill="var(--office-seam)" opacity="0.2" />
+          <path d="M2 3H11V4H2ZM16 3H53V4H16ZM3 16H38V17H3ZM47 16H62V17H47Z" fill="var(--office-paper)" opacity="0.26" />
+        </pattern>
+        <linearGradient id={lightBands} x2="0" y2="1">
+          <stop stopColor="var(--office-floor-light)" stopOpacity={phase === "night" ? 0.1 : 0.28} />
+          <stop offset="1" stopColor="var(--office-floor-light)" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id={wallLight} x2="0" y2="1">
+          <stop stopColor="var(--office-wall)" />
+          <stop offset="1" stopColor="var(--office-floor)" />
+        </linearGradient>
       </defs>
       <rect width={width} height={height} fill="var(--office-floor)" />
       <rect width={width} height={height} fill={`url(#${floorPattern})`} />
+      <path d={`M${width * 0.24} ${wallHeight}h${width * 0.22}l-${width * 0.085} 108H${width * 0.11}ZM${width * 0.52} ${wallHeight}h${width * 0.17}l-${width * 0.04} 94H${width * 0.44}Z`} fill={`url(#${lightBands})`} pointerEvents="none" />
 
-      <rect width={width} height={WALL_H} fill="var(--office-wall)" />
-      <rect y={WALL_H - 3} width={width} height="3" fill="var(--office-seam)" />
-      {fixtures.windows.map((x) => (
-        <Window key={x} x={x} />
-      ))}
-      {fixtures.shelves.map((x) => (
-        <Shelf key={x} x={x} />
-      ))}
-      {fixtures.taskBoard && <WallTaskBoard board={fixtures.taskBoard} />}
-      {fixtures.laneStrip && <WallLaneStrip strip={fixtures.laneStrip} />}
-      <Plant x={compact ? 26 : 36} y={WALL_H - 6} size={1.1} />
+      <rect width={width} height={wallHeight} fill={`url(#${wallLight})`} />
+      <rect width={width} height={wallHeight} fill={`url(#${wallBricks})`} />
+      <path d={`M0 4H${width}M0 ${wallHeight - 11}H${width}`} stroke="var(--office-paper)" strokeOpacity="0.6" strokeWidth="2" />
+      <rect y={wallHeight - 6} width={width} height="6" fill="var(--office-wood-edge)" />
+      <rect y={wallHeight} width={width} height="4" fill="#3c2415" opacity="0.15" />
+      <path d={`M0 0H${width}V4H0ZM0 ${wallHeight}h3V${height}H0ZM${width - 3} ${wallHeight}h3V${height}h-3Z`} fill="var(--office-frame)" />
+      {lounge && <StudioWindow x={(width - windowWidth) / 2} width={windowWidth} phase={phase} />}
+      <g transform={`translate(0 ${fixtureOffset})`}>
+        {fixtures.shelves.map((x) => <Shelf key={x} x={x} />)}
+        {fixtures.taskBoard && <WallTaskBoard board={fixtures.taskBoard} />}
+        {fixtures.laneStrip && <WallLaneStrip strip={fixtures.laneStrip} />}
+        <Plant x={compact ? 26 : 36} y={WALL_H - 6} size={1.1} />
+      </g>
 
       {zones.map((zone, index) => (
         <g key={zone.id} data-testid={`zone-${zone.id}`}>
@@ -334,12 +393,14 @@ export function RoomBackdrop({
             y={zone.y}
             width={zone.w}
             height={zone.h}
-            rx="18"
+            rx="3"
             fill={ZONE_TINTS[index % ZONE_TINTS.length]}
             stroke="var(--office-seam)"
             {...areaProps(zone)}
+            style={{ filter: "drop-shadow(1px 2px 0 rgb(53 42 37 / 19%))", ...(onAreaClick ? AREA_CLICK_STYLE : {}) }}
           />
-          <text x={zone.x + 14} y={zone.y + 19} fontSize="17" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
+          <rect x={zone.x + 4} y={zone.y + 4} width={zone.w - 8} height={zone.h - 8} rx="1" fill={`url(#${weave})`} stroke="var(--office-paper)" strokeOpacity="0.46" pointerEvents="none" />
+          <text x={zone.x + 14} y={zone.y + 19} fontSize="13" fontFamily="ui-monospace, monospace" fontWeight="700" fill="var(--color-ink)">
             {zone.label}
           </text>
           {alarmZoneIds?.has(zone.id) && (
@@ -364,7 +425,7 @@ export function RoomBackdrop({
                 height={pod.h}
                 rx="12"
                 fill="var(--office-paper)"
-                fillOpacity="0.19"
+                fillOpacity="0.1"
                 {...areaProps(pod)}
               />
             </g>
@@ -374,7 +435,9 @@ export function RoomBackdrop({
 
       {rug && (
         <g aria-hidden="true">
-          <rect x={rug.x} y={rug.y} width={rug.w} height={rug.h} rx="18" fill="var(--color-accent-soft)" stroke="var(--color-accent)" strokeOpacity="0.55" {...areaProps(rug)} />
+          <rect x={rug.x + 2} y={rug.y + 3} width={rug.w} height={rug.h} rx="13" fill="#352a25" opacity="0.19" pointerEvents="none" />
+          <rect x={rug.x} y={rug.y} width={rug.w} height={rug.h} rx="3" fill="var(--office-sage)" stroke="var(--office-seam)" {...areaProps(rug)} />
+          <rect x={rug.x + 4} y={rug.y + 4} width={rug.w - 8} height={rug.h - 8} rx="1" fill={`url(#${weave})`} stroke="var(--office-paper)" strokeOpacity="0.48" pointerEvents="none" />
           <text x={rug.x + 16} y={rug.y + 16} fontSize="13" fontFamily={SANS} fontWeight="600" fill="var(--color-accent)">
             Director
           </text>
@@ -384,7 +447,7 @@ export function RoomBackdrop({
       {lounge && <LoungeBackdrop lounge={lounge} free={loungeFree} onClick={onAreaClick} />}
       <DayTint width={width} height={height} phase={phase} />
 
-      {!compact && <Plant x={width - 30} y={WALL_H - 6} size={0.85} />}
+      {!compact && <Plant x={width - 30} y={wallHeight - 6} size={0.85} />}
     </g>
   )
 }

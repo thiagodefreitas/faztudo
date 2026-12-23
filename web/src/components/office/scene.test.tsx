@@ -296,6 +296,31 @@ describe("OfficeScene", () => {
     expect(screen.queryByTestId("busy-ring-m-claude")).not.toBeInTheDocument()
   })
 
+  it("shows an approval error and leaves the operation available for retry", async () => {
+    const resolve = vi.fn().mockRejectedValueOnce(new Error("Approval was already answered"))
+    await renderScene({ initialSelectedId: "m-codex", onResolveApproval: resolve })
+    const card = screen.getByTestId("mini-approval-card")
+    const merge = within(card).getByRole("button", { name: "Merge" })
+    fireEvent.click(merge)
+    expect(await within(card).findByRole("alert")).toHaveTextContent("Approval was already answered")
+    expect(merge).toBeEnabled()
+    fireEvent.click(merge)
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(within(card).queryByRole("alert")).toBeNull()
+  })
+
+  it("opens a desk in replay without live message or approval buttons", async () => {
+    await renderScene({
+      initialSelectedId: "m-codex",
+      replaying: true,
+      onResolveApproval: vi.fn(),
+      onMessage: vi.fn(),
+    })
+    const panel = screen.getByRole("complementary", { name: "Codex details" })
+    expect(within(panel).queryByRole("button", { name: "Message" })).toBeNull()
+    expect(within(panel).queryByRole("button", { name: "Merge" })).toBeNull()
+  })
+
   it("draws one room with labeled pod areas, a legend and desks in reading order", async () => {
     await renderScene()
 

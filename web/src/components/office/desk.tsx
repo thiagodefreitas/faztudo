@@ -11,6 +11,7 @@ import { CharacterHead2D } from "./character-head-2d"
 import { DESK_H, DESK_W } from "./layout"
 import { type DayPhase, deskWaitStage, type WaitStage, WAIT_STAGE_LABEL } from "./life"
 import type { DeskInfo, DeskState } from "./state"
+import { StudioProp } from "./studio-props-2d"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
 
@@ -217,23 +218,12 @@ function DeskChair2D({
   empty: boolean
   memberId: string
 }) {
-  const backY = faceUp ? 54 : 3
-  const seatY = faceUp ? 45 : 20
+  const backY = faceUp ? 47 : 3
   return (
     <g data-testid={empty ? `empty-chair-${memberId}` : `chair-${memberId}`}>
-      {/* Chair stem & base */}
-      <rect x="57" y={faceUp ? "68" : "26"} width="6" height="6" rx="2" fill="var(--color-agent-2-soft)" />
-      {/* Chair backrest. An empty chair is turned a little and outlined, so it reads as furniture. */}
-      {empty ? (
-        <g transform={`rotate(${faceUp ? 9 : -9} 60 ${backY + 9})`}>
-          <rect x="45" y={backY} width="30" height="18" rx="5" fill="var(--color-agent-2-soft)" stroke="var(--color-muted)" strokeOpacity="0.7" strokeWidth="1.3" />
-          <path d={`M50 ${backY + 6}H70M50 ${backY + 12}H70`} stroke="var(--color-muted)" strokeOpacity="0.55" strokeWidth="1.1" strokeLinecap="round" />
-        </g>
-      ) : (
-        <rect x="42" y={backY} width="36" height="18" rx="7" fill="var(--color-agent-2-soft)" />
-      )}
-      {/* Chair seat cushion & armrests */}
-      <rect x="39" y={seatY} width="42" height="9" rx="4" fill="var(--color-agent-2)" fillOpacity="0.55" />
+      <g transform={empty ? `rotate(${faceUp ? 9 : -9} 60 ${backY + 16})` : undefined}>
+        <StudioProp sprite="chair" x={43} y={backY} width={34} height={faceUp ? 34 : 43} />
+      </g>
     </g>
   )
 }
@@ -338,23 +328,14 @@ function SeatedCharacter2D({
         </g>
       ) : (
         <>
-          <rect
-            x={torsoRect.x}
-            y={torsoRect.y}
-            width={torsoRect.w}
-            height={torsoRect.h}
-            rx="8"
-            fill={`color-mix(in srgb, ${hue.accent} 74%, #b3c2d4)`}
-            stroke={`color-mix(in srgb, ${hue.accent} 66%, #202e44)`}
-            strokeWidth="1"
-          />
-          <path
-            d={`M${torsoRect.x + 9} ${torsoRect.y + 3}H${torsoRect.x + torsoRect.w - 9}`}
-            stroke="#f2f7ff"
-            strokeOpacity="0.45"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
+          <g transform={`translate(${torsoRect.x} ${torsoRect.y}) scale(${torsoRect.w / 28} ${torsoRect.h / 15})`} shapeRendering="crispEdges">
+            <path d="M5 0H23V2H26V5H28V13H25V15H3V13H0V5H2V2H5Z" fill="#263e4d" />
+            <path d="M5 2H23V4H26V12H23V13H5V12H2V4H5Z" fill={`color-mix(in srgb, ${hue.accent} 62%, #b6cba8)`} />
+            <path d="M4 5H6V3H19V5H8V8H4Z" fill={hue.soft} fillOpacity="0.72" />
+            <path d="M19 11H24V7H26V12H23V13H5V12H19Z" fill={hue.accent} />
+            <path d="M8 8H16V12H8Z" fill="#375260" />
+            <path d="M9 9H12V10H9Z" fill="#98d3be" />
+          </g>
         </>
       )}
 
@@ -510,7 +491,7 @@ export function RoomDesk({
       ? hue.accent
       : (SCREEN_STROKE[state] ?? "var(--color-line)")
   const lineStroke =
-    pose.monitorMode === "glow" ? hue.accent : (SCREEN_STROKE[state] ?? "var(--color-faint)")
+    pose.monitorMode === "glow" ? `color-mix(in srgb, ${hue.accent} 40%, #d2f3dd)` : "var(--office-paper)"
   const lit =
     pose.monitorMode === "glow" ||
     pose.monitorMode === "approval" ||
@@ -587,15 +568,8 @@ export function RoomDesk({
 
   const deskElement = (
     <g opacity={dimmed ? 0.65 : 1}>
-      <ellipse cx="60" cy={faceUp ? 49 : 73} rx="49" ry="5" fill="#18243b" fillOpacity="0.10" />
-      <g transform={`translate(0 ${faceUp ? 11 : 35})`}>
-        <rect x="17" y="23" width="5" height="13" rx="2" fill="var(--office-wood-edge)" />
-        <rect x="98" y="23" width="5" height="13" rx="2" fill="var(--office-wood-edge)" />
-        <rect x="9" y="4" width="102" height="25" rx="8" fill="var(--office-wood-edge)" />
-        <rect x="9" width="102" height="24" rx="8" fill="var(--office-wood)" stroke="var(--office-wood-edge)" strokeWidth="0.65" />
-        <path d="M18 5H40M84 6H103" fill="none" stroke="var(--office-wood-highlight)" strokeWidth="1.4" strokeLinecap="round" />
-        <rect x="19" y="9" width="11" height="10" rx="2" fill="var(--office-paper)" />
-      </g>
+      <ellipse cx="62" cy={faceUp ? 47 : 71} rx="50" ry="8" fill="#332523" fillOpacity="0.18" />
+      <StudioProp sprite="desk" x={7} y={faceUp ? 15 : 37} width={106} height={40} />
       {isHuman ? (
         <g data-testid={`nameplate-${member.id}`}>
           <rect
@@ -682,15 +656,15 @@ export function RoomDesk({
         </g>
       )}
 
-      <rect x="56" y={faceUp ? "32" : "54"} width="8" height="3" fill="var(--color-line)" />
+      <rect x="56" y={faceUp ? "32" : "54"} width="8" height="3" rx="1" fill="#3d494a" />
       <rect
         x="44"
         y={faceUp ? "17" : "39"}
         width="32"
         height="16"
-        rx="3.5"
+        rx="0.5"
         fill={pose.monitorMode === "persona_badge" ? hue.soft : "var(--office-monitor)"}
-        stroke={screenStroke}
+        stroke={lit ? screenStroke : "var(--office-wood-edge)"}
         strokeWidth={lit ? 1.6 : 1.2}
       />
 
@@ -704,7 +678,7 @@ export function RoomDesk({
             animate={animate ? { opacity: [0.4, 1, 0.4] } : undefined}
             transition={animate ? { duration: 2.2, repeat: Infinity, ease: "easeInOut" } : undefined}
           />
-          <path d={faceUp ? "M49 27H60" : "M49 49H60"} stroke="var(--color-muted)" strokeWidth="1.5" strokeLinecap="round" />
+          <path d={faceUp ? "M49 27H60" : "M49 49H60"} stroke="var(--office-paper)" strokeOpacity="0.72" strokeWidth="1.1" strokeLinecap="round" />
         </g>
       ) : pose.monitorMode === "persona_badge" && pose.personaBadgeMotif ? (
         <g
@@ -731,7 +705,10 @@ export function RoomDesk({
           <path d={faceUp ? "M49 27H60" : "M49 49H60"} />
         </g>
       )}
-      <rect x="47" y={faceUp ? "35" : "59"} width="26" height="5" rx="2" fill="var(--color-canvas)" stroke="var(--color-line)" />
+      <g transform={`translate(46 ${faceUp ? 35 : 57})`} shapeRendering="crispEdges">
+        <path d="M2 0H26L28 5H0Z" fill="#3f514f" stroke="#304240" strokeWidth="0.65" />
+        <path d="M3 2H25M2 3.5H26" stroke="#ccdbc9" strokeWidth="0.7" strokeDasharray="1.15 1.15" />
+      </g>
 
       {/* Small progress pulse on the desk front while running. */}
       {state === "working" && (
@@ -947,16 +924,16 @@ export function RoomDesk({
             {hoverMeta}
           </text>
         </g>
-        <text x="60" y={faceUp ? "91" : "85"} textAnchor="middle" fontSize="18" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
+        <text x="60" y={faceUp ? "91" : "85"} textAnchor="middle" fontSize="15" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
           {clip(member.display_name, 12)}
         </text>
         {runLine && !dimmed && (
           <text
             data-testid={`run-line-${member.id}`}
-            x="8"
+            x="60"
             y={faceUp ? "106" : "100"}
-            textAnchor="start"
-            fontSize="12"
+            textAnchor="middle"
+            fontSize="11"
             fontFamily={SANS}
             fill="var(--color-muted)"
             clipPath={`url(#desk-copy-${member.id})`}
