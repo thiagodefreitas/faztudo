@@ -42,6 +42,16 @@ func (a *API) laneCommand(ctx context.Context, c domain.Channel, members []domai
 		return
 	}
 	handle, lane := strings.ToLower(strings.TrimPrefix(f[1], "@")), f[2]
+	// The message's snapshot can precede a settings edit. Load the channel
+	// under the same lock as the settings handler before writing it back.
+	a.orgMu.Lock()
+	defer a.orgMu.Unlock()
+	latest, err := a.Store.Channel(ctx, c.ID)
+	if err != nil {
+		say("error", "Could not load the current channel settings.")
+		return
+	}
+	c = latest
 	overrides := map[string]string{}
 	for k, v := range c.LaneOverrides {
 		overrides[k] = v

@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import type { Message, OutputLine, StreamEvent } from "../types"
+import { groupChannels } from "../lib/projects"
+import type { Channel, Message, Org, OutputLine, StreamEvent } from "../types"
 import { applyEvent } from "./cache"
 import { qk } from "./keys"
 
@@ -26,6 +27,19 @@ describe("applyEvent", () => {
     expect(qc.getQueryData(qk.output("other"))).toBe(otherOutput)
     expect(qc.getQueryState(qk.messages("other"))?.dataUpdatedAt).toBe(beforeMessages)
     expect(qc.getQueryState(qk.output("other"))?.dataUpdatedAt).toBe(beforeOutput)
+  })
+
+  it("groups a new channel under the project from the preceding event", () => {
+    const qc = new QueryClient()
+    const original = { handle: "studio", name: "Studio", channels: [], departments: [], specialists: [] }
+    qc.setQueryData<Org>(qk.org, { director_id: "ada", departments: [], projects: [original] })
+    applyEvent(qc, { ...outputEvent(1), type: "project.updated", payload: { ...original, channels: ["studio-design"] } })
+    applyEvent(qc, { ...outputEvent(2), type: "channel.created", payload: { id: "c1", name: "studio-design", kind: "project", visibility: "public", member_ids: ["ada"] } })
+    const projects = qc.getQueryData<Org>(qk.org)!.projects
+    const channels = qc.getQueryData<Channel[]>(qk.channels)!
+    const grouped = groupChannels(channels, projects)
+    expect(grouped.groups[0]?.channels.map((channel) => channel.id)).toEqual(["c1"])
+    expect(grouped.rest).toEqual([])
   })
 
   it("applies lesson events to the cached list without a refetch", () => {

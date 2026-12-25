@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate, useSearch } from "@tanstack/react-router"
-import { lazy, type ReactNode, Suspense, useMemo, useRef, useState } from "react"
+import { lazy, type ReactNode, Suspense, useRef, useState } from "react"
 import { api } from "../../api/client"
 import { cx } from "../../lib/cx"
 import { channelsOfProject, isAssigned } from "../../lib/projects"
@@ -89,8 +89,8 @@ export function OfficeStudio({ mode, renderScene }: {
   const [taskOpen, setTaskOpen] = useState(false)
   const projects = org?.projects.filter((project) => !project.archived) ?? []
   const project = projects.find((item) => item.handle === projectHandle)
-  const projectChannels = useMemo(() => project ? channelsOfProject(project, channels) : undefined, [project, channels])
-  const channelIds = useMemo(() => projectChannels ? new Set(projectChannels.map(({ id }) => id)) : undefined, [projectChannels])
+  const projectChannels = project ? channelsOfProject(project, channels) : undefined
+  const channelIds = projectChannels ? new Set(projectChannels.map(({ id }) => id)) : undefined
   const members = project
     ? workspaceMembers.filter((member) => member.kind === "human" || isAssigned(project, departments, member.handle))
     : workspaceMembers

@@ -7,7 +7,7 @@ export function channelsOfProject(project: Project, channels: Channel[]): Channe
   return channels.filter((channel) => project.channels.some((name) => same(name, channel.name)))
 }
 
-export function projectOfChannel(channel: Channel, projects: Project[]): Project | undefined {
+export function projectOfChannel(channel: Pick<Channel, "name">, projects: Project[]): Project | undefined {
   return projects.find((project) => project.channels.some((name) => same(name, channel.name)))
 }
 

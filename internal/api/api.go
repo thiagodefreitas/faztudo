@@ -431,13 +431,15 @@ func (a *API) createChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v struct {
-		Name        string             `json:"name"`
-		Kind        domain.ChannelKind `json:"kind"`
-		Visibility  domain.Visibility  `json:"visibility"`
-		Topic       string             `json:"topic"`
-		RepoPath    string             `json:"repo_path"`
-		TestCommand string             `json:"test_command"`
-		MemberIDs   []string           `json:"member_ids"`
+		Name         string             `json:"name"`
+		Kind         domain.ChannelKind `json:"kind"`
+		Visibility   domain.Visibility  `json:"visibility"`
+		Topic        string             `json:"topic"`
+		RepoPath     string             `json:"repo_path"`
+		TestCommand  string             `json:"test_command"`
+		MemberIDs    []string           `json:"member_ids"`
+		Project      string             `json:"project_handle"`
+		DefaultAgent string             `json:"default_agent_id"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -446,7 +448,7 @@ func (a *API) createChannel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad_request", "name required")
 		return
 	}
-	c := domain.Channel{ID: store.NewID(), Name: v.Name, Kind: v.Kind, Visibility: v.Visibility, Topic: v.Topic, RepoPath: v.RepoPath, TestCommand: v.TestCommand, MemberIDs: v.MemberIDs}
+	c := domain.Channel{ID: store.NewID(), Name: v.Name, Kind: v.Kind, Visibility: v.Visibility, Topic: v.Topic, RepoPath: v.RepoPath, TestCommand: v.TestCommand, MemberIDs: v.MemberIDs, DefaultAgentID: v.DefaultAgent}
 	if c.Kind == "" {
 		c.Kind = domain.ChannelTeam
 	}
@@ -460,21 +462,76 @@ func (a *API) createChannel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad_request", "invalid channel name, kind or visibility")
 		return
 	}
+	if c.DefaultAgentID != "" && !a.validDefaultAgent(w, r, c) {
+		return
+	}
 	if err := validateRepo(r.Context(), c.RepoPath); err != nil {
 		fail(w, 400, "bad_request", err.Error())
+		return
+	}
+	a.orgMu.Lock()
+	defer a.orgMu.Unlock()
+	if v.Project != "" {
+		a.createChannelInProject(w, r, v.Project, c)
 		return
 	}
 	if _, ok := a.append(w, r, events.Human(current(r).ID), events.ChannelCreated, c.ID, "", c); ok {
 		respond(w, 201, c)
 	}
 }
-func (a *API) patchChannel(w http.ResponseWriter, r *http.Request) {
-	if !humanOnly(w, r, "change channel settings") {
+func (a *API) createChannelInProject(w http.ResponseWriter, r *http.Request, handle string, c domain.Channel) {
+	if c.Kind != domain.ChannelProject || c.Visibility == domain.VisibilityDirect {
+		fail(w, 400, "bad_request", "a project channel needs project kind and public or private visibility")
 		return
 	}
-	c, e := a.Store.Channel(r.Context(), r.PathValue("id"))
-	if e != nil || !visible(c, current(r).ID) {
-		fail(w, 404, "not_found", "resource not found")
+	projects, err := a.Store.Projects(r.Context())
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	index := slices.IndexFunc(projects, func(p domain.Project) bool { return strings.EqualFold(p.Handle, handle) })
+	if index < 0 {
+		fail(w, 404, "not_found", "project not found")
+		return
+	}
+	p := projects[index]
+	if p.Archived {
+		fail(w, 409, "conflict", "project is archived")
+		return
+	}
+	owner, hasOwner := org.ProjectOfChannel(projects, c.Name)
+	if hasOwner && !strings.EqualFold(owner.Handle, p.Handle) {
+		fail(w, 409, "conflict", "channel name belongs to another project")
+		return
+	}
+	if !hasOwner {
+		p.Channels = append(p.Channels, c.Name)
+	}
+	if err := a.Store.AppendProjectChannel(r.Context(), events.Human(current(r).ID), p, c); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			fail(w, 409, "conflict", "channel name already used")
+		} else {
+			failErr(w, err)
+		}
+		return
+	}
+	respond(w, 201, c)
+}
+func (a *API) validDefaultAgent(w http.ResponseWriter, r *http.Request, c domain.Channel) bool {
+	members, err := a.Store.Members(r.Context())
+	if err != nil {
+		failErr(w, err)
+		return false
+	}
+	if _, ok := channelAgent(c, c.DefaultAgentID, members); !ok {
+		fail(w, 400, "bad_request", "default_agent_id must be an agent member of the channel")
+		return false
+	}
+	return true
+}
+
+func (a *API) patchChannel(w http.ResponseWriter, r *http.Request) {
+	if !humanOnly(w, r, "change channel settings") {
 		return
 	}
 	var v struct {
@@ -488,6 +545,13 @@ func (a *API) patchChannel(w http.ResponseWriter, r *http.Request) {
 		LaneOverrides *map[string]string `json:"lane_overrides"`
 	}
 	if !decode(w, r, &v) {
+		return
+	}
+	a.orgMu.Lock()
+	defer a.orgMu.Unlock()
+	c, e := a.Store.Channel(r.Context(), r.PathValue("id"))
+	if e != nil || !visible(c, current(r).ID) {
+		fail(w, 404, "not_found", "resource not found")
 		return
 	}
 	if v.Name != nil {
@@ -512,16 +576,8 @@ func (a *API) patchChannel(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad_request", "invalid channel name, kind or visibility")
 		return
 	}
-	if c.DefaultAgentID != "" {
-		members, err := a.Store.Members(r.Context())
-		if err != nil {
-			failErr(w, err)
-			return
-		}
-		if _, ok := channelAgent(c, c.DefaultAgentID, members); !ok {
-			fail(w, 400, "bad_request", "default_agent_id must be an agent member of the channel")
-			return
-		}
+	if c.DefaultAgentID != "" && !a.validDefaultAgent(w, r, c) {
+		return
 	}
 	if v.LaneOverrides != nil {
 		members, err := a.Store.Members(r.Context())

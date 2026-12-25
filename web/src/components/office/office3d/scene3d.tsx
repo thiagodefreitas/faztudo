@@ -1360,8 +1360,6 @@ export function Office3DScene({
     if (scopeSeen.current === scope) return
     scopeSeen.current = scope
     showOverview("home")
-    // This resets local camera targets only when the project changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope])
   const fitSeen = useRef(fitRequest)
   useEffect(() => {

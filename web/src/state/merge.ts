@@ -1,4 +1,4 @@
-import type { Approval, Lane } from "../types"
+import type { Approval, Lane, Project } from "../types"
 
 // Resolved is final: a pending copy never replaces a resolved one, whichever
 // side holds it. Otherwise the fetched list is the truth.
@@ -42,5 +42,15 @@ export function replaceById<T extends { id: string }>(list: T[], item: T): T[] {
   if (index === -1) return [...list, item]
   const copy = list.slice()
   copy[index] = item
+  return copy
+}
+
+
+export function replaceProject(list: readonly Project[], project: Project): Project[] {
+  const handle = project.handle.toLowerCase()
+  const index = list.findIndex((entry) => entry.handle.toLowerCase() === handle)
+  if (index === -1) return [...list, project]
+  const copy = list.slice()
+  copy[index] = project
   return copy
 }

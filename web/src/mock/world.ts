@@ -1298,6 +1298,19 @@ export class MockWorld {
     if (!NAME_RE.test(body.name)) return err(400, "bad_request", "name must be lowercase words separated by dashes")
     if (body.repo_path && !isMockGitPath(body.repo_path)) return err(400, "bad_request", REPO_ERROR)
     if (this.channels.some((channel) => channel.name === body.name)) return err(409, "conflict", "channel name already used")
+    const handle = body.project_handle?.toLowerCase()
+    const project = handle ? this.projects.find((item) => item.handle.toLowerCase() === handle) : undefined
+    if (body.project_handle) {
+      if (body.kind !== "project" || body.visibility === "direct") return err(400, "bad_request", "a project channel needs project kind and public or private visibility")
+      if (!project) return err(404, "not_found", "project not found")
+      if (project.archived) return err(409, "conflict", "project is archived")
+      const owner = projectOfChannel({ name: body.name }, this.projects)
+      if (owner && owner !== project) return err(409, "conflict", "channel name belongs to another project")
+    }
+    const memberIds = body.member_ids ?? this.members.map((member) => member.id)
+    if (body.default_agent_id && !this.members.some((member) =>
+      member.kind === "agent" && member.id === body.default_agent_id && memberIds.includes(member.id),
+    )) return err(400, "bad_request", "default_agent_id must be an agent member of the channel")
     const channel: Channel = {
       id: ulid(this.clock.now()),
       name: body.name,
@@ -1305,10 +1318,15 @@ export class MockWorld {
       visibility: body.visibility,
       ...(body.topic ? { topic: body.topic } : {}),
       ...(body.repo_path ? { repo_path: body.repo_path } : {}),
-      member_ids: body.member_ids ?? this.members.map((member) => member.id),
+      member_ids: memberIds,
+      ...(body.default_agent_id ? { default_agent_id: body.default_agent_id } : {}),
       unread: 0,
     }
     this.channels.push(channel)
+    if (project && !project.channels.some((name) => name.toLowerCase() === channel.name)) {
+      project.channels = [...project.channels, channel.name]
+      this.emit("project.updated", undefined, project, `human:${this.me.id}`)
+    }
     this.emit("channel.created", channel.id, channel, `human:${this.me.id}`)
     return ok(structuredClone(channel))
   }
@@ -1318,6 +1336,10 @@ export class MockWorld {
     if (!channel) return err(404, "not_found", "channel not found")
     if (body.name !== undefined) {
       if (!NAME_RE.test(body.name)) return err(400, "bad_request", "name must be lowercase words separated by dashes")
+      if (body.name !== channel.name && projectOfChannel({ name: body.name }, this.projects) &&
+        this.channels.some((item) => item.id !== id && item.name === body.name)) {
+        return err(409, "conflict", "channel name already used")
+      }
       channel.name = body.name
     }
     if (body.topic !== undefined) channel.topic = body.topic

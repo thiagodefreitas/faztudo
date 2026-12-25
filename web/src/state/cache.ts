@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { Lesson, Member, Message, NoticeItem, OutputLine, StreamEvent, Suggestion, Task } from "../types"
+import type { Lesson, Member, Message, NoticeItem, Org, OutputLine, Project, StreamEvent, Suggestion, Task } from "../types"
 import { qk } from "./keys"
-import { replaceById } from "./merge"
+import { replaceById, replaceProject } from "./merge"
 import { emptySnapshot, reduce } from "./reduce"
 
 function messageChannel(qc: QueryClient, event: StreamEvent): string | undefined {
@@ -26,7 +26,24 @@ export function applyEvent(qc: QueryClient, event: StreamEvent): void {
   if (!Number.isFinite(event.seq) || event.seq <= lastSeq) return
   // Keep this cursor for every event, including events without a local projection.
   qc.setQueryData(qk.seq, event.seq)
-  if (event.type === "project.updated" || event.type === "department.updated") {
+  if (event.type === "project.updated") {
+    const project = event.payload as Project | null
+    if (typeof project?.handle === "string" && typeof project.name === "string") {
+      const updated = {
+        ...project,
+        channels: project.channels ?? [],
+        departments: project.departments ?? [],
+        specialists: project.specialists ?? [],
+      }
+      qc.setQueryData<Org>(qk.org, (current) => current && {
+        ...current,
+        projects: replaceProject(current.projects, updated),
+      })
+    }
+    void qc.invalidateQueries({ queryKey: qk.org })
+    return
+  }
+  if (event.type === "department.updated") {
     void qc.invalidateQueries({ queryKey: qk.org })
   }
   if (event.type === "routine.updated" || event.type === "routine.removed" || event.type === "routine.cursor") {

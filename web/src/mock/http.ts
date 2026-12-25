@@ -126,6 +126,8 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
         name,
         kind: kind as "team",
         visibility: visibility as "public",
+        ...(text(body.project_handle) ? { project_handle: text(body.project_handle) } : {}),
+        ...(text(body.default_agent_id) ? { default_agent_id: text(body.default_agent_id) } : {}),
         ...(text(body.topic) ? { topic: text(body.topic) } : {}),
         ...(text(body.repo_path) ? { repo_path: text(body.repo_path) } : {}),
         ...(Array.isArray(body.member_ids) ? { member_ids: body.member_ids.filter((id): id is string => typeof id === "string") } : {}),

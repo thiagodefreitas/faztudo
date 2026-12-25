@@ -65,9 +65,8 @@ describe("CreateProjectDialog", () => {
   it("derives the handle and the first channel from the name, then creates the project and its channels", async () => {
     const user = userEvent.setup()
     const created: Project = { handle: "launch-week", name: "Launch week", lead: "writer", channels: ["launch-week-dev"], departments: ["engineering"], specialists: ["writer"] }
-    const createProject = vi.spyOn(api, "createProject").mockResolvedValue(created)
-    const createChannel = vi.spyOn(api, "createChannel").mockResolvedValue(channel("c-new", "launch-week-dev"))
-    const patchChannel = vi.spyOn(api, "patchChannel").mockResolvedValue(channel("c-new", "launch-week-dev", { default_agent_id: writer.id }))
+    const createProject = vi.spyOn(api, "createProject").mockResolvedValue({ ...created, channels: [] })
+    const createChannel = vi.spyOn(api, "createChannel").mockResolvedValue(channel("c-new", "launch-week-dev", { default_agent_id: writer.id }))
     const onCreated = vi.fn()
     await mount(<CreateProjectDialog open onOpenChange={() => undefined} onCreated={onCreated} />)
 
@@ -85,7 +84,6 @@ describe("CreateProjectDialog", () => {
       handle: "launch-week",
       name: "Launch week",
       lead: "writer",
-      reserve_channels: ["launch-week-dev"],
       departments: ["engineering"],
       specialists: ["writer"],
     })
@@ -94,7 +92,7 @@ describe("CreateProjectDialog", () => {
     expect(body.name).toBe("launch-week-dev")
     expect(body.kind).toBe("project")
     expect(body.member_ids).toEqual(expect.arrayContaining([ada.id, writer.id, coder.id, reviewer.id]))
-    expect(patchChannel).toHaveBeenCalledWith("c-new", { default_agent_id: writer.id })
+    expect(body).toMatchObject({ project_handle: "launch-week", default_agent_id: writer.id })
   })
 
   it("rejects a bad handle and a bad channel name before calling the server", async () => {
@@ -159,8 +157,6 @@ describe("CreateTeamChannelDialog", () => {
     const user = userEvent.setup()
     const made = channel("c9", "faztudo-design", { member_ids: [ada.id, coder.id, reviewer.id] })
     const createChannel = vi.spyOn(api, "createChannel").mockResolvedValue(made)
-    const patchChannel = vi.spyOn(api, "patchChannel").mockResolvedValue({ ...made, default_agent_id: coder.id })
-    const patchProject = vi.spyOn(api, "patchProject").mockResolvedValue({ ...org.projects[0]!, channels: ["faztudo-dev", "faztudo-design"] })
     const onCreated = vi.fn()
     await mount(<CreateTeamChannelDialog project={org.projects[0]!} open onOpenChange={() => undefined} onCreated={onCreated} />)
 
@@ -182,9 +178,7 @@ describe("CreateTeamChannelDialog", () => {
     expect(body).toMatchObject({ name: "faztudo-design", kind: "project", visibility: "public", topic: "Screens" })
     expect(body.member_ids).toEqual(expect.arrayContaining([ada.id, coder.id, bob.id]))
     expect(body.member_ids).not.toContain(reviewer.id)
-    expect(patchChannel).toHaveBeenCalledWith("c9", { default_agent_id: coder.id })
-    expect(patchProject).toHaveBeenCalledWith("faztudo", { reserve_channels: ["faztudo-design"] })
-    expect(patchProject.mock.invocationCallOrder[0]).toBeLessThan(createChannel.mock.invocationCallOrder[0]!)
+    expect(body).toMatchObject({ project_handle: "faztudo", default_agent_id: coder.id })
   })
 
   it("drops the default agent when that agent is unpicked", async () => {

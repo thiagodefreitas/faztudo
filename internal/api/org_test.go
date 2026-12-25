@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -262,6 +263,56 @@ func TestProjectsAreCreatedAndChangedByHumans(t *testing.T) {
 	f.do(t, "PATCH", "/api/v1/projects/launch", `{"lead":""}`, 200, &p)
 	if p.Lead != "" || p.Name != "Launch 2" {
 		t.Fatalf("lead not cleared: %+v", p)
+	}
+}
+
+func TestCreateProjectChannelAppliesRoutingBeforeFirstMessage(t *testing.T) {
+	f := newOrgFixture(t)
+	var c domain.Channel
+	body := `{"name":"design","kind":"project","project_handle":"faztudo","default_agent_id":"` + f.coder.ID +
+		`","member_ids":["` + f.human.ID + `","` + f.coder.ID + `","` + f.review.ID + `"]}`
+	f.do(t, "POST", "/api/v1/channels", body, 201, &c)
+	if c.DefaultAgentID != f.coder.ID {
+		t.Fatalf("new channel default agent = %s", c.DefaultAgentID)
+	}
+	f.post(t, c, "Review the design")
+	f.post(t, c, "@reviewer review it")
+	if !slices.Equal(f.who.handles, []string{"coder"}) {
+		t.Fatalf("routed first messages to %v, want coder only", f.who.handles)
+	}
+	f.do(t, "POST", "/api/v1/channels", `{"name":"design"}`, 409, nil)
+	f.do(t, "PATCH", "/api/v1/channels/"+f.team.ID, `{"name":"design"}`, 409, nil)
+}
+
+func TestCreateProjectChannelDoesNotClaimConcurrentStandaloneChannel(t *testing.T) {
+	f := newOrgFixture(t)
+	sent := make(chan struct{})
+	create := func(body string) <-chan int {
+		result := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest("POST", "/api/v1/channels", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr, req.Host = "127.0.0.1:1234", "127.0.0.1"
+			rec := httptest.NewRecorder()
+			<-sent
+			f.h.ServeHTTP(rec, req)
+			result <- rec.Code
+		}()
+		return result
+	}
+	project := create(`{"name":"design","kind":"project","project_handle":"faztudo"}`)
+	standalone := create(`{"name":"design"}`)
+	close(sent)
+	projectStatus, standaloneStatus := <-project, <-standalone
+	if !((projectStatus == 201 && standaloneStatus == 409) || (projectStatus == 409 && standaloneStatus == 201)) {
+		t.Fatalf("project status %d, standalone status %d", projectStatus, standaloneStatus)
+	}
+	p, err := f.h.Store.Project(context.Background(), "faztudo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(p.Channels, "design") != (projectStatus == 201) {
+		t.Fatalf("incorrect project linkage after race: %v", p.Channels)
 	}
 }
 

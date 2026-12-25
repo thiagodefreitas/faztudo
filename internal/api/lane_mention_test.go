@@ -8,6 +8,19 @@ import (
 	"github.com/thiagodefreitas/faztudo/internal/events"
 )
 
+func TestLaneCommandPreservesSettingsChangedAfterMessageSnapshot(t *testing.T) {
+	f := newThreadFixture(t)
+	f.do(t, "PATCH", "/api/v1/channels/"+f.team.ID, `{"name":"updated","default_agent_id":"`+f.coder.ID+`"}`, 200, nil)
+	f.h.laneCommand(context.Background(), f.team, []domain.Member{f.coder}, "/lane coder default")
+	channel, err := f.h.Store.Channel(context.Background(), f.team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if channel.Name != "updated" || channel.DefaultAgentID != f.coder.ID {
+		t.Fatalf("lane command overwrote current settings: %+v", channel)
+	}
+}
+
 // "/lane @coder <lane>" is the same channel command as "/lane coder <lane>".
 // The mention must not suppress it, and it must start no agent.
 func TestLaneCommandAcceptsLeadingMention(t *testing.T) {

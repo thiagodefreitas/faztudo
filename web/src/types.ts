@@ -425,6 +425,8 @@ export interface ChannelCreate {
   topic?: string
   repo_path?: string
   member_ids?: ID[]
+  project_handle?: string
+  default_agent_id?: ID
 }
 
 export interface ChannelPatch {

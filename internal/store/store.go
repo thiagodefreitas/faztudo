@@ -283,6 +283,34 @@ func (s *Store) Append(ctx context.Context, d events.Draft) (events.Event, error
 	return e, nil
 }
 
+// AppendProjectChannel records the project linkage and makes the channel
+// visible in one transaction. Subscribers see the project update first.
+func (s *Store) AppendProjectChannel(ctx context.Context, actor events.Actor, p domain.Project, c domain.Channel) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, draft := range []events.Draft{
+		{Type: events.ProjectUpdated, Actor: actor, Payload: p},
+		{Type: events.ChannelCreated, Actor: actor, ChannelID: c.ID, Payload: c},
+	} {
+		payload, err := json.Marshal(draft.Payload)
+		if err != nil {
+			return err
+		}
+		if _, err := appendTx(ctx, tx, draft, payload); err != nil {
+			return storeError(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.wake()
+	return nil
+}
+
 func storeError(err error) error {
 	var sqlErr *sqlite.Error
 	if errors.As(err, &sqlErr) && sqlErr.Code()&255 == 19 {

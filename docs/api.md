@@ -369,7 +369,7 @@ interface NoticeAction {
 | POST | `/api/v1/tasks/{id}/dismiss` | humans only. Dismiss a failed task and its failed runs from Needs you; returns the failed `Task` with `dismissed_at` and `dismissed_by`. Repeated calls are idempotent; 409 for other states. Emits `task.updated` and `run.updated` for failed runs. No worktree change |
 | POST | `/api/v1/routines/{handle}/run` | start the routine now, on or off; humans only; 202 `{status: "started"}`, or 409 with the reason in `message` when it cannot run now (lane health, no assignment, daily limit, already running) |
 | GET | `/api/v1/channels` | channels the caller can see |
-| POST | `/api/v1/channels` | create `{name, kind?, visibility?, topic?, repo_path?, member_ids?}`; kind defaults to `team`, visibility to `public` |
+| POST | `/api/v1/channels` | create `{name, kind?, visibility?, topic?, repo_path?, member_ids?, project_handle?, default_agent_id?}`; kind defaults to `team`, visibility to `public` |
 | PATCH | `/api/v1/channels/{id}` | humans only (403 for an agent); update name, topic, repo_path, test_command, default_agent_id, lane_overrides, members; a non-empty `repo_path` must be a git work tree, a non-empty `default_agent_id` must be an agent member of the channel, and every `lane_overrides` entry must name an agent and one of its lanes (400 otherwise); `lane_overrides` replaces the whole map |
 | GET | `/api/v1/channels/{id}/bridge-bindings` | humans only; list Signal bindings for a visible channel with `conversation`, `recipients`, and `outbound_agents` |
 | PATCH | `/api/v1/channels/{id}/bridge-bindings/{conversation}` | humans only; set `{outbound_agents}` to `send`, `draft`, or `off` for a configured binding; use a URL encoded conversation key |
@@ -407,6 +407,12 @@ interface NoticeAction {
 | PATCH | `/api/v1/lanes/{id}` | set `{capacity?, health_override?, manual_window?}` (capacity must be at least 1; health_override records the reason as a manual override) |
 | POST | `/api/v1/lanes/{id}/probe` | refresh this lane's usage now |
 | GET | `/api/v1/health` | `{ok, version, api}` without auth on loopback; `{ok}` only on the LAN listener |
+
+Create a project channel with `kind: "project"` and `project_handle`.
+The channel and project linkage are saved together. A name already used
+by a channel or another project returns 409. Set `default_agent_id`
+to an agent member of the channel so it can answer plain messages
+from the first post.
 
 Use `reserve_channels` to append names before creating their channels.
 A reservation refuses an existing channel unless the project already
