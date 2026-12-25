@@ -1,4 +1,4 @@
-import { useId, useState } from "react"
+import { type ReactNode, useId, useState } from "react"
 import { cx } from "../../../lib/cx"
 import type { Member } from "../../../types"
 import { type AgentLink, type OfficeMoment, WAIT_STAGE_LABEL, type WaitStage } from "../life"
@@ -28,6 +28,7 @@ function plural(count: number, one: string, many: string): string {
 export function RoomOverlay({
   placement,
   defaultOpen = false,
+  cameraControls,
   members,
   desks,
   taskNotes,
@@ -47,6 +48,7 @@ export function RoomOverlay({
   // block above the 2D fallback.
   placement: "bar" | "block"
   defaultOpen?: boolean
+  cameraControls?: ReactNode
   members: readonly Member[]
   desks: readonly DeskInfo[]
   taskNotes: readonly TaskBoardNote[]
@@ -86,7 +88,8 @@ export function RoomOverlay({
           : "flex-col items-start",
       )}
     >
-      {(waitByMember.size > 0 || alarms.length > 0) && (
+      {cameraControls}
+      {!cameraControls && (waitByMember.size > 0 || alarms.length > 0) && (
         <ul
           data-testid="office3d-needs-you"
           aria-label="Needs you"

@@ -1,47 +1,47 @@
 import * as Dialog from "@radix-ui/react-dialog"
-import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
+import { QueryClientContext } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { motion } from "motion/react"
-import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { api } from "../../api/client"
+import { type MouseEvent, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cx } from "../../lib/cx"
 import { plainPreview } from "../../lib/inbox"
 import { displayPct } from "../../lib/lane-format"
 import { primaryWindow } from "../../lib/lanes"
 import type { ThemeChoice } from "../../lib/theme"
 import { formatAge, formatElapsed } from "../../lib/time"
-import { useOpenDirect } from "../../state/direct"
-import { qk } from "../../state/keys"
-import { replaceById } from "../../state/merge"
 import { useAllMessages, useRuns } from "../../state/queries"
 import type { Approval, Channel, Department, ID, Lane, Member, Run, RunState } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 import { HealthBadge } from "../lanes"
 import { Markdown } from "../markdown"
-import { WorkspaceNav } from "../sidebar"
 import { avatarState, deriveLaneMeterBars, deriveTaskBoardNotes } from "./avatar"
 import { DeskStateBadge, RoomDesk } from "./desk"
-import { DESK_H, DESK_W, layoutRoom, roomAreas } from "./layout"
+import { DESK_H, DESK_W, layoutRoom, layoutWallFixtures, type Rect, roomAreas } from "./layout"
 import { agentLinks, COURIER_MS, couriers as courierList, dayPhase, officeMoments, whereabouts } from "./life"
 import {
   ActivityBubbles,
   activityDesks,
+  BreakFigure,
   Couriers,
   HandoffLinks,
   LoungeFigures,
   MomentBanners,
   MomentEffects,
   momentsByZone,
+  useIdleVisit,
   useLoungeSeats,
   useWalks,
   Walkers,
 } from "./life-layers"
 import { AreaLabelTargets, RoomBackdrop } from "./room"
-import { type DeskInfo, useOfficeDesks, useReducedMotion } from "./state"
+import { type DeskInfo, STUDIO_WIDE, useOfficeMedia } from "./state"
 import { handleRoomKey, useRoomGestures, useRoomView } from "./use-room-view"
-import { layoutSignature, viewGeometry, ZOOM_STEP } from "./zoom"
+import { isFit, layoutSignature, stateForRect, viewGeometry, ZOOM_STEP } from "./zoom"
 import { ZoomControls } from "./zoom-controls"
-import { ActivityFeed, OfficeHudControls, OfficeReplayBar, SteerBox, useOfficeHud } from "./hud"
+import { FloorGuide, type WalkStop } from "./floor-guide"
+import { breakPoint, canStandAt, deskFeet, floorObstacles, floorPath, floorWalkBounds, type FloorPlace, type FloorPoint } from "./floor-path"
+import { StudioPortrait } from "./studio-work"
+import { OfficeStudio } from "./studio"
 
 const RUN_STATE_LABEL: Record<RunState, string> = {
   queued: "Queued",
@@ -90,19 +90,6 @@ export function deskMatchesLegend(desk: DeskInfo, active: ReadonlySet<LegendKey>
   if (active.size === 0) return true
   const key = deskLegendKey(desk)
   return key !== null && active.has(key)
-}
-
-function useOfficeMedia(query: string): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      if (typeof matchMedia !== "function") return () => undefined
-      const media = matchMedia(query)
-      media.addEventListener?.("change", listener)
-      return () => media.removeEventListener?.("change", listener)
-    },
-    () => typeof matchMedia === "function" && matchMedia(query).matches,
-    () => false,
-  )
 }
 
 export function useCompactRoom(): boolean {
@@ -171,8 +158,13 @@ export interface OfficeSceneProps {
   selectedId?: string | null | undefined
   onSelectedChange?: ((id: string | null) => void) | undefined
   // Bumped by the page to fit the room, for the F shortcut.
+  studio?: boolean
+  studioScope?: string
+  playerId?: ID | undefined
+  workRail?: ReactNode
+  deskReturnFocus?: HTMLElement | undefined
   fitRequest?: number | undefined
-  locateRequest?: { id: ID } | undefined
+  locateRequest?: { id: ID | null } | undefined
   // Extra content for the desk panel, such as the steer box.
   renderDeskExtra?: ((desk: DeskInfo) => ReactNode) | undefined
   onOpenApproval?: (desk: DeskInfo) => void
@@ -217,6 +209,11 @@ function OfficeSceneBody({
   initialSelectedId,
   selectedId: selectedProp,
   onSelectedChange,
+  studio = false,
+  studioScope = "",
+  playerId,
+  workRail,
+  deskReturnFocus,
   fitRequest,
   locateRequest,
   renderDeskExtra,
@@ -285,8 +282,8 @@ function OfficeSceneBody({
   const [measured, setMeasured] = useState<number | null>(null)
   const layoutAspect = measured === null ? undefined : Math.max(0.2, Math.round(measured * 10) / 10)
   const room = useMemo(
-    () => layoutRoom(desks, { departments, compact, aspect: layoutAspect, lounge: true }),
-    [desks, departments, compact, layoutAspect],
+    () => layoutRoom(desks, { departments, compact, aspect: layoutAspect, lounge: true, studio }),
+    [desks, departments, compact, layoutAspect, studio],
   )
   const areas = useMemo(() => roomAreas(room), [room])
   const empty = desks.length === 0
@@ -374,24 +371,135 @@ function OfficeSceneBody({
   const filterLounge = legendOn.length > 0
   const loungeFigures = filterLounge ? loungePlaces.slots.filter(({ id }) => id === selectedId) : loungePlaces.slots
   const loungeFree = filterLounge ? loungeFigures.length : loungeIds.length
-  const locateSeen = useRef<{ request: { id: ID }; layout: string } | undefined>(undefined)
-  const focusRect = view.focusRect
-  useEffect(() => {
-    if (!locateRequest || locateRequest.id !== selectedId) return
-    if (locateSeen.current?.request === locateRequest && locateSeen.current.layout === sig) return
-    locateSeen.current = { request: locateRequest, layout: sig }
-    const seat = seatById.get(locateRequest.id)
-    if (room.lounge && loungeSet.has(locateRequest.id)) {
-      focusRect(room.lounge)
-    } else if (seat) {
-      focusRect({ x: seat.x, y: seat.y, w: DESK_W * seat.scale, h: DESK_H * seat.scale })
-    }
-  }, [locateRequest, selectedId, sig, focusRect, seatById, room.lounge, loungeSet])
   const walkLayout = useMemo(() => room.seats.map(({ desk, x, y, facing, scale }) =>
     `${desk.member.id}:${x}:${y}:${facing}:${scale}`,
   ).join("|"), [room.seats])
-  const { walks, done: walkDone } = useWalks(loungePlaces.slots, room, seatOf, `${sig}/${walkLayout}`, !reducedMotion && !replaying && room.lounge !== null)
+  const layout = `${sig}/${walkLayout}`
+  const animateWalks = !reducedMotion && !replaying && room.lounge !== null
+  const visit = useIdleVisit(room, loungePlaces.slots, loungeIds, layout, now, animateWalks && !filterLounge)
+  const playerSeat = studio && !replaying && playerId ? seatById.get(playerId) : undefined
+  const canWalk = Boolean(playerSeat?.desk.isDirector && room.lounge)
+  const exploreKey = `${studioScope}/${layout}/${canWalk}/${playerId ?? ""}`
+  const [exploration, setExploration] = useState<{ key: string; on: boolean; notice?: string; place?: FloorPlace }>(
+    () => ({ key: exploreKey, on: false }),
+  )
+  if (exploration.key !== exploreKey) setExploration({ key: exploreKey, on: false })
+  const exploring = exploration.key === exploreKey && canWalk
+  const walkOn = exploring && exploration.on
+  const obstacles = exploring ? floorObstacles(room, loungePlaces.slots) : []
+  const walkBounds = floorWalkBounds(room)
+  const savedPlace = exploring ? exploration.place : undefined
+  const blockedPlace = savedPlace && !canStandAt(savedPlace, obstacles, walkBounds)
+  if (blockedPlace) {
+    setExploration({ key: exploreKey, on: walkOn, notice: "Your avatar returned to its desk when the lounge changed" })
+  }
+  const playerPlace = blockedPlace ? undefined : savedPlace
+  const places = useMemo(() => {
+    const current = visit
+      ? [...loungePlaces.slots.filter((slot) => slot.id !== visit.id), visit]
+      : loungePlaces.slots
+    return playerPlace ? [...current, playerPlace] : current
+  }, [loungePlaces.slots, playerPlace, visit])
+  const { walks, done: walkDone } = useWalks(places, room, seatOf, `${studioScope}/${layout}`, animateWalks, now, loungePlaces.slots)
   const walking = new Set(walks.map(({ id }) => id))
+  const playerWalk = exploring ? walks.find(({ id }) => id === playerId) : undefined
+  const away = new Set(walking)
+  if (visit) away.add(visit.id)
+  if (playerPlace) away.add(playerPlace.id)
+  const visitingDesk = visit ? seatOf(visit.id)?.desk : undefined
+
+  const scrollTarget = useRef<{ key: string; area: Rect } | undefined>(undefined)
+  const scrollToArea = useCallback((area: Rect) => {
+    const element = roomRef.current
+    if (!element) return
+    const scale = element.clientWidth / room.width
+    element.scrollTop = Math.max(0, (area.y + area.h / 2) * scale - element.clientHeight / 2)
+  }, [room.width])
+  useLayoutEffect(() => {
+    if (view.active || !scrollTarget.current) return
+    const request = scrollTarget.current
+    scrollTarget.current = undefined
+    if (request.key === exploreKey) scrollToArea(request.area)
+  }, [exploreKey, scrollToArea, view.active])
+
+  function goToArea(area: Rect) {
+    if (!studio || !compact) {
+      view.focusRect(area)
+      return
+    }
+    if (!view.active) scrollToArea(area)
+    else {
+      scrollTarget.current = { key: exploreKey, area }
+      view.fit()
+    }
+  }
+
+  function zoomToArea(area: Rect) {
+    if (studio && compact && isFit(stateForRect(area, view.geometry))) goToArea(area)
+    else view.focusRect(area)
+  }
+
+  const board = canWalk ? layoutWallFixtures(room.width, taskNotes, laneBars).taskBoard : null
+  const walkStops: WalkStop[] = canWalk && room.lounge ? [
+    ...(board ? [{ label: "Task board", point: { ...breakPoint(room, loungePlaces.slots, "board"), x: board.x + board.w / 2 } }] : []),
+    { label: "Window", point: breakPoint(room, loungePlaces.slots, "window") },
+    { label: "Lounge", point: { x: room.lounge.x + 36, y: room.lounge.y + room.lounge.h - 12 } },
+  ] : []
+
+  function movePlayer(point: FloorPoint, reveal = false) {
+    if (!walkOn || !playerSeat || playerWalk) return
+    const origin = playerPlace ?? deskFeet(playerSeat)
+    if (!floorPath(origin, point, obstacles, walkBounds)) {
+      setExploration({ ...exploration, notice: "Choose an open spot on the floor" })
+      return
+    }
+    const position: FloorPlace = { id: playerSeat.desk.member.id, x: point.x, y: point.y, activity: "walk" }
+    setExploration({ key: exploreKey, on: true, place: position })
+    if (reveal) {
+      if (compact) goToArea({ ...point, w: 1, h: 1 })
+      else if (view.active) view.fit()
+    }
+  }
+
+  function handleFloorClick(event: MouseEvent<SVGSVGElement>) {
+    if (!walkOn || event.detail === 0 || (event.target instanceof Element && event.target.closest("[role='button'], a"))) return
+    const matrix = event.currentTarget.getScreenCTM()
+    if (matrix) {
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+      movePlayer({ x: Math.round(point.x), y: Math.round(point.y) })
+    }
+  }
+
+  function returnToDesk() {
+    if (!playerSeat || !playerPlace || playerWalk) return
+    setExploration({ key: exploreKey, on: walkOn })
+    if (compact) goToArea({ ...deskFeet(playerSeat), w: 1, h: 1 })
+    else if (view.active) view.fit()
+  }
+
+  const locateSeen = useRef<{ request: { id: ID | null }; layout: string } | undefined>(undefined)
+  const focusRect = view.focusRect
+  useEffect(() => {
+    if (!locateRequest?.id || locateRequest.id !== selectedId) return
+    if (locateSeen.current?.request === locateRequest && locateSeen.current.layout === sig) return
+    locateSeen.current = { request: locateRequest, layout: sig }
+    const seat = seatById.get(locateRequest.id)
+    if (playerPlace?.id === locateRequest.id) {
+      focusRect({ x: playerPlace.x - 55, y: playerPlace.y - 60, w: 110, h: 85 })
+    } else if (visit?.id === locateRequest.id) {
+      focusRect({ x: visit.x - 55, y: visit.y - 60, w: 110, h: 85 })
+    } else if (room.lounge && loungeSet.has(locateRequest.id)) {
+      focusRect(room.lounge)
+    } else if (seat) {
+      const breathingRoom = studio && !compact ? 70 : 0
+      focusRect({
+        x: seat.x - breathingRoom,
+        y: seat.y - breathingRoom / 2,
+        w: DESK_W * seat.scale + 2 * breathingRoom,
+        h: DESK_H * seat.scale + breathingRoom,
+      })
+    }
+  }, [locateRequest, selectedId, sig, focusRect, seatById, room.lounge, loungeSet, playerPlace, visit, studio, compact])
   const moments = momentsByZone(officeMoments(runs, now), seatOf, room.zones, room.rug)
   const alarmZoneIds = new Set(moments.filter((m) => m.kind === "alarm").map((m) => m.zone.id))
   const authors = messageAuthors ?? EMPTY_AUTHORS
@@ -409,9 +517,9 @@ function OfficeSceneBody({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-x-hidden">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-2 sm:p-4">
-        {!empty && (
+    <div className={cx("flex min-h-0 min-w-0 flex-1 overflow-x-hidden", studio && "office-studio-body")}>
+      <div className={cx("flex min-h-0 min-w-0 flex-1 flex-col", !studio && "gap-2 p-2 sm:p-4")}>
+        {!studio && !empty && (
           <div aria-label="Office status" className="flex flex-wrap items-center gap-1.5 text-[12px] tabular-nums">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-0.5 text-accent">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
@@ -445,15 +553,42 @@ function OfficeSceneBody({
         )}
 
         {empty ? (
-          <p className="py-12 text-center text-[13px] text-muted">No workspace members yet.</p>
+          <p className={cx("py-12 text-center text-[13px] text-muted", studio && "office-studio-stage")}>No workspace members yet.</p>
         ) : (
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-xs">
+          <div className={cx(
+            "relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-xs",
+            studio && "office-studio-stage",
+          )}>
+            {studio && (
+              <FloorGuide
+                room={room}
+                areas={areas}
+                view={view}
+                compact={compact}
+                floor={roomRef}
+                playerPlace={playerWalk?.points.at(-1) ?? playerPlace}
+                playerMoving={Boolean(playerWalk)}
+                onArea={goToArea}
+                walk={canWalk ? {
+                  on: walkOn,
+                  moving: Boolean(playerWalk),
+                  away: Boolean(playerPlace),
+                  notice: exploration.notice ?? "",
+                  stops: walkStops,
+                  onToggle: () => setExploration({ key: exploreKey, on: !walkOn, ...(playerPlace ? { place: playerPlace } : {}) }),
+                  onReturn: returnToDesk,
+                  onStop: (stop) => movePlayer(stop.point, true),
+                } : undefined}
+              />
+            )}
             {/* The back wall sits flush at the top (`xMidYMin meet`). On phones, pods reflow vertically inside this box.
                 Zooming moves the viewBox instead of scaling a picture, so text stays sharp. At fit-all the box is
                 drawn exactly as before. */}
             <div
               ref={roomRef}
               data-testid="office-room"
+              data-studio-floor={studio ? "" : undefined}
+              data-walk-mode={walkOn ? "" : undefined}
               data-compact={compact ? "true" : "false"}
               data-zoom={view.state.zoom.toFixed(2)}
               role="region"
@@ -478,6 +613,7 @@ function OfficeSceneBody({
                 }
                 preserveAspectRatio="xMidYMin meet"
                 role="group"
+                onClick={walkOn ? handleFloorClick : undefined}
                 aria-label="Office floor plan"
                 className={cx("mx-auto block w-full select-none", compact && !view.active ? "h-auto" : "h-full")}
               >
@@ -493,10 +629,20 @@ function OfficeSceneBody({
                   loungeSeats={loungePlaces.slots}
                   phase={phase}
                   alarmZoneIds={alarmZoneIds}
-                  onAreaClick={view.focusRect}
+                  studio={studio}
+                  compactLayout={compact}
+                  onAreaClick={walkOn ? undefined : zoomToArea}
                 />
+                {playerWalk && (
+                  <polyline
+                    className="office-explore-route"
+                    points={playerWalk.points.map(({ x, y }) => `${x},${y}`).join(" ")}
+                    fill="none" stroke="#afe8d5" strokeWidth="2" strokeDasharray="4 5" strokeLinecap="round"
+                    aria-hidden="true" pointerEvents="none"
+                  />
+                )}
                 <HandoffLinks links={links} seatOf={seatOf} nameOf={nameOf} />
-                {room.seats.filter((seat) => seat.desk === selectedDesk || deskMatchesLegend(seat.desk, legendActive)).map((seat) => (
+                {room.seats.filter((seat) => seat.desk === selectedDesk || (exploring && seat === playerSeat && (walkOn || away.has(playerId ?? ""))) || deskMatchesLegend(seat.desk, legendActive)).map((seat) => (
                   <RoomDesk
                     key={seat.desk.member.id}
                     desk={seat.desk}
@@ -508,8 +654,8 @@ function OfficeSceneBody({
                     now={now}
                     selected={selectedDesk?.member.id === seat.desk.member.id}
                     reducedMotion={reducedMotion || replaying}
-                    inLounge={loungeSet.has(seat.desk.member.id)}
-                    walking={walking.has(seat.desk.member.id)}
+                    inLounge={loungeSet.has(seat.desk.member.id) && visit?.id !== seat.desk.member.id}
+                    walking={away.has(seat.desk.member.id)}
                     phase={phase}
                     onSelect={handleSelect}
                     onOpenApproval={handleApproval}
@@ -524,17 +670,23 @@ function OfficeSceneBody({
                     selectedId={selectedDesk?.member.id ?? null}
                     onSelect={handleSelect}
                     reducedMotion={reducedMotion || replaying}
-                    walking={walking}
+                    walking={away}
                   />
                 )}
                 <Walkers
                   walks={walks}
                   isVisible={(id) => {
                     const desk = seatOf(id)?.desk
-                    return desk !== undefined && (desk === selectedDesk || deskMatchesLegend(desk, legendActive))
+                    return desk !== undefined && (id === playerId || desk === selectedDesk || deskMatchesLegend(desk, legendActive))
                   }}
                   onDone={walkDone}
                 />
+                {visit && visitingDesk && !walking.has(visit.id) && (
+                  <BreakFigure place={visit} desk={visitingDesk} selected={selectedId === visit.id} onSelect={handleSelect} />
+                )}
+                {playerPlace && playerSeat && !playerWalk && (
+                  <BreakFigure place={playerPlace} desk={playerSeat.desk} selected={selectedId === playerId} onSelect={handleSelect} />
+                )}
                 <MomentEffects moments={moments} reducedMotion={reducedMotion} />
                 <Couriers
                   couriers={parcels}
@@ -545,7 +697,7 @@ function OfficeSceneBody({
                 />
                 <ActivityBubbles desks={bubbleDesks} seatOf={seatOf} outputLines={outputLines} />
                 <MomentBanners moments={moments} />
-                <AreaLabelTargets zones={room.zones} rug={room.rug} onSelect={view.focusRect} />
+                <AreaLabelTargets zones={room.zones} rug={room.rug} onSelect={zoomToArea} />
               </svg>
             </div>
             <div data-testid="office2d-toolbar" className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-line bg-surface p-2">
@@ -557,7 +709,7 @@ function OfficeSceneBody({
                 docked
                 areas={areas}
                 onFit={view.fit}
-                onJump={view.focusRect}
+                onJump={zoomToArea}
                 onZoomIn={() => view.zoomBy(ZOOM_STEP)}
                 onZoomOut={() => view.zoomBy(1 / ZOOM_STEP)}
                 canZoomIn={view.canZoomIn}
@@ -568,8 +720,11 @@ function OfficeSceneBody({
         )}
       </div>
 
+      {workRail && <div hidden={selectedDesk !== null} className="office-studio-rail-slot">{workRail}</div>}
       {selectedDesk && (
         <DeskDetailPanel
+          studio={studio}
+          returnFocus={deskReturnFocus}
           key={selectedDesk.member.id}
           desk={selectedDesk}
           channels={channels}
@@ -596,6 +751,9 @@ export function DeskDetailPanel({
   onResolveApproval,
   onMessage,
   extra,
+  studio = false,
+  pixelPortrait = studio,
+  returnFocus,
 }: {
   desk: DeskInfo
   channels: Channel[]
@@ -606,21 +764,26 @@ export function DeskDetailPanel({
   onResolveApproval?: ((approval: Approval, option: string, commitMessage?: string) => void | Promise<unknown>) | undefined
   onMessage?: ((member: Member) => void) | undefined
   extra?: ReactNode
+  studio?: boolean
+  pixelPortrait?: boolean
+  returnFocus?: HTMLElement | undefined
 }) {
   const { member, lane, laneId, outOfQuota, currentRun, runTitle, pendingApproval, approvalChannelId } = desk
   const [resolving, setResolving] = useState(false)
   const [approvalError, setApprovalError] = useState<{ id: ID; text: string }>()
-  const narrow = useOfficeMedia("(width < 48rem)")
+  const wideStudio = useOfficeMedia(STUDIO_WIDE)
+  const narrowRoom = useOfficeMedia("(width < 48rem)")
+  const narrow = studio ? !wideStudio : narrowRoom
   const closeButton = useRef<HTMLButtonElement>(null)
   const previous = useRef<HTMLElement | SVGElement | null>(null)
   const restoreFocus = useCallback(() => {
     if (document.querySelector("[data-office-desk-details], [role='dialog']")) return
     const active = document.activeElement
     if (active && active !== document.body && active !== document.documentElement) return
-    const trigger = previous.current
+    const trigger = returnFocus ?? previous.current
     const target = trigger?.isConnected ? trigger : document.querySelector<HTMLElement>("[data-office-desk-picker]")
     target?.focus({ preventScroll: true })
-  }, [])
+  }, [returnFocus])
   useLayoutEffect(() => {
     const active = document.activeElement
     if ((active instanceof HTMLElement || active instanceof SVGElement) &&
@@ -666,7 +829,7 @@ export function DeskDetailPanel({
   const content = (
     <>
       <header className="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
-        <AgentAvatar member={member} size={36} state={avatarState(desk.state)} decorative />
+        {pixelPortrait ? <StudioPortrait desk={desk} /> : <AgentAvatar member={member} size={36} state={avatarState(desk.state)} decorative />}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h2 className="truncate text-[14px] font-semibold text-ink">{member.display_name}</h2>
@@ -861,8 +1024,10 @@ export function DeskDetailPanel({
     </>
   )
 
-  const panelClass =
-    "flex min-h-0 w-80 shrink-0 flex-col border-l border-line bg-surface lg:w-96"
+  const panelClass = cx(
+    "flex min-h-0 shrink-0 flex-col border-line bg-surface",
+    studio ? "office-studio-rail-slot overflow-hidden rounded-2xl border" : "w-80 border-l lg:w-96",
+  )
 
   if (narrow) {
     return (
@@ -871,7 +1036,7 @@ export function DeskDetailPanel({
           <Dialog.Content
             data-office-desk-details=""
             aria-describedby={undefined}
-            className="fixed inset-0 z-50 flex min-h-0 flex-col bg-surface"
+            className={cx("fixed inset-0 z-50 flex min-h-0 flex-col bg-surface", studio && "office-studio")}
             onCloseAutoFocus={(event) => {
               event.preventDefault()
               restoreFocus()
@@ -907,121 +1072,13 @@ export function DeskDetailPanel({
   )
 }
 
-export function OfficeViewToggle({ mode }: { mode: "2d" | "3d" }) {
-  return (
-    <nav aria-label="Office view mode" className="ml-auto inline-flex items-center rounded-lg border border-line bg-sidebar p-0.5 text-[12px] sm:ml-0">
-      <Link
-        to="/office"
-        aria-current={mode === "2d" ? "page" : undefined}
-        className={cx(
-          "rounded-md px-2.5 py-1 font-medium transition-colors",
-          mode === "2d" ? "bg-surface text-ink shadow-xs" : "text-muted hover:text-ink",
-        )}
-      >
-        2D
-      </Link>
-      <Link
-        to="/office/3d"
-        aria-current={mode === "3d" ? "page" : undefined}
-        className={cx(
-          "rounded-md px-2.5 py-1 font-medium transition-colors",
-          mode === "3d" ? "bg-surface text-ink shadow-xs" : "text-muted hover:text-ink",
-        )}
-      >
-        3D
-      </Link>
-    </nav>
-  )
-}
-
 export function OfficePage() {
-  const { desks: liveDesks, channels, lanes, runs: liveRuns, approvals, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
-    useOfficeDesks()
-  const [locateRequest, setLocateRequest] = useState<{ id: ID }>()
-  function locateDesk(id: ID | null) {
-    setLocateRequest(id ? { id } : undefined)
-  }
-  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme, onSelect: locateDesk })
-  const { desks, runs, now } = hud
-  const reducedMotion = useReducedMotion()
-  const openDirect = useOpenDirect()
-  const qc = useQueryClient()
-  const [navOpen, setNavOpen] = useState(false)
-
-  // Read on every render (the clock ticks it) so the Director's typing pose follows new messages.
-  const cachedMessages: { author_id: string; created_at: string }[] = []
-  for (const ch of channels) {
-    const msgs = qc.getQueryData<{ author_id: string; created_at: string }[]>(qk.messages(ch.id))
-    if (!Array.isArray(msgs)) continue
-    // In a replay only what had been said by then counts.
-    cachedMessages.push(...(hud.replay.active ? msgs.filter((msg) => Date.parse(msg.created_at) <= now) : msgs))
-  }
-
-  async function handleResolveApproval(approval: Approval, option: string, commitMessage?: string) {
-    const body = commitMessage ? { option, commit_message: commitMessage } : { option }
-    const next = await api.resolveApproval(approval.id, body)
-    qc.setQueryData<Approval[]>(qk.approvals, (list = []) => replaceById(list, next))
-  }
-
-  function handleMessage(member: Member) {
-    void openDirect(member)
-  }
-
   return (
-    <section data-office-page="" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
-        <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
-          <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
-            Channels
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/40" />
-            <Dialog.Content className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-sidebar p-2 shadow-lg">
-              <Dialog.Title className="px-2 pt-2 text-[13px] font-medium">Channels</Dialog.Title>
-              <WorkspaceNav onNavigate={() => setNavOpen(false)} />
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-        <h1 className="text-[15px] font-semibold">Office</h1>
-        <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <div className="order-last basis-full sm:order-none sm:ml-auto sm:basis-auto">
-          <OfficeHudControls hud={hud} />
-        </div>
-        <OfficeViewToggle mode="2d" />
-      </header>
-      {isPending ? (
-        <p className="p-4 text-[13px] text-muted">Loading office</p>
-      ) : (
-        <>
-          <OfficeReplayBar hud={hud} />
-          <OfficeScene
-            desks={desks}
-            channels={channels}
-            lanes={lanes}
-            departments={departments}
-            messages={cachedMessages}
-            runs={runs}
-            messageAuthors={messageAuthors}
-            now={now}
-            theme={theme}
-            reducedMotion={reducedMotion}
-            replaying={hud.replay.active}
-            selectedId={hud.selectedId}
-            onSelectedChange={(id) => {
-              setLocateRequest(undefined)
-              hud.setSelectedId(id)
-            }}
-            fitRequest={hud.fitRequest}
-            locateRequest={locateRequest}
-            renderDeskExtra={hud.replay.active ? undefined : (desk) => <SteerBox key={desk.member.id} desk={desk} channels={channels} />}
-            onResolveApproval={handleResolveApproval}
-            onMessage={handleMessage}
-          />
-          {!hud.replay.active && (
-            <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.selectDesk} />
-          )}
-        </>
+    <OfficeStudio
+      mode="2d"
+      renderScene={(props) => (
+        <OfficeScene {...props} studio studioScope={props.scope} locateRequest={props.selectRequest} />
       )}
-    </section>
+    />
   )
 }

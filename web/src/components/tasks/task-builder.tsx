@@ -2,10 +2,11 @@ import * as Dialog from "@radix-ui/react-dialog"
 import { useQueryClient } from "@tanstack/react-query"
 import { useId, useState, type FormEvent, type ReactNode } from "react"
 import { api } from "../../api/client"
+import { isAssigned, projectOfChannel } from "../../lib/projects"
 import { linesOf, TASK_TEMPLATES, type TaskTemplate } from "../../lib/tasks"
 import { qk } from "../../state/keys"
 import { replaceById } from "../../state/merge"
-import { useMembers } from "../../state/queries"
+import { useMembers, useOrg } from "../../state/queries"
 import type { Channel, Member, RunMode, Task } from "../../types"
 import { AgentAvatar } from "../agent-avatar"
 
@@ -88,7 +89,7 @@ function BuilderForm({
 }) {
   const qc = useQueryClient()
   const members = useMembers()
-  const agents = (members.data ?? []).filter((member): member is Member => member.kind === "agent")
+  const org = useOrg().data
   const [channel, setChannel] = useState(channelId ?? (channels.length === 1 ? (channels[0]?.id ?? "") : ""))
   const [title, setTitle] = useState(initialTitle)
   const [body, setBody] = useState("")
@@ -100,8 +101,13 @@ function BuilderForm({
   const [acceptance, setAcceptance] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [savedTask, setSavedTask] = useState<Task>()
+  const selectedChannel = channels.find((item) => item.id === channel)
+  const project = selectedChannel && org ? projectOfChannel(selectedChannel, org.projects) : undefined
+  const allAgents = (members.data ?? []).filter((member): member is Member => member.kind === "agent")
+  const agents = project ? allAgents.filter((agent) => isAssigned(project, org?.departments ?? [], agent.handle)) : allAgents
   const preset = agents.some((item) => item.handle === initialAssignee) ? initialAssignee : undefined
-  const selected = assignee ?? preset ?? defaultAssignee(channels.find((item) => item.id === channel), agents)
+  const selected = agents.find((item) => item.handle === assignee)?.handle ?? preset ?? defaultAssignee(selectedChannel, agents)
   const agent = agents.find((item) => item.handle === selected)
   const laneChoices = agent?.agent?.lanes ?? []
 
@@ -115,28 +121,33 @@ function BuilderForm({
   }
 
   async function submit(start: boolean) {
+    if (busy) return
     if (!channel) return setError("Choose a channel for the task.")
     if (!title.trim()) return setError("Give the task a title.")
     if (!selected) return setError("There is no agent to give the task to.")
     setError(null)
     setBusy(true)
+    let task = savedTask
     try {
-      const created = await api.createTask({
-        channel_id: channel,
+      const input = {
         title: title.trim(),
-        ...(body.trim() ? { body: body.trim() } : {}),
+        body: body.trim(),
         assignee: selected,
-        ...(lane && laneChoices.includes(lane) ? { lane } : {}),
+        lane: laneChoices.includes(lane) ? lane : "",
         mode,
         scope: linesOf(scope),
         checks: linesOf(checks),
         acceptance: linesOf(acceptance),
-        ...(start ? { start: true } : {}),
-      })
-      qc.setQueryData<Task[]>(qk.tasks, (current) => replaceById(current ?? [], created))
-      onDone(created)
+      }
+      task = task ? await api.patchTask(task.id, input) : await api.createTask({ channel_id: channel, ...input })
+      setSavedTask(task)
+      const saved = task
+      qc.setQueryData<Task[]>(qk.tasks, (current) => replaceById(current ?? [], saved))
+      const result = start ? await api.startTask(task.id) : task
+      qc.setQueryData<Task[]>(qk.tasks, (current) => replaceById(current ?? [], result))
+      onDone(result)
     } catch (caught) {
-      setError(errorText(caught))
+      setError(task ? `Task saved in Todo. ${errorText(caught)}` : errorText(caught))
     } finally {
       setBusy(false)
     }
@@ -161,7 +172,7 @@ function BuilderForm({
       {!channelId && (
         <Labeled label="Channel">
           {(id) => (
-            <select id={id} value={channel} onChange={(event) => setChannel(event.target.value)} className={`${FIELD} min-h-10 md:min-h-8`}>
+            <select id={id} value={channel} disabled={Boolean(savedTask)} onChange={(event) => setChannel(event.target.value)} className={`${FIELD} min-h-10 md:min-h-8`}>
               <option value="">Choose a channel</option>
               {channels.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -240,10 +251,10 @@ function BuilderForm({
           Cancel
         </button>
         <button type="submit" disabled={busy} className={BUTTON}>
-          Add to Todo
+          {savedTask ? "Save in Todo" : "Add to Todo"}
         </button>
         <button type="button" disabled={busy} onClick={() => void submit(true)} className={PRIMARY}>
-          Start now
+          {savedTask ? "Retry start" : "Start now"}
         </button>
       </div>
     </form>

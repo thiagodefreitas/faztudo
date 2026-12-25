@@ -651,10 +651,21 @@ func (a *API) PostAs(ctx context.Context, actor events.Actor, author domain.Memb
 	if strings.TrimSpace(in.Body) == "" && len(in.Attachments) == 0 {
 		return domain.Message{}, false, PostError{"bad_request", "body required"}
 	}
+	var questionAuthor string
+	var pickedOption bool
 	if in.ThreadID != "" {
 		root, err := a.Store.Message(ctx, in.ThreadID)
 		if err != nil || root.ChannelID != c.ID {
 			return domain.Message{}, false, PostError{"bad_request", "invalid thread_id"}
+		}
+		if len(root.Options) > 0 {
+			questionAuthor = root.AuthorID
+			for i, option := range root.Options {
+				if in.Body == fmt.Sprintf("%c: %s", 'A'+i, option) {
+					pickedOption = true
+					break
+				}
+			}
 		}
 		if root.ThreadID != "" {
 			in.ThreadID = root.ThreadID
@@ -675,11 +686,27 @@ func (a *API) PostAs(ctx context.Context, actor events.Actor, author domain.Memb
 			agents = nil
 		}
 	} else {
-		leads, problems := groupLeads(in.Body, departments, projects, members)
+		var leads []domain.Member
+		var problems []string
+		if pickedOption && author.Kind == domain.MemberHuman {
+			// A choice can quote an @mention as part of its label.
+			ids, agents = ids[:0], nil
+		} else {
+			leads, problems = groupLeads(in.Body, departments, projects, members)
+		}
 		for _, lead := range leads {
 			if !slices.Contains(ids, lead.ID) {
 				ids = append(ids, lead.ID)
 				agents = append(agents, lead)
+			}
+		}
+		if len(agents) == 0 && len(ids) == 0 && len(problems) == 0 && author.Kind == domain.MemberHuman &&
+			questionAuthor != "" && !strings.HasPrefix(strings.TrimSpace(in.Body), "/") {
+			for _, m := range members {
+				if m.ID == questionAuthor && m.Kind == domain.MemberAgent {
+					agents = []domain.Member{m}
+					break
+				}
 			}
 		}
 		if len(agents) == 0 {

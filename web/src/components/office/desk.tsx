@@ -927,7 +927,7 @@ export function RoomDesk({
             {hoverMeta}
           </text>
         </g>
-        <text x="60" y={faceUp ? "91" : "85"} textAnchor="middle" fontSize="15" fontFamily={SANS} fontWeight="700" fill="var(--color-ink)">
+        <text x="60" y={faceUp ? "91" : "85"} textAnchor="middle" fontSize="15" fontFamily={SANS} fontWeight="700" fill="var(--office-name, var(--color-ink))">
           {clip(member.display_name, 12)}
         </text>
         {runLine && !dimmed && (
@@ -938,7 +938,7 @@ export function RoomDesk({
             textAnchor="middle"
             fontSize="11"
             fontFamily={SANS}
-            fill="var(--color-muted)"
+            fill="var(--office-caption, var(--color-muted))"
             clipPath={`url(#desk-copy-${member.id})`}
           >
             {runLine}

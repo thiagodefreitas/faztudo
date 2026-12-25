@@ -10,6 +10,21 @@ import { useNow } from "../../state/now"
 import { useApprovals, useChannels, useLanes, useLastMessages, useMembers, useOrg, useRuns } from "../../state/queries"
 import type { Approval, Channel, Department, ID, Lane, Member, Message, Org, Run, RunState } from "../../types"
 
+export const STUDIO_WIDE = "(min-width: 64rem)"
+
+export function useOfficeMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      if (typeof matchMedia !== "function") return () => undefined
+      const media = matchMedia(query)
+      media.addEventListener?.("change", listener)
+      return () => media.removeEventListener?.("change", listener)
+    },
+    () => typeof matchMedia === "function" && matchMedia(query).matches,
+    () => false,
+  )
+}
+
 export const FAIL_WINDOW_MS = 10 * 60 * 1000
 export const DONE_WINDOW_MS = 10 * 60 * 1000
 

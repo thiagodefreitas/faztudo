@@ -2,7 +2,7 @@
 // that rebuilds the whole office at a past moment, and the toolbar with replay, My day
 // and the shortcut help. The page keeps its scene; this only decides what it is fed.
 import * as Dialog from "@radix-ui/react-dialog"
-import { type MouseEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { type MouseEvent, type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import type { ThemeChoice } from "../../../lib/theme"
 import type { Approval, ID, Lane, Member, Run } from "../../../types"
 import { useApprovals } from "../../../state/queries"
@@ -143,7 +143,7 @@ function OfficeExpandButton() {
 }
 
 // The controls that sit in the page header: replay, My day and the shortcut help.
-export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
+export function OfficeHudControls({ hud, workControl }: { hud: OfficeHud; workControl?: ReactNode }) {
   const needsAttention = hud.replay.active ? [] : desksNeedingAttention(hud.desks)
   return (
     <div data-testid="office-hud-controls" className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -160,6 +160,12 @@ export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
         >
           Needs you ({needsAttention.length})
         </button>
+      )}
+      {workControl && (
+        <>
+          {workControl}
+          <span className="office-studio-console-break" aria-hidden="true" />
+        </>
       )}
       {!hud.replay.active && (
         <button
@@ -206,7 +212,7 @@ export function OfficeHudControls({ hud }: { hud: OfficeHud }) {
 export function OfficeReplayBar({ hud }: { hud: OfficeHud }) {
   if (!hud.replay.active) return null
   return (
-    <div className="px-3 pt-2">
+    <div className="shrink-0 px-3 pt-2">
       <Replay runs={hud.liveRuns} replay={hud.replay} />
     </div>
   )

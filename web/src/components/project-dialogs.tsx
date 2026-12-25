@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useState, type FormEvent, type ReactNode } from "react"
 import { ApiError, api } from "../api/client"
 import { cx } from "../lib/cx"
-import { handleFromName, teamOf } from "../lib/projects"
+import { handleFromName, isAssigned, teamOf } from "../lib/projects"
 import { qk } from "../state/keys"
 import { replaceById } from "../state/merge"
 import type { Channel, Member, Org, Project } from "../types"
@@ -115,11 +115,12 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
   const [repoError, setRepoError] = useState<string | null>(null)
   const [channelsError, setChannelsError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [savedProject, setSavedProject] = useState<Project>()
 
-  const channelNames = (channelsEdited ? channels : handle ? `${handle}-dev` : "")
+  const channelNames = [...new Set((channelsEdited ? channels : handle ? `${handle.toLowerCase().replaceAll("_", "-")}-dev` : "")
     .split(/[\s,]+/)
     .map((item) => item.trim())
-    .filter(Boolean)
+    .filter(Boolean))]
 
   function changeName(value: string) {
     setName(value)
@@ -148,6 +149,13 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
       setChannelsError(`${bad}: use lowercase letters, digits and dashes.`)
       return
     }
+    const existing = new Set((qc.getQueryData<Channel[]>(qk.channels) ?? []).map((channel) => channel.name.toLowerCase()))
+    const reserved = new Set(org?.projects.flatMap((project) => project.channels.map((name) => name.toLowerCase())))
+    const collision = channelNames.find((channelName) => existing.has(channelName) || reserved.has(channelName))
+    if (collision) {
+      setChannelsError(`#${collision} is already in use. Choose a new name.`)
+      return
+    }
     setBusy(true)
     const specialists = agents.filter((agent) => picked.has(agent.id)).map((agent) => agent.handle)
     void (async () => {
@@ -158,7 +166,7 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
           name: trimmedName,
           ...(repoPath.trim() ? { repo_path: repoPath.trim() } : {}),
           ...(lead ? { lead } : {}),
-          channels: channelNames,
+          reserve_channels: channelNames,
           departments: [...chosenDepartments],
           specialists,
         })
@@ -171,15 +179,12 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
         else setFormError(message)
         return
       }
-      await qc.invalidateQueries({ queryKey: qk.org })
       const nextOrg: Org = org ? { ...org, projects: [...org.projects, project] } : { director_id: me?.id ?? "", departments: [], projects: [project] }
       const team = teamOf(project, nextOrg, members).map((item) => item.member)
       const leadMember = agents.find((agent) => agent.handle.toLowerCase() === lead.toLowerCase())
       const memberIds = [...new Set([...(me ? [me.id] : []), ...team.map((member) => member.id)])]
-      const existing = new Set((qc.getQueryData<Channel[]>(qk.channels) ?? []).map((channel) => channel.name.toLowerCase()))
       const problems: string[] = []
       for (const channelName of channelNames) {
-        if (existing.has(channelName.toLowerCase())) continue
         try {
           const channel = await api.createChannel({
             name: channelName,
@@ -189,15 +194,18 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
             ...(project.repo_path ? { repo_path: project.repo_path } : {}),
             member_ids: memberIds,
           })
+          qc.setQueryData<Channel[]>(qk.channels, (list = []) => replaceById(list, channel))
           const withDefault = leadMember && memberIds.includes(leadMember.id) ? await api.patchChannel(channel.id, { default_agent_id: leadMember.id }) : channel
           qc.setQueryData<Channel[]>(qk.channels, (list = []) => replaceById(list, withDefault))
         } catch (error) {
           problems.push(`#${channelName}: ${errorText(error)}`)
         }
       }
+      await qc.invalidateQueries({ queryKey: qk.org })
       setBusy(false)
       if (problems.length > 0) {
-        setFormError(`The project exists, but a channel was not created. ${problems.join(" ")}`)
+        setSavedProject(project)
+        setFormError(`The project was saved. Channel setup needs attention. ${problems.join(" ")}`)
         return
       }
       onDone()
@@ -211,6 +219,24 @@ function ProjectForm({ onCreated, onDone }: { onCreated: (project: Project) => v
     const handles = new Set([...(department.lead ? [department.lead] : []), ...department.members])
     return sum + handles.size
   }, 0)
+
+  if (savedProject) {
+    return (
+      <Shell
+        title="Project saved"
+        description="Manage the team and its channels from the project page."
+        onSubmit={(event) => {
+          event.preventDefault()
+          onDone()
+          onCreated(savedProject)
+        }}
+        submitLabel="Open project"
+        busy={false}
+        formError={formError}
+        children={null}
+      />
+    )
+  }
 
   return (
     <Shell
@@ -372,7 +398,7 @@ function TeamChannelForm({
   const me = qc.getQueryData<Member>(qk.me)
   const members = qc.getQueryData<Member[]>(qk.members) ?? []
   const humans = members.filter((member) => member.kind === "human")
-  const agents = members.filter((member) => member.kind === "agent")
+  const agents = members.filter((member) => member.kind === "agent" && isAssigned(project, org?.departments ?? [], member.handle))
   const team = org ? teamOf(project, org, members) : []
   const locked = new Set(me ? [me.id] : [])
   const [name, setName] = useState(initialName)
@@ -388,6 +414,7 @@ function TeamChannelForm({
 
   const pickedAgents = agents.filter((agent) => picked.has(agent.id))
   const effectiveDefault = picked.has(defaultAgent) ? defaultAgent : ""
+  const [createdChannel, setCreatedChannel] = useState<Channel>()
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -401,8 +428,16 @@ function TeamChannelForm({
     }
     setBusy(true)
     void (async () => {
+      let saved = createdChannel
       try {
-        const created = await api.createChannel({
+        const latest = qc.getQueryData<Org>(qk.org)?.projects.find((item) => item.handle === project.handle) ?? project
+        if (!latest.channels.some((item) => item.toLowerCase() === trimmed.toLowerCase())) {
+          const reserved = await api.patchProject(project.handle, { reserve_channels: [trimmed] })
+          qc.setQueryData<Org>(qk.org, (current) => current && {
+            ...current, projects: current.projects.map((item) => item.handle === reserved.handle ? reserved : item),
+          })
+        }
+        const created = saved ?? await api.createChannel({
           name: trimmed,
           kind: "project",
           visibility: "public",
@@ -410,19 +445,23 @@ function TeamChannelForm({
           ...(project.repo_path ? { repo_path: project.repo_path } : {}),
           member_ids: [...picked],
         })
-        const channel = effectiveDefault ? await api.patchChannel(created.id, { default_agent_id: effectiveDefault }) : created
+        saved = created
+        setCreatedChannel(created)
+        qc.setQueryData<Channel[]>(qk.channels, (list = []) => replaceById(list, created))
+        const patch = createdChannel
+          ? { member_ids: [...picked], topic: topic.trim(), default_agent_id: effectiveDefault }
+          : effectiveDefault ? { default_agent_id: effectiveDefault } : null
+        const channel = patch ? await api.patchChannel(created.id, patch) : created
+        setCreatedChannel(channel)
         qc.setQueryData<Channel[]>(qk.channels, (list = []) => replaceById(list, channel))
-        if (!project.channels.some((item) => item.toLowerCase() === trimmed.toLowerCase())) {
-          await api.patchProject(project.handle, { channels: [...project.channels, trimmed] })
-          await qc.invalidateQueries({ queryKey: qk.org })
-        }
         setBusy(false)
         onDone()
         onCreated(channel)
       } catch (error) {
         setBusy(false)
         const message = errorText(error)
-        if (error instanceof ApiError && /name/i.test(message)) setNameError(message)
+        if (saved) setFormError(`Channel saved. Retry setup to finish configuring it. ${message}`)
+        else if (error instanceof ApiError && /name/i.test(message)) setNameError(message)
         else setFormError(message)
       }
     })()
@@ -433,7 +472,7 @@ function TeamChannelForm({
       title={`New channel in ${project.name}`}
       description="A team channel for part of the project's work. Only agents assigned to the project run in it."
       onSubmit={submit}
-      submitLabel="Create channel"
+      submitLabel={createdChannel ? "Retry setup" : "Create channel"}
       busy={busy}
       formError={formError}
     >
@@ -444,6 +483,7 @@ function TeamChannelForm({
             aria-describedby={describedBy || undefined}
             aria-invalid={nameError ? true : undefined}
             value={name}
+            disabled={Boolean(createdChannel)}
             onChange={(event) => setName(event.target.value)}
             className={`${inputClass} font-mono`}
             placeholder={`${project.handle}-design`}

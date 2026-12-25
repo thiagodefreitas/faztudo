@@ -2,6 +2,7 @@ import { createMemoryHistory, createRootRoute, createRouter, Outlet, RouterProvi
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { Approval, ID, Member, Run } from "../../types"
+import type { FloorPlace } from "./floor-path"
 import { useWalks } from "./life-layers"
 import { OfficeScene, type OfficeSceneProps } from "./scene"
 import { deriveOfficeDesks } from "./state"
@@ -77,6 +78,30 @@ async function renderScene(runs: Run[], overrides: Partial<OfficeSceneProps> = {
 }
 
 describe("the lounge", () => {
+  it("reroutes an idle visitor to its desk when work arrives before the visit ends", () => {
+    const desk = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: noon }).find((item) => item.member.id === "m-idle")!
+    const seat = { desk, x: 110, y: 120, scale: 1 }
+    const room = { width: 336, height: 360, seats: [seat], zones: [], lounge: null, rug: null }
+    const id = desk.member.id
+    const home = [{ id, x: 260, y: 310 }]
+    const visit = [{ id, x: 250, y: 113, activity: "board" }] satisfies FloorPlace[]
+    const props = { places: home as FloorPlace[], now: noon }
+    const { result, rerender } = renderHook(({ places, now }) =>
+      useWalks(places, room, (key) => key === id ? seat : undefined, "wide", true, now, home),
+    { initialProps: props })
+    rerender({ places: visit, now: noon + 1_000 })
+    const outbound = result.current.walks[0]!
+    expect(outbound.activity).toBe("board")
+    rerender({ places: [], now: noon + 1_400 })
+    const returning = result.current.walks[0]!
+    expect(returning.toLounge).toBe(false)
+    expect(returning.points[0]).not.toEqual(outbound.points[0])
+    expect(returning.points[0]).not.toEqual(outbound.points.at(-1))
+    expect(returning.points.at(-1)).toEqual({ x: 170, y: 155 })
+    act(() => result.current.done(outbound))
+    expect(result.current.walks).toEqual([returning])
+  })
+
   it("walks on changes in both directions and settles in place during replay or a resize", () => {
     const desk = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: noon }).find((item) => item.member.id === "m-idle")
     if (!desk) throw new Error("Missing lounge agent")
@@ -168,6 +193,38 @@ describe("the lounge", () => {
     expect(screen.getByTestId("lounge-free")).toHaveTextContent("Free: 0")
     // The approve badge is still there, however long the wait.
     expect(screen.getByTestId("raised-hand-badge-m-wait")).toBeInTheDocument()
+  })
+})
+
+describe("the Director walks the studio floor", () => {
+  it("can leave and return to an upward-facing desk without crossing its furniture", () => {
+    const desk = deriveOfficeDesks({ members, runs: [], approvals: [], lanes: [], now: noon }).find(({ isDirector }) => isDirector)!
+    const seat = { desk, x: 110, y: 120, scale: 1, facing: "up" as const }
+    const room = { width: 336, height: 360, seats: [seat], zones: [], lounge: null, rug: null }
+    const place = { id: desk.member.id, x: 210, y: 124, activity: "walk" } satisfies FloorPlace
+    const { result, rerender } = renderHook(({ slots }) =>
+      useWalks(slots, room, (id) => id === place.id ? seat : undefined, "studio", true, noon),
+    { initialProps: { slots: [] as FloorPlace[] } })
+
+    rerender({ slots: [place] })
+    const outbound = result.current.walks[0]!
+    expect(outbound.points[0]).toEqual({ x: 170, y: 205 })
+    expect(outbound.points.at(-1)).toEqual({ x: 210, y: 124 })
+    expect(outbound.points.length).toBeGreaterThan(3)
+    act(() => result.current.done(outbound))
+    rerender({ slots: [] })
+    expect(result.current.walks[0]?.points.at(-1)).toEqual({ x: 170, y: 205 })
+  })
+
+  it("places the avatar without animation when reduced motion is requested", async () => {
+    await renderScene([], { studio: true, playerId: "m-director", compact: true })
+    fireEvent.click(screen.getByRole("button", { name: /^Walk$/ }))
+    fireEvent.click(screen.getByRole("button", { name: /^Lounge$/ }))
+    expect(screen.getByRole("button", { name: "Director, your avatar" })).toBeVisible()
+    expect(screen.queryByTestId("walker-m-director")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Return to desk" }))
+    expect(screen.queryByRole("button", { name: "Director, your avatar" })).not.toBeInTheDocument()
+    expect(screen.getByTestId("character-m-director")).toBeInTheDocument()
   })
 })
 

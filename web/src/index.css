@@ -417,25 +417,27 @@ textarea,
 
 /* The 2D floor uses warmer materials than the app chrome around it. */
 .office-floor-viewport {
-  --office-floor: #ba8c64;
-  --office-wall: #c3ad88;
-  --office-seam: #70573f;
+  --office-floor: #795644;
+  --office-wall: #314747;
+  --office-seam: #48362e;
   --office-paper: #f7e4b7;
   --office-wood: #cf9a64;
   --office-wood-edge: #684536;
   --office-wood-highlight: #e9b879;
   --office-monitor: #293d45;
-  --office-sage: #9eb59a;
-  --office-sand: #d7ae83;
-  --office-blue: #8eacb4;
-  --office-lounge: #90b2ad;
-  --office-rose: #cba199;
+  --office-sage: #45675b;
+  --office-sand: #815d49;
+  --office-blue: #425f72;
+  --office-lounge: #3c6661;
+  --office-rose: #73556b;
   --office-sofa: #4b7d73;
   --office-sofa-edge: #294b50;
   --office-frame: #484446;
   --office-label: #243d43;
   --office-floor-light: #ffd48b;
-  background: #e4ded1;
+  --office-name: #fff2d6;
+  --office-caption: #f0d7b4;
+  background: #272d33;
 }
 
 .dark .office-floor-viewport {
@@ -447,11 +449,11 @@ textarea,
   --office-wood-edge: #523528;
   --office-wood-highlight: #d6a77a;
   --office-monitor: #202c38;
-  --office-sage: #416458;
-  --office-sand: #755442;
-  --office-blue: #3b5868;
-  --office-lounge: #426760;
-  --office-rose: #704d57;
+  --office-sage: #36534d;
+  --office-sand: #684737;
+  --office-blue: #34495c;
+  --office-lounge: #33534f;
+  --office-rose: #613f54;
   --office-sofa: #547f8c;
   --office-sofa-edge: #233e48;
   --office-frame: #1f303a;
@@ -491,4 +493,576 @@ html:fullscreen [data-office-page] {
   inset: 0;
   z-index: 20;
   visibility: visible;
+}
+
+/* The studio chrome uses the colors of the room's windows and desk lights. */
+.office-studio {
+  color-scheme: dark;
+  --color-canvas: #101822;
+  --color-surface: #182430;
+  --color-sidebar: #1d2c3a;
+  --color-line: #304050;
+  --color-ink: #edf2f4;
+  --color-muted: #adbdc9;
+  --color-faint: #91a6b6;
+  --color-accent: #8edbc9;
+  --color-accent-text: #8edbc9;
+  --color-accent-soft: #1e3b3b;
+  --color-ok: #93dfb2;
+  --color-ok-soft: #213e36;
+  --color-warn: #ffd08a;
+  --color-warn-soft: #443222;
+  --color-danger: #ffaba2;
+  --color-danger-soft: #452b2e;
+  --color-code: #101923;
+  --office-rail-width: clamp(17.5rem, 24vw, 23rem);
+  --office-gutter: clamp(0.625rem, 1.4vw, 1.375rem);
+  color: var(--color-ink);
+}
+
+.office-studio-page {
+  background: radial-gradient(ellipse at 29% 0, #263d4a 0%, transparent 58%), var(--color-canvas);
+}
+
+.office-studio-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem 0.75rem;
+  padding: clamp(0.7rem, 1.4vw, 1.25rem) var(--office-gutter);
+  border-bottom: 1px solid var(--color-line);
+  background: rgb(16 24 34 / 0.45);
+}
+
+.office-studio-identity,
+.office-studio-context,
+.office-studio-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.office-studio-identity h1 {
+  font-size: clamp(1.35rem, 2.4vw, 2.15rem);
+  font-weight: 680;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+}
+
+.office-studio-demo {
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.office-studio-context {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.office-studio-project {
+  height: 2rem;
+  min-width: 0;
+  width: min(100%, 14.5rem);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas);
+  padding-inline: 0.5rem;
+  color: var(--color-ink);
+}
+
+.office-studio-actions {
+  justify-content: flex-end;
+}
+
+.office-studio-button {
+  display: inline-flex;
+  min-width: 2rem;
+  min-height: 2rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.office-studio-button:hover {
+  background: var(--color-sidebar);
+}
+
+.office-studio-primary {
+  border-color: #e9b879;
+  background: #e9b879;
+  color: #221a13;
+  padding-inline: 0.625rem;
+}
+
+.office-studio-primary:hover {
+  border-color: #ffcd8d;
+  background: #ffcd8d;
+}
+
+.office-studio-console {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.625rem var(--office-gutter) 0.125rem;
+}
+
+.office-studio-work-trigger {
+  margin-left: auto;
+  border-color: #4a746f;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.office-studio-body {
+  gap: 0.875rem;
+  padding: 0.625rem var(--office-gutter) var(--office-gutter);
+}
+
+.office-studio-stage {
+  border-color: #3c5161;
+  background: #111b26;
+  box-shadow: 0 10px 24px rgb(3 9 15 / 0.22);
+}
+
+.office-studio-stage [data-testid="office2d-toolbar"] {
+  padding: 0.5rem 0.625rem;
+}
+
+.office-studio-rail-slot {
+  width: var(--office-rail-width);
+  flex-shrink: 0;
+}
+
+.office-studio-rail,
+.office-studio-nav,
+.office-studio-work-dialog {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  box-shadow: 0 10px 24px rgb(3 9 15 / 0.22);
+}
+
+.office-studio-rail {
+  height: 100%;
+  border-radius: 1rem;
+}
+
+.office-studio-panel-heading {
+  display: flex;
+  min-height: 3.25rem;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--color-line);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.9375rem;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+}
+
+.office-studio-panel-heading > button {
+  font-size: 1.125rem;
+}
+
+.office-studio-views {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.1875rem;
+  margin: 0.75rem 0.75rem 0;
+  border: 1px solid var(--color-line);
+  border-radius: 0.65rem;
+  background: var(--color-canvas);
+  padding: 0.1875rem;
+}
+
+.office-studio-views button {
+  display: flex;
+  min-height: 2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 0.45rem;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.office-studio-views button:hover,
+.office-studio-views button[aria-pressed="true"] {
+  background: var(--color-sidebar);
+  color: var(--color-ink);
+}
+
+.office-studio-views button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+
+.office-studio-alert-count {
+  min-width: 1.125rem;
+  border-radius: 1rem;
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+  font-size: 0.625rem;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-studio-desk-list,
+.office-studio-feed {
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 0.7rem;
+  background: var(--color-canvas);
+}
+
+.office-studio-desk-list li + li,
+.office-studio-feed-row + .office-studio-feed-row {
+  border-top: 1px solid var(--color-line);
+}
+
+.office-studio-desk-row {
+  display: flex;
+  width: 100%;
+  min-height: 3.75rem;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.65rem;
+  text-align: left;
+}
+
+.office-studio-desk-row:hover {
+  background: var(--color-sidebar);
+}
+
+.office-studio-desk-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.office-studio-feed-row {
+  padding: 0.625rem;
+}
+
+.office-studio-empty {
+  border: 1px dashed var(--color-line);
+  border-radius: 0.7rem;
+  padding: 0.75rem;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+
+.office-studio-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(6 11 18 / 0.68);
+}
+
+.office-studio-nav,
+.office-studio-work-dialog {
+  position: fixed;
+  z-index: 50;
+}
+
+.office-studio-nav {
+  inset: 0 auto 0 0;
+  width: min(22rem, 92vw);
+}
+
+.office-studio-work-dialog {
+  inset: auto 0 0;
+  max-height: 82dvh;
+  border-radius: 1rem 1rem 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (min-width: 48rem) {
+  .office-studio-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .office-studio-context {
+    grid-column: auto;
+    grid-row: auto;
+    justify-self: center;
+  }
+
+  .office-studio-work-dialog {
+    inset: 1rem 1rem 1rem auto;
+    width: 22rem;
+    max-height: none;
+    border-radius: 1rem;
+  }
+}
+
+.office-studio-header {
+  flex: none;
+}
+
+.office-studio-console-break {
+  display: none;
+}
+
+@media (max-width: 39.99rem) {
+  .office-studio-console-break {
+    display: block;
+    flex-basis: 100%;
+    margin-bottom: -0.375rem;
+  }
+}
+
+@media (max-width: 22.5rem) {
+  .office-studio-identity {
+    gap: 0.4rem;
+  }
+
+  .office-studio-identity h1 {
+    font-size: 1.15rem;
+  }
+
+  .office-studio-demo {
+    font-size: 0.625rem;
+  }
+}
+
+@media (max-height: 34rem) {
+  .office-studio-page {
+    overflow-y: auto;
+  }
+
+  .office-studio-body {
+    min-height: 20rem;
+  }
+}
+
+.office-studio-portrait {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+}
+
+/* Map and walking controls share the stage frame. */
+.office-explore-bar {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  border-bottom: 1px solid #3c5161;
+  background: linear-gradient(110deg, #213442, #182630 70%);
+}
+
+.office-explore-tools,
+.office-explore-walk,
+.office-explore-stops {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.office-explore-tools {
+  min-height: 2.5rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.office-explore-control {
+  display: inline-flex;
+  min-height: 1.875rem;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid #3a5262;
+  border-radius: var(--radius-md);
+  background: #192833;
+  padding-inline: 0.5rem;
+  color: #dce8ed;
+  font-size: 0.75rem;
+  font-weight: 570;
+  white-space: nowrap;
+}
+
+.office-explore-control svg {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.office-explore-control:hover,
+.office-explore-control[aria-pressed="true"],
+.office-explore-control[aria-expanded="true"] {
+  border-color: #69a59a;
+  background: #24413f;
+  color: #b6ecdb;
+}
+
+.office-explore-control[aria-disabled="true"] {
+  border-color: #354c5a;
+  background: #192833;
+  color: var(--color-faint);
+  cursor: default;
+}
+
+.office-explore-scale {
+  margin-left: auto;
+  padding-inline: 0.375rem;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-explore-walk {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  right: 0.5rem;
+  max-width: calc(100% - 1rem);
+  border: 1px solid #587b77;
+  border-radius: 0.65rem;
+  background: #223b3c;
+  padding: 0.375rem 0.5rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.32);
+}
+
+.office-explore-stops .office-explore-control {
+  min-height: 1.75rem;
+}
+
+.office-explore-notice {
+  padding-inline: 0.25rem;
+  color: #c3ded9;
+  font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.office-explore-map {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0.5rem;
+  display: flex;
+  width: min(17rem, calc(100% - 1rem));
+  max-height: min(25rem, 55dvh);
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+  border: 1px solid #547283;
+  border-radius: 0.75rem;
+  background: #13222e;
+  padding: 0.5rem;
+  box-shadow: 0 0.75rem 1.75rem rgb(0 0 0 / 0.4);
+}
+
+.office-explore-map-heading,
+.office-explore-map-areas {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.office-explore-map-heading {
+  justify-content: space-between;
+  padding-left: 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.office-explore-map-image {
+  display: block;
+  width: 100%;
+  height: min(9rem, 25dvh);
+  flex: none;
+  border: 1px solid #3d5465;
+  border-radius: 0.375rem;
+  background: #0e1821;
+}
+
+.office-explore-map-area:hover {
+  fill: #507265;
+  cursor: pointer;
+}
+
+.office-explore-map-areas {
+  flex-wrap: wrap;
+}
+
+.office-explore-area-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  border: 1px solid #9bb9be;
+  border-radius: 1rem;
+}
+
+.office-explore-map-areas button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.office-floor-viewport[data-walk-mode] {
+  cursor: crosshair;
+}
+
+.office-explore-route {
+  filter: drop-shadow(0 0 2px #172c34);
+}
+
+.office-studio-stage [data-studio-floor] {
+  --office-note-bg: #292f35;
+  --office-note-ink: #fff0d6;
+  --office-note-caption: #c8bba8;
+  --office-floor: #74533f;
+  --office-seam: #412e2b;
+  --office-sage: #405d52;
+  --office-sand: #754d3b;
+  --office-blue: #3a5368;
+  --office-rose: #62485d;
+  --office-lounge: #355952;
+  --office-weave-light: 0.095;
+  --office-pod-tint: 0.025;
+  background-color: #14222d;
+  background-image:
+    radial-gradient(ellipse at 50% 35%, transparent 35%, #07131d 100%),
+    radial-gradient(circle, #425763 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
+}
+
+.dark .office-studio-stage [data-studio-floor] {
+  --office-floor: #543c34;
+  --office-sage: #334d49;
+  --office-sand: #654538;
+  --office-blue: #344659;
+  --office-lounge: #2b4849;
+}
+
+.office-3d-stage {
+  min-height: 0;
+  border: 1px solid #3c5161;
+  border-radius: 1rem;
+}
+
+.office-3d-camera {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.office-3d-stage [data-testid="office3d-frame"] {
+  background:
+    radial-gradient(ellipse at 42% 23%, #314857 0%, #233543 42%, #142330 75%, #101a25 100%);
 }

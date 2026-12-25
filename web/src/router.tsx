@@ -177,9 +177,14 @@ const lanesRoute = createRoute({
   component: lazyRouteComponent(() => import("./components/lanes"), "LanesPage"),
 });
 
+function validateOfficeSearch(search: Record<string, unknown>): { project?: string } {
+  return typeof search.project === "string" && search.project ? { project: search.project } : {};
+}
+
 const officeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/office",
+  validateSearch: validateOfficeSearch,
   loader: ({ context }) =>
     withAuthRedirect(() =>
       Promise.all([
@@ -222,6 +227,7 @@ const officeRoute = createRoute({
 const office3dRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/office/3d",
+  validateSearch: validateOfficeSearch,
   loader: ({ context }) =>
     withAuthRedirect(() =>
       Promise.all([

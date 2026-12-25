@@ -633,6 +633,7 @@ export interface ProjectCreate {
   repo_path?: string
   lead?: string
   channels?: string[]
+  reserve_channels?: string[]
   departments?: string[]
   specialists?: string[]
 }
@@ -643,6 +644,7 @@ export interface ProjectPatch {
   repo_path?: string
   lead?: string
   channels?: string[]
+  reserve_channels?: string[]
   archived?: boolean
 }
 

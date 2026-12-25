@@ -254,7 +254,7 @@ describe("office HUD components", () => {
     const post = vi.spyOn(api, "postMessage").mockResolvedValue({ id: "reply", channel_id: "c1", author_id: "coder", body: "", mentions: [], created_at: iso(0) })
     render(<SteerBox desk={desk(coder, "working", run)} channels={[channel]} />, { wrapper: provider(qc) })
     expect(screen.getByTestId("office-steer-activity")).toHaveTextContent("Testing")
-    const input = screen.getByRole("textbox", { name: "New run for Coder" })
+    const input = screen.getByRole("textbox", { name: "Follow-up for Coder" })
     fireEvent.change(input, { target: { value: "check CI" } })
     fireEvent.keyDown(input, { key: "Enter" })
     expect(await screen.findByText("Follow-up posted")).toBeInTheDocument()
@@ -269,15 +269,15 @@ describe("office HUD components", () => {
       return <SteerBox key={member.id} desk={desk(member, "working", current)} channels={[channel]} />
     }
     const view = render(<Harness member={coder} />, { wrapper: provider(qc) })
-    fireEvent.change(screen.getByRole("textbox", { name: "New run for Coder" }), { target: { value: "fix Coder's tests" } })
+    fireEvent.change(screen.getByRole("textbox", { name: "Follow-up for Coder" }), { target: { value: "fix Coder's tests" } })
     view.rerender(<Harness member={architect} />)
-    expect(screen.getByRole("textbox", { name: "New run for Architect" })).toHaveValue("")
+    expect(screen.getByRole("textbox", { name: "Follow-up for Architect" })).toHaveValue("")
   })
 
   it("shows why steering is disabled and renders My day", () => {
     render(<><SteerBox desk={desk(coder)} channels={[channel]} /><MyDay runs={[run]} approvals={[]} members={[coder]} now={NOW} /></>, { wrapper: provider(client()) })
     expect(screen.getByTestId("office-steer-status")).toHaveTextContent("No current run")
-    expect(screen.getByRole("textbox", { name: "New run for Coder" })).toBeDisabled()
+    expect(screen.getByRole("textbox", { name: "Follow-up for Coder" })).toBeDisabled()
     expect(within(screen.getByTestId("office-my-day-row")).getByText("Coder")).toBeInTheDocument()
   })
 })

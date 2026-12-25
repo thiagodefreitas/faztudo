@@ -352,8 +352,8 @@ interface NoticeAction {
 | PATCH | `/api/v1/lessons/{id}` | humans only. `{text?, channel_id?}` edits a lesson (200 with `Lesson`); `channel_id: ""` makes it global; an inaccessible lesson or target channel is 404 |
 | DELETE | `/api/v1/lessons/{id}` | humans only. Deletes a lesson (204); an inaccessible lesson is 404 |
 | GET | `/api/v1/org` | `Org`: the Director's member id, the departments and the projects with their assignments |
-| POST | `/api/v1/projects` | create `{handle, name?, repo_path?, lead?, channels?, departments?, specialists?}`; humans only (403 for an agent), 400 for a bad handle, an unknown lead, department or specialist, a channel another project lists or a `repo_path` that is not a git work tree, 409 when the handle exists; the name defaults to the handle; 201 with the `Project`, and a `project.updated` event; the project is stored like one from lanes.toml and survives a restart |
-| PATCH | `/api/v1/projects/{project}` | change `{name?, repo_path?, lead?, channels?, archived?}` of a project; humans only (403 for an agent), 400 for an empty name, unknown lead, invalid or duplicate channel, or repository that is not a git work tree; assignments stay; returns the `Project` and emits `project.updated`. Archiving persists across restarts, leaves channels readable, and refuses new agent routing in those channels. A project also in lanes.toml takes its name, repository, lead and channels from the file again on the next start |
+| POST | `/api/v1/projects` | create `{handle, name?, repo_path?, lead?, channels?, reserve_channels?, departments?, specialists?}`; humans only (403 for an agent), 400 for a bad handle, an unknown lead, department or specialist, a channel another project lists or a `repo_path` that is not a git work tree, 409 when the handle exists; the name defaults to the handle; 201 with the `Project`, and a `project.updated` event; the project is stored like one from lanes.toml and survives a restart |
+| PATCH | `/api/v1/projects/{project}` | change `{name?, repo_path?, lead?, channels?, reserve_channels?, archived?}` of a project; humans only (403 for an agent), 400 for an empty name, unknown lead, invalid or duplicate channel, or repository that is not a git work tree; assignments stay; returns the `Project` and emits `project.updated`. Archiving persists across restarts, leaves channels readable, and refuses new agent routing in those channels. A project also in lanes.toml takes its name, repository, lead and channels from the file again on the next start |
 | POST | `/api/v1/projects/{project}/assignments` | assign `{kind: "department" or "specialist", handle}` to the project with that handle; humans only (403 for an agent), 400 for an unknown handle, 404 for an unknown project; returns the `Project`; repeating it changes nothing |
 | DELETE | `/api/v1/projects/{project}/assignments/{kind}/{handle}` | remove an assignment; humans only; returns the `Project` |
 | GET | `/api/v1/routines` | humans only (403 for an agent). `Routine[]` with the time of the next run |
@@ -407,6 +407,12 @@ interface NoticeAction {
 | PATCH | `/api/v1/lanes/{id}` | set `{capacity?, health_override?, manual_window?}` (capacity must be at least 1; health_override records the reason as a manual override) |
 | POST | `/api/v1/lanes/{id}/probe` | refresh this lane's usage now |
 | GET | `/api/v1/health` | `{ok, version, api}` without auth on loopback; `{ok}` only on the LAN listener |
+
+Use `reserve_channels` to append names before creating their channels.
+A reservation refuses an existing channel unless the project already
+lists it. This makes the project team apply as soon as the channel
+exists. Use `channels` when you intend to change the channel list,
+including linking an existing channel.
 
 Each history item is `{lane_id, window, read_at}`. `window` has the same
 shape as an entry in `Lane.windows`; `read_at` is when the daemon read it.

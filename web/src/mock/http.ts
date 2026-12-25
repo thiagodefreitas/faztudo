@@ -1,4 +1,4 @@
-import type { ApprovalState, ProjectCreate, ProjectPatch, RunState } from "../types"
+import type { ApprovalState, ProjectCreate, ProjectPatch, RunState, TaskPatch } from "../types"
 import type { Result } from "./result"
 import { err } from "./result"
 import type { MockWorld } from "./world"
@@ -86,6 +86,35 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
   const parsed = jsonBody(rawBody)
   if (!parsed.ok) return send(parsed)
   const body = asRecord(parsed.data)
+
+  if (parts[0] === "tasks") {
+    const id = parts[1] ?? ""
+    if (method === "POST" && parts.length === 3 && parts[2] === "start") return send(world.startTask(id))
+    if (method === "POST" && parts.length === 3 && parts[2] === "cancel") return send(world.cancelTask(id))
+    const patch: TaskPatch = {}
+    for (const key of ["title", "body", "assignee", "lane"] as const) {
+      if (typeof body[key] === "string") patch[key] = body[key]
+    }
+    for (const key of ["scope", "checks", "acceptance"] as const) {
+      const list = body[key]
+      if (Array.isArray(list)) patch[key] = list.filter((item): item is string => typeof item === "string")
+    }
+    if (body.mode === "read" || body.mode === "write") patch.mode = body.mode
+    else if (body.mode !== undefined) return send(err(400, "bad_request", "mode must be read or write"))
+    if (typeof body.order === "number" && Number.isFinite(body.order)) patch.order = body.order
+    if (method === "PATCH" && parts.length === 2) return send(world.patchTask(id, patch))
+    if (method === "POST" && parts.length === 1) return send(world.createTask({
+      ...patch,
+      channel_id: text(body.channel_id) ?? "",
+      title: patch.title ?? "",
+      assignee: patch.assignee ?? "",
+      mode: patch.mode ?? "read",
+      scope: patch.scope ?? [],
+      checks: patch.checks ?? [],
+      acceptance: patch.acceptance ?? [],
+      start: body.start === true,
+    }))
+  }
 
   if (parts[0] === "channels" && parts.length === 1 && method === "POST") {
     const name = text(body.name)
@@ -310,6 +339,7 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
     if (text(body.repo_path) !== undefined) project.repo_path = text(body.repo_path)
     if (text(body.lead) !== undefined) project.lead = text(body.lead)
     if (list(body.channels)) project.channels = list(body.channels)
+    if (list(body.reserve_channels)) project.reserve_channels = list(body.reserve_channels)
     if (list(body.departments)) project.departments = list(body.departments)
     if (list(body.specialists)) project.specialists = list(body.specialists)
     return send(world.createProject(project))
@@ -320,6 +350,8 @@ export function handleMock(world: MockWorld, method: string, url: URL, rawBody =
     if (text(body.repo_path) !== undefined) patch.repo_path = text(body.repo_path)
     if (text(body.lead) !== undefined) patch.lead = text(body.lead)
     if (Array.isArray(body.channels)) patch.channels = body.channels.filter((item): item is string => typeof item === "string")
+    if (Array.isArray(body.reserve_channels)) patch.reserve_channels = body.reserve_channels.filter((item): item is string => typeof item === "string")
+    if (typeof body.archived === "boolean") patch.archived = body.archived
     return send(world.patchProject(parts[1] ?? "", patch))
   }
   if (parts[0] === "projects" && parts[2] === "assignments") {

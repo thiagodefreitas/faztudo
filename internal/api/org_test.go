@@ -106,6 +106,27 @@ func TestProjectChannelRoutesToAssignedAgents(t *testing.T) {
 	}
 }
 
+func TestReserveProjectChannelBeforeItCanReceiveMessages(t *testing.T) {
+	f := newOrgFixture(t)
+	f.do(t, "POST", "/api/v1/projects", `{"handle":"unsafe","reserve_channels":["general"]}`, 400, nil)
+	var project domain.Project
+	f.do(t, "POST", "/api/v1/projects", `{"handle":"studio","lead":"coder","reserve_channels":["studio-dev"]}`, 201, &project)
+	if !slices.Equal(project.Channels, []string{"studio-dev"}) {
+		t.Fatalf("reserved channels %+v", project.Channels)
+	}
+	var channel domain.Channel
+	f.do(t, "POST", "/api/v1/channels", `{"name":"studio-dev","kind":"project","visibility":"public"}`, 201, &channel)
+	f.post(t, channel, "@reviewer review the studio")
+	f.post(t, channel, "@studio review the studio")
+	if !slices.Equal(f.who.handles, []string{"coder"}) {
+		t.Fatalf("project dispatch got %v, want coder", f.who.handles)
+	}
+	f.do(t, "PATCH", "/api/v1/projects/studio", `{"reserve_channels":["studio-dev","studio-design"]}`, 200, &project)
+	if !slices.Equal(project.Channels, []string{"studio-dev", "studio-design"}) {
+		t.Fatalf("reservation should preserve linked channels, got %v", project.Channels)
+	}
+}
+
 func TestAssignmentsAreHumanOnlyAndChangeRouting(t *testing.T) {
 	f := newOrgFixture(t)
 	base := "/api/v1/projects/faztudo/assignments"

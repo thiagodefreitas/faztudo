@@ -1,4 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router"
+import { cx } from "../lib/cx"
 import { useLiveStream } from "../state/live"
 import { BottomTabs, showTabs } from "./bottom-tabs"
 import { LaneGauges } from "./lane-gauges"
@@ -16,14 +17,16 @@ function LiveStreamBridge() {
 
 export function Shell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const officePath = pathname.replace(/\/$/, "")
+  const officeStudio = officePath === "/office" || officePath === "/office/3d"
   const standalone = pathname === "/login" || pathname === "/pair"
   if (standalone) {
     return <Outlet />
   }
   return (
-    <div className="flex h-full min-h-0 bg-canvas text-ink">
+    <div className={cx("flex h-full min-h-0 bg-canvas text-ink", officeStudio && "office-studio")}>
       <LiveStreamBridge />
-      <Sidebar />
+      {!officeStudio && <Sidebar />}
       <CommandPalette />
       <ProfileSheet />
       <SearchDialog />

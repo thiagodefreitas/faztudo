@@ -8,7 +8,7 @@ import { ulid } from "../lib/id"
 import { qk } from "../state/keys"
 import { mergeById } from "../state/merge"
 import { sortMessages } from "../state/reduce"
-import { projectOfChannel } from "../lib/projects"
+import { isAssigned, projectOfChannel } from "../lib/projects"
 import { useChannels, useMe, useMembers, useOrg, type PendingMessage } from "../state/queries"
 import { toggleChannelMute, useNotifyPrefs } from "../lib/notify-prefs"
 import { OPEN_TEST_COMMAND_EVENT } from "../lib/channel-settings"
@@ -200,6 +200,12 @@ export function ChannelPage() {
   const agents = (members.data ?? []).filter((member) => member.kind === "agent" && channel.member_ids.includes(member.id))
   const defaultAgent = agents.find((agent) => agent.id === channel.default_agent_id)
   const project = direct ? undefined : projectOfChannel(channel, org.data?.projects ?? [])
+  const projectTeam = project && org.data ? {
+    name: project.name,
+    agentIds: new Set((members.data ?? []).filter((member) =>
+      member.kind === "agent" && !project.archived && isAssigned(project, org.data?.departments ?? [], member.handle),
+    ).map(({ id }) => id)),
+  } : undefined
   const others = channel.member_ids.filter((id) => id !== me.data?.id).length
   const membersLabel = `${others} ${others === 1 ? "member" : "members"}${defaultAgent ? `, default @${defaultAgent.handle}` : ""}`
 
@@ -247,7 +253,11 @@ export function ChannelPage() {
                   </Link>
                 )}
               </h1>
-              {channel.topic && <p className="truncate text-[13px] text-muted max-md:hidden">{channel.topic}</p>}
+              {(channel.topic || import.meta.env.VITE_USE_MOCK === "1") && (
+                <p className="truncate text-[13px] text-muted max-md:hidden">
+                  {[import.meta.env.VITE_USE_MOCK === "1" ? "Demo workspace" : "", channel.topic].filter(Boolean).join(" · ")}
+                </p>
+              )}
             </div>
           </div>
           {!direct && (
@@ -392,6 +402,7 @@ export function ChannelPage() {
           key={`composer-${channelId}`}
           members={members.data ?? []}
           memberIds={channel.member_ids}
+          projectTeam={projectTeam}
           onAddMember={async (member) => {
             const next = await api.patchChannel(channel.id, { member_ids: [...channel.member_ids, member.id] })
             qc.setQueryData<Channel[]>(qk.channels, (list = []) => list.map((item) => item.id === next.id ? next : item))
@@ -401,7 +412,13 @@ export function ChannelPage() {
           draftKey={channelId}
           autoFocus
           suggestion={suggestion?.channelId === channelId ? suggestion : undefined}
-          {...(direct ? { placeholder: `Message ${title}` } : {})}
+          placeholder={direct
+            ? `Message ${title}`
+            : defaultAgent
+              ? `Message #${channel.name} · default @${defaultAgent.handle}`
+              : agents.length > 0
+                ? `Message #${channel.name} · @mention an agent for a reply`
+                : `Message #${channel.name}`}
           onSend={(body, attachments) => send(body, attachments)}
           onTask={(taskTitle) => setTaskTitle(taskTitle)}
         />

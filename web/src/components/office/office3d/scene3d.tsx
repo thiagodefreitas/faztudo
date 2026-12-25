@@ -1,18 +1,12 @@
 import { SceneLabel } from "./scene-label"
-import * as Dialog from "@radix-ui/react-dialog"
 import type { Mesh } from "three"
 import { Canvas, useFrame, useThree } from "@react-three/fiber"
-import { useQueryClient } from "@tanstack/react-query"
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
-import { api } from "../../../api/client"
+import { cx } from "../../../lib/cx"
 import type { ThemeChoice } from "../../../lib/theme"
 import { onStreamEvent } from "../../../state/bus"
-import { useOpenDirect } from "../../../state/direct"
-import { qk } from "../../../state/keys"
-import { replaceById } from "../../../state/merge"
 import type { Approval, Channel, Department, Lane, Member, Message, Run, StreamEvent } from "../../../types"
 import { AgentAvatar } from "../../agent-avatar"
-import { WorkspaceNav } from "../../sidebar"
 import { avatarState } from "../avatar"
 import { DESK_H, DESK_W, layoutRoom, type PlacedZone, type Rect, type RoomArea, roomAreas, type Seat } from "../layout"
 import {
@@ -25,9 +19,9 @@ import {
   whereabouts,
   type WaitStage,
 } from "../life"
-import { ActivityFeed, OfficeHudControls, OfficeReplayBar, SteerBox, useOfficeHud } from "../hud"
-import { DeskDetailPanel, deskMatchesLegend, Legend, type LegendKey, OfficeViewToggle, toggleLegendKey } from "../scene"
-import { type DeskInfo, useOfficeDesks, useReducedMotion } from "../state"
+import { DeskDetailPanel, deskMatchesLegend, Legend, type LegendKey, toggleLegendKey } from "../scene"
+import type { DeskInfo } from "../state"
+import { OfficeStudio } from "../studio"
 import { ZoomControls } from "../zoom-controls"
 import {
   createAnimationQueue,
@@ -108,7 +102,10 @@ import {
   areaCameraPose,
   defaultCameraPose,
   deskCameraPose,
+  floorPlanCameraPose,
   homeCameraPose,
+  isPortrait,
+  studioCameraPose,
   openingCameraPose,
   type CameraPose,
   type OrbitDelta,
@@ -151,7 +148,7 @@ export const OFFICE_MAX_DPR = 1.5
 
 // Dark zone tints sit clearly above the dark floor, so the teams read as areas at night.
 const ZONE_TINTS: Record<ThemeChoice, readonly string[]> = {
-  light: ["#94b8a7", "#ddae85", "#91abc3", "#d3a6a4", "#aeba94"],
+  light: ["#7fa79a", "#ba8c70", "#698eae", "#b68293", "#a7b385"],
   dark: ["#52746b", "#87664f", "#506987", "#825e6d", "#657655"],
 }
 
@@ -172,8 +169,8 @@ export const SCENE_PALETTES: Record<ThemeChoice, ScenePalette> = {
     deskBody: "#855943",
     chair: "#486d67",
     directorTop: "#c9a276",
-    floor: "#e2b185",
-    wall: "#d2c8b3",
+    floor: "#d2a07a",
+    wall: "#a9aca6",
     hemiSky: "#fffdf8",
     hemiGround: "#e7dfd4",
     keyLight: "#fff6ea",
@@ -593,6 +590,15 @@ function RoomWorld({
 
   return (
     <group>
+      <CameraRig
+        overview={overviewPose}
+        destination={destinationPose}
+        moveToken={moveToken}
+        orbitNonce={orbitNonce}
+        reducedMotion={reducedMotion}
+        orbitDeltaRef={orbitDeltaRef}
+        onMovingChange={onCameraMovingChange}
+      />
       <ambientLight color={lighting.keyLight} intensity={theme === "dark" ? 0.43 : 0.38} />
       <hemisphereLight
         args={[lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity * 0.72]}
@@ -824,15 +830,7 @@ function RoomWorld({
       })}
 
       <NameLabelDriver anchors={labelAnchors} placementsRef={placementsRef} />
-      <CameraRig
-        overview={overviewPose}
-        destination={destinationPose}
-        moveToken={moveToken}
-        orbitNonce={orbitNonce}
-        reducedMotion={reducedMotion}
-        orbitDeltaRef={orbitDeltaRef}
-        onMovingChange={onCameraMovingChange}
-      />
+
     </group>
   )
 }
@@ -857,6 +855,11 @@ export interface Office3DSceneProps {
   theme?: ThemeChoice
   reducedMotion?: boolean
   webglAvailable?: boolean
+  studio?: boolean
+  scope?: string
+  channelIds?: ReadonlySet<string> | undefined
+  workRail?: ReactNode
+  deskReturnFocus?: HTMLElement | undefined
   initialSelectedId?: string
   // A desk the page asks to open (feed, shortcuts); the nonce repeats a request.
   selectRequest?: { id: string | null; nonce: number } | undefined
@@ -886,6 +889,11 @@ export function Office3DScene({
   theme = "light",
   reducedMotion = false,
   webglAvailable: webglProp,
+  studio = false,
+  scope = "",
+  channelIds,
+  workRail,
+  deskReturnFocus,
   initialSelectedId,
   selectRequest,
   onSelectedChange,
@@ -905,7 +913,7 @@ export function Office3DScene({
   const [cameraArea, setCameraArea] = useState<RoomArea | null>(null)
   // With no desk or area in focus the camera rests on the close home view, or on the
   // whole room after Fit all.
-  const [restView, setRestView] = useState<"home" | "fit">("home")
+  const [restView, setRestView] = useState<"home" | "fit" | "plan">("home")
   const [canvasAspect, setCanvasAspect] = useState(1.6)
   const canvasAspectRef = useRef(1.6)
   const [moveToken, setMoveToken] = useState(0)
@@ -915,6 +923,12 @@ export function Office3DScene({
   const [orbitNonce, setOrbitNonce] = useState(0)
   const [streamQueue, setStreamQueue] = useState<OfficeAnimationQueue>(() => createAnimationQueue())
   const [liveMentions, setLiveMentions] = useState<MentionRecord[]>([])
+  const [streamScope, setStreamScope] = useState(scope)
+  if (streamScope !== scope) {
+    setStreamScope(scope)
+    setStreamQueue(createAnimationQueue())
+    setLiveMentions([])
+  }
   const orbitDeltaRef = useRef<OrbitDelta>({ yaw: 0, pitch: 0, radiusDelta: 0 })
   const pageVisible = useDocumentVisible()
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -943,14 +957,15 @@ export function Office3DScene({
     return list
   }, [lanesProp, desks])
 
-  const latestContextRef = useRef({ members, runs, now })
-  useEffect(() => {
-    latestContextRef.current = { members, runs, now }
-  }, [members, runs, now])
+  const latestContextRef = useRef({ members, runs, now, channelIds })
+  useLayoutEffect(() => {
+    latestContextRef.current = { members, runs, now, channelIds }
+  }, [members, runs, now, channelIds])
 
   useEffect(() => {
     return onStreamEvent((event) => {
       const ctx = latestContextRef.current
+      if (ctx.channelIds && (!event.channel_id || !ctx.channelIds.has(event.channel_id))) return
       const stamped = mentionRecordsFromEvent(event, ctx.members, Date.now())
       setStreamQueue((prev) => enqueueOfficeEvent(prev, event, { ...ctx, now: Date.now() }))
       if (stamped.length === 0) return
@@ -970,11 +985,12 @@ export function Office3DScene({
     let q = pruneAnimationQueue(streamQueue, liveNow)
     if (eventsProp) {
       for (const ev of eventsProp) {
+        if (channelIds && (!ev.channel_id || !channelIds.has(ev.channel_id))) continue
         q = enqueueOfficeEvent(q, ev, { members, runs, now: liveNow })
       }
     }
     return pruneAnimationQueue(q, liveNow)
-  }, [replaying, streamQueue, eventsProp, members, runs, liveNow])
+  }, [replaying, streamQueue, eventsProp, members, runs, liveNow, channelIds])
 
   const handoffs = useMemo(
     () => activeQueue.items.filter((item): item is HandoffAnimation => item.kind === "handoff"),
@@ -1013,6 +1029,7 @@ export function Office3DScene({
   const overviewPose = useMemo(() => defaultCameraPose(room.width, room.height, canvasAspect), [room.width, room.height, canvasAspect])
   const homePose = useMemo(() => {
     if (room.seats.length === 0) return overviewPose
+    if (studio && !isPortrait(canvasAspect)) return studioCameraPose(room.width, room.height, canvasAspect)
     // What is drawn of each desk: the desk top's width, from the chair back to the far edge.
     const g = DESK_GEOM
     const extents = room.seats.map((seat) => {
@@ -1028,8 +1045,9 @@ export function Office3DScene({
       maxZ: Math.max(...extents.map((e) => e.maxZ)),
     }
     return homeCameraPose(bounds, overviewPose, canvasAspect, { x: lounge.x, z: lounge.z })
-  }, [room, lounge, overviewPose, canvasAspect])
-  const restPose = restView === "fit" ? overviewPose : homePose
+  }, [room, lounge, overviewPose, canvasAspect, studio])
+  const planPose = useMemo(() => floorPlanCameraPose(room.width, room.height, canvasAspect), [room.width, room.height, canvasAspect])
+  const restPose = restView === "plan" ? planPose : restView === "fit" ? overviewPose : homePose
   useLayoutEffect(() => {
     const frame = frameRef.current
     if (!frame || typeof ResizeObserver === "undefined") return
@@ -1046,7 +1064,15 @@ export function Office3DScene({
     observer.observe(frame)
     return () => observer.disconnect()
   }, [webglAvailable, desks.length])
-  const areas = useMemo(() => roomAreas(room), [room])
+  const loungeArea = useMemo(() => ({
+    id: "lounge",
+    label: "Lounge",
+    x: room.width / 2 + (lounge.x - lounge.w / 2) / SCALE_3D,
+    y: room.height / 2 + (lounge.z - lounge.d / 2) / SCALE_3D,
+    w: lounge.w / SCALE_3D,
+    h: lounge.d / SCALE_3D,
+  }), [lounge, room.width, room.height])
+  const areas = useMemo(() => studio ? [...roomAreas(room), loungeArea] : roomAreas(room), [room, studio, loungeArea])
   const openingPose = useMemo(
     () => openingCameraPose(homePose, reducedMotion),
     [homePose, reducedMotion],
@@ -1234,7 +1260,7 @@ export function Office3DScene({
   }
 
   // Back to the resting view: "home" (close, as on load) or "fit" (the whole room).
-  const showOverview = (view: "home" | "fit" = "fit") => {
+  const showOverview = (view: "home" | "fit" | "plan" = "fit") => {
     setFocusedId(null)
     setCameraTargetId(null)
     setCameraArea(null)
@@ -1259,6 +1285,7 @@ export function Office3DScene({
     setSelectedId(null)
     const back = returnFocusRef.current
     returnFocusRef.current = null
+    if (studio) return
     const target = back && back.isConnected ? back : surfaceRef.current
     target?.focus({ preventScroll: true })
   }
@@ -1311,7 +1338,7 @@ export function Office3DScene({
 
   function handleSelect(desk: DeskInfo) {
     const active = document.activeElement
-    if (selectedId === null && active instanceof HTMLElement && active !== document.body) {
+    if (!studio && selectedId === null && active instanceof HTMLElement && active !== document.body) {
       returnFocusRef.current = active
     }
     setSelectedId(desk.member.id)
@@ -1328,6 +1355,14 @@ export function Office3DScene({
     apply()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectRequest])
+  const scopeSeen = useRef(scope)
+  useEffect(() => {
+    if (scopeSeen.current === scope) return
+    scopeSeen.current = scope
+    showOverview("home")
+    // This resets local camera targets only when the project changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope])
   const fitSeen = useRef(fitRequest)
   useEffect(() => {
     if (fitRequest === undefined || fitRequest === fitSeen.current) return
@@ -1351,6 +1386,13 @@ export function Office3DScene({
     <RoomOverlay
       placement={placement}
       defaultOpen={placement === "block"}
+      cameraControls={studio && placement === "bar" ? (
+        <div role="group" aria-label="Camera views" className="office-3d-camera">
+          <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "home"} onClick={() => showOverview("home")}>Studio</button>
+          <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "plan"} onClick={() => showOverview("plan")}>Floor plan</button>
+          <button type="button" className="office-explore-control" aria-pressed={cameraArea?.id === loungeArea.id} onClick={() => focusArea(loungeArea)}>Lounge</button>
+        </div>
+      ) : undefined}
       members={members}
       desks={desks}
       taskNotes={taskNotes}
@@ -1369,18 +1411,17 @@ export function Office3DScene({
   )
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-x-hidden">
-      {/* No padding on a phone: the room takes the full width. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:p-2">
+    <div className={cx("flex min-h-0 min-w-0 flex-1 overflow-x-hidden", studio && "office-studio-body")}>
+      <div className={cx("flex min-h-0 min-w-0 flex-1 flex-col", !studio && "gap-2 sm:p-2")}>
         {desks.length === 0 ? (
           <p className="py-12 text-center text-[13px] text-muted">No workspace members yet.</p>
         ) : !webglAvailable ? (
           <>
-          <div className="px-2 pt-2 sm:p-0">{roomOverlay("block")}</div>
+          <div className="max-h-48 shrink-0 overflow-y-auto px-2 pt-2 sm:p-0">{roomOverlay("block")}</div>
           <div
             data-testid="office3d-fallback"
             role="status"
-            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-canvas p-6 text-center"
+            className="flex min-h-0 flex-1 flex-col items-center gap-3 overflow-y-auto rounded-2xl border border-line bg-canvas p-6 text-center"
           >
             <p className="text-[14px] font-medium text-ink">
               3D view is unavailable because WebGL could not be initialized on this device.
@@ -1465,7 +1506,10 @@ export function Office3DScene({
             role="region"
             aria-label="3D office. Bracket keys cycle desks. Enter opens details."
             onKeyDown={onSurfaceKeyDown}
-            className="relative flex min-h-56 flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:rounded-xl sm:border sm:shadow-xs"
+            className={cx(
+              "relative flex min-h-56 flex-1 flex-col overflow-hidden border-y border-line bg-canvas sm:rounded-xl sm:border sm:shadow-xs",
+              studio && "office-studio-stage office-3d-stage",
+            )}
           >
             {/* What needs you and the Room toggle sit in a bar above the canvas, never over
                 it, so no pill over the far row hides under them. */}
@@ -1477,12 +1521,12 @@ export function Office3DScene({
               dpr={[1, OFFICE_MAX_DPR]}
               frameloop={frameloop}
               camera={{ position: openingPose.position, fov: 38, near: 0.5, far: 120 }}
-              gl={{ antialias: true, powerPreference: "low-power", stencil: false }}
+              gl={{ alpha: studio, antialias: true, powerPreference: "low-power", stencil: false }}
               onCreated={({ gl }) => {
                 gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, OFFICE_MAX_DPR))
               }}
             >
-              <color attach="background" args={[palette.canvas]} />
+              {!studio && <color attach="background" args={[palette.canvas]} />}
               {import.meta.env.DEV && <DevProbe />}
               <LifeBeat active={!reducedMotion && pageVisible && frameloop === "demand"} />
               <SceneClockContext.Provider value={sceneClockRef}>
@@ -1558,8 +1602,12 @@ export function Office3DScene({
         )}
       </div>
 
+      {workRail && <div hidden={selectedDesk !== null} className="office-studio-rail-slot">{workRail}</div>}
       {selectedDesk && (
         <DeskDetailPanel
+          studio={studio}
+          pixelPortrait={false}
+          returnFocus={deskReturnFocus}
           key={selectedDesk.member.id}
           desk={selectedDesk}
           channels={channels}
@@ -1577,96 +1625,12 @@ export function Office3DScene({
 }
 
 export function Office3DPage() {
-  const qc = useQueryClient()
-  const { desks: liveDesks, channels, lanes, runs: liveRuns, approvals, members, triggerMessages, messageAuthors, departments, isPending, now: liveNow, theme } =
-    useOfficeDesks()
-  const [selectRequest, setSelectRequest] = useState<{ id: string | null; nonce: number }>()
-  const requestSelect = (id: string | null) => setSelectRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }))
-  const hud = useOfficeHud({ desks: liveDesks, runs: liveRuns, approvals, members, lanes, triggerMessages, now: liveNow, theme, onSelect: requestSelect })
-  const { desks, runs, now } = hud
-  const lastMessageAtByMember = useMemo(() => {
-    const seen: Message[] = []
-    for (const ch of channels) {
-      const msgs = qc.getQueryData<Message[]>(qk.messages(ch.id))
-      if (!Array.isArray(msgs)) continue
-      // During a replay, messages after the replayed moment have not been written yet.
-      for (const msg of msgs) if (Date.parse(msg.created_at) <= now) seen.push(msg)
-    }
-    return lastMessageTimes(seen)
-    // The clock re-reads the cache, as the 2D page does.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channels, now])
-  const reducedMotion = useReducedMotion()
-  const openDirect = useOpenDirect()
-  const [navOpen, setNavOpen] = useState(false)
-
-  async function handleResolveApproval(approval: Approval, option: string, commitMessage?: string) {
-    const body = commitMessage ? { option, commit_message: commitMessage } : { option }
-    const next = await api.resolveApproval(approval.id, body)
-    qc.setQueryData<Approval[]>(qk.approvals, (list = []) => replaceById(list, next))
-  }
-
-  function handleMessage(member: Member) {
-    void openDirect(member)
-  }
-
   return (
-    <section data-office-page="" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2">
-        <Dialog.Root open={navOpen} onOpenChange={setNavOpen}>
-          <Dialog.Trigger className="min-h-8 rounded border border-line px-2 text-[12px] md:hidden">
-            Channels
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/40" />
-            <Dialog.Content className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-sidebar p-2 shadow-lg">
-              <Dialog.Title className="px-2 pt-2 text-[13px] font-medium">Channels</Dialog.Title>
-              <WorkspaceNav onNavigate={() => setNavOpen(false)} />
-            </Dialog.Content>
-          </Dialog.Portal>
-        </Dialog.Root>
-        <h1 className="text-[15px] font-semibold">Office</h1>
-        <p className="text-[12px] tabular-nums text-muted">{desks.length} desks</p>
-        <div className="order-last basis-full sm:order-none sm:ml-auto sm:basis-auto">
-          <OfficeHudControls hud={hud} />
-        </div>
-        <OfficeViewToggle mode="3d" />
-      </header>
-      {isPending ? (
-        <p className="p-4 text-[13px] text-muted">Loading office</p>
-      ) : (
-        <>
-          <OfficeReplayBar hud={hud} />
-          <Office3DScene
-            desks={desks}
-            channels={channels}
-            lanes={lanes}
-            runs={runs}
-            authors={messageAuthors}
-            titles={triggerMessages}
-            lastMessageAtByMember={lastMessageAtByMember}
-            departments={departments}
-            now={now}
-            liveNow={liveNow}
-            replaying={hud.replay.active}
-            theme={theme}
-            reducedMotion={reducedMotion}
-            selectRequest={selectRequest}
-            onSelectedChange={hud.setSelectedId}
-            fitRequest={hud.fitRequest}
-            renderDeskExtra={
-              hud.replay.active
-                ? undefined
-                : (desk) => <SteerBox key={desk.member.id} desk={desk} channels={channels} />
-            }
-            onResolveApproval={handleResolveApproval}
-            onMessage={handleMessage}
-          />
-          {!hud.replay.active && (
-            <ActivityFeed members={members} titles={triggerMessages} authors={messageAuthors} onSelect={hud.selectDesk} />
-          )}
-        </>
+    <OfficeStudio
+      mode="3d"
+      renderScene={(props) => (
+        <Office3DScene {...props} studio authors={props.messageAuthors} />
       )}
-    </section>
+    />
   )
 }

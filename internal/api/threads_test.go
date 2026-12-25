@@ -117,6 +117,45 @@ func TestDirectChannelSoleAgentIsTriggered(t *testing.T) {
 	}
 }
 
+func TestAnswerToQuestionReachesAskerBeforeChannelDefault(t *testing.T) {
+	f := newThreadFixture(t)
+	who := &whoTrigger{}
+	f.h.Trigger = who
+	base := "/api/v1/channels/" + f.dm2.ID
+	f.do(t, "PATCH", base, `{"default_agent_id":"`+f.coder.ID+`"}`, 200, nil)
+	var root domain.Message
+	f.do(t, "POST", base+"/messages", `{"body":"Planning thread"}`, 201, &root)
+	who.handles = nil
+	question, _, err := f.h.PostAs(context.Background(), events.Agent(f.review.ID), f.review, PostInput{
+		ChannelID: f.dm2.ID, ThreadID: root.ID, Body: "Which checks should I run?",
+		Options: []string{"Unit tests", "Ask @coder"}, AgentMessage: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer domain.Message
+	f.do(t, "POST", base+"/messages", `{"body":"A: Unit tests","thread_id":"`+question.ID+`"}`, 201, &answer)
+	if answer.ThreadID != root.ID {
+		t.Fatalf("answer thread %q, want %q", answer.ThreadID, root.ID)
+	}
+	if strings.Join(who.handles, ",") != "reviewer" {
+		t.Fatalf("answer dispatched to %v, want reviewer", who.handles)
+	}
+	who.handles = nil
+	f.do(t, "POST", base+"/messages", `{"body":"B: Ask @coder","thread_id":"`+question.ID+`"}`, 201, &answer)
+	if strings.Join(who.handles, ",") != "reviewer" {
+		t.Fatalf("option label redirected answer to %v, want reviewer", who.handles)
+	}
+	if answer.Mentions == nil || len(answer.Mentions) != 0 {
+		t.Fatalf("mentions must be an empty array, got %#v", answer.Mentions)
+	}
+	who.handles = nil
+	f.do(t, "POST", base+"/messages", `{"body":"@coder take over","thread_id":"`+question.ID+`"}`, 201, nil)
+	if strings.Join(who.handles, ",") != "coder" {
+		t.Fatalf("explicit mention dispatched to %v, want coder", who.handles)
+	}
+}
+
 func TestStatusCommandAnswersWithoutAnAgent(t *testing.T) {
 	f := newThreadFixture(t)
 	lane := domain.Lane{ID: "codex/default", CLI: "codex", Capacity: 2, Health: domain.LaneConserve}

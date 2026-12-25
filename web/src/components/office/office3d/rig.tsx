@@ -246,8 +246,9 @@ export function CharacterHead({
   eyesRef?: RefObject<Group | null>
 }) {
   const { headSilhouette, mainColor, fgColor } = identity
-  const { shell, eyes } = useMemo(() => ({
+  const { shell, edge, eyes } = useMemo(() => ({
     shell: stdMat(`#${new Color(mainColor).lerp(new Color("#e5f0ec"), 0.34).getHexString()}`, 0.36),
+    edge: stdMat(`#${new Color(mainColor).lerp(new Color("#242d3e"), 0.56).getHexString()}`, 0.37),
     eyes: basicMat(`#${new Color("#e6f9e3").lerp(new Color(mainColor), 0.12).getHexString()}`),
   }), [mainColor])
   if (headSilhouette === "human") {
@@ -256,6 +257,7 @@ export function CharacterHead({
       <group dispose={null}>
         <mesh geometry={GEO.headHuman} material={stdMat("#eab68c", 0.55)} />
         <mesh geometry={GEO.hair} material={stdMat(fgColor, 0.75)} position={[0, 0.055, -0.015]} />
+        <mesh geometry={GEO.glass} material={stdMat("#d99770", 0.64)} position={[0, -0.021, 0.154]} scale={[0.026, 0.036, 0.028]} />
         <group ref={eyesRef} position={[0, 0.01, 0.152]}>
           <mesh geometry={GEO.eyeSmall} material={ink} position={[-0.055, 0, 0]} />
           <mesh geometry={GEO.eyeSmall} material={ink} position={[0.055, 0, 0]} />
@@ -295,12 +297,14 @@ export function CharacterHead({
           <mesh geometry={GEO.antenna} material={shell} position={[0.1, 0.134, 0]} rotation={[0, 0, -0.32]} />
         </>
       )}
+      <mesh geometry={GEO.glass} material={edge} position={[0, 0.006, 0.119]} scale={orb ? [0.087, 0.085, 0.026] : [0.132, 0.071, 0.026]} />
       <mesh
         geometry={GEO.glass}
-        material={stdMat("#182f3f", 0.2)}
+        material={stdMat("#132939", 0.19)}
         position={[0, 0.006, 0.124]}
         scale={orb ? [0.074, 0.073, 0.025] : [0.119, 0.06, 0.025]}
       />
+      <mesh geometry={GEO.glass} material={basicMat("#a0c6d6")} position={[orb ? -0.02 : -0.051, 0.036, 0.142]} scale={[0.021, 0.005, 0.008]} />
       <group ref={eyesRef} position={[0, 0.008, 0.147]}>
         {orb ? (
           <mesh geometry={GEO.glass} material={eyes} scale={[0.042, 0.042, 0.014]} />

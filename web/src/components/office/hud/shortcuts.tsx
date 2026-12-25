@@ -20,6 +20,7 @@ export function handleOfficeShortcut(event: KeyboardEvent, options: OfficeShortc
     document.querySelector("[role='dialog']") ||
     (target instanceof HTMLElement && (
       target.isContentEditable ||
+      (event.key === "Escape" && target.closest("[data-office-floor-map]")) ||
       Boolean(target.closest("input, textarea, select, [contenteditable='true']"))
     ))
   ) return false

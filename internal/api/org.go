@@ -88,19 +88,21 @@ var projectHandle = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 // projectBody is what POST /api/v1/projects and PATCH /api/v1/projects/{project}
 // accept. A nil field is left as it is.
 type projectBody struct {
-	Handle      string    `json:"handle"`
-	Name        *string   `json:"name"`
-	RepoPath    *string   `json:"repo_path"`
-	Lead        *string   `json:"lead"`
-	Channels    *[]string `json:"channels"`
-	Departments *[]string `json:"departments"`
-	Specialists *[]string `json:"specialists"`
-	Archived    *bool     `json:"archived"`
+	Handle          string    `json:"handle"`
+	Name            *string   `json:"name"`
+	RepoPath        *string   `json:"repo_path"`
+	Lead            *string   `json:"lead"`
+	Channels        *[]string `json:"channels"`
+	ReserveChannels []string  `json:"reserve_channels"`
+	Departments     *[]string `json:"departments"`
+	Specialists     *[]string `json:"specialists"`
+	Archived        *bool     `json:"archived"`
 }
 
 // applyProject copies the body onto p and checks every handle it names. The
 // returned message is empty when the project is valid.
 func (a *API) applyProject(ctx context.Context, p *domain.Project, v projectBody, others []domain.Project) (string, error) {
+	previousChannels := p.Channels
 	if v.Name != nil {
 		p.Name = strings.TrimSpace(*v.Name)
 		if p.Name == "" {
@@ -115,6 +117,22 @@ func (a *API) applyProject(ctx context.Context, p *domain.Project, v projectBody
 	}
 	if v.Channels != nil {
 		p.Channels = dedupeFold(*v.Channels)
+	}
+	if len(v.ReserveChannels) > 0 {
+		channels, err := a.Store.Channels(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, name := range dedupeFold(v.ReserveChannels) {
+			if !containsFold(previousChannels, name) && slices.ContainsFunc(channels, func(c domain.Channel) bool {
+				return strings.EqualFold(c.Name, name)
+			}) {
+				return fmt.Sprintf("channel %s already exists", name), nil
+			}
+			if !containsFold(p.Channels, name) {
+				p.Channels = append(p.Channels, name)
+			}
+		}
 	}
 	if v.Departments != nil {
 		p.Departments = dedupeFold(*v.Departments)

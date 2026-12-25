@@ -76,6 +76,7 @@ export function Composer({
   onTask,
   memberIds,
   onAddMember,
+  projectTeam,
 }: {
   members: Member[]
   channelName: string
@@ -96,6 +97,7 @@ export function Composer({
   onTask?: (title: string) => void
   memberIds?: string[]
   onAddMember?: (member: Member) => Promise<void>
+  projectTeam?: { name: string; agentIds: ReadonlySet<string> } | undefined
 }) {
   const listId = useId()
   const [text, setText] = useState(() => readDraft(draftKey))
@@ -115,7 +117,8 @@ export function Composer({
   const pendingCursor = useRef<number | null>(null)
   const draft = useRef({ key: draftKey, text })
   const query = mentionQuery(text, cursor)
-  const matches = query ? filterMembers(members, query.query) : []
+  const eligible = projectTeam ? members.filter((member) => member.kind !== "agent" || projectTeam.agentIds.has(member.id)) : members
+  const matches = query ? filterMembers(eligible, query.query) : []
   const slash = /^\/([a-z]*)$/i.exec(text.slice(0, cursor))
   const commands = slash ? COMMANDS.filter((command) => (onTask || command.name !== "/task") && command.name.startsWith(`/${slash[1]?.toLowerCase() ?? ""}`)) : []
   const commandMenu = Boolean(slash && commands.length > 0)
@@ -124,7 +127,10 @@ export function Composer({
   const queryKey = query ? `${query.start}:${query.query}` : commandMenu ? `slash:${slash?.[1] ?? ""}` : null
   const menuOpen = Boolean((query && matches.length > 0 || commandMenu) && suppressed !== queryKey)
   const selected = commandMenu ? commands[Math.min(active, commands.length - 1)] : matches[Math.min(active, Math.max(0, matches.length - 1))]
-  const missingAgents = memberIds && !/^\/lane(?:\s|$)/i.test(text.trimStart()) ? [...new Set(mentionHandles(text))].map((handle) => members.find((member) => member.kind === "agent" && member.handle.toLowerCase() === handle)).filter((member): member is Member => !!member && !memberIds.includes(member.id)) : []
+  const handles = new Set(mentionHandles(text))
+  const mentioned = /^\/lane(?:\s|$)/i.test(text.trimStart()) ? [] : members.filter((member) => member.kind === "agent" && handles.has(member.handle.toLowerCase()))
+  const blocked = projectTeam ? mentioned.filter((member) => !projectTeam.agentIds.has(member.id)) : []
+  const missingAgents = memberIds ? mentioned.filter((member) => !memberIds.includes(member.id) && !blocked.includes(member)) : []
   const canSend = !uploading && (text.trim().length > 0 || ready.length > 0)
   const taskMode = !!onTask && /^\/task(?:\s|$)/i.test(text.trimStart())
 
@@ -342,6 +348,9 @@ export function Composer({
             {!commandMenu && selected && "id" in selected && selected.agent?.mode === "write" && <li className="border-t border-line px-2 py-1.5 text-[11px] text-muted">Add x2 after @{selected.handle} to compare two lanes.</li>}
           </ul>
         )}
+        {blocked.length > 0 && <p className="mb-2 rounded-md border border-warn bg-warn-soft px-2.5 py-2 text-[12px] text-ink" role="status">
+          Only agents assigned to {projectTeam?.name} can run here. {blocked.map((member) => `@${member.handle}`).join(", ")} will receive no run.
+        </p>}
         {missingAgents.length > 0 && <div className="mb-2 rounded-md border border-warn bg-warn-soft px-2.5 py-2 text-[12px] text-ink" role="status">
           {missingAgents.map((member) => <div key={member.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>@{member.handle} is not in this channel. The mention can start a run.</span>

@@ -85,7 +85,7 @@ describe("CreateProjectDialog", () => {
       handle: "launch-week",
       name: "Launch week",
       lead: "writer",
-      channels: ["launch-week-dev"],
+      reserve_channels: ["launch-week-dev"],
       departments: ["engineering"],
       specialists: ["writer"],
     })
@@ -123,8 +123,34 @@ describe("CreateProjectDialog", () => {
     vi.spyOn(api, "createProject").mockRejectedValue(new ApiError(409, "conflict", "a project with handle faztudo exists"))
     await mount(<CreateProjectDialog open onOpenChange={() => undefined} onCreated={() => undefined} />)
     await user.type(screen.getByLabelText("Name"), "Faztudo")
+    await user.clear(screen.getByLabelText("First channels"))
     await user.click(screen.getByRole("button", { name: "Create project" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("a project with handle faztudo exists")
+  })
+
+  it("does not adopt an existing channel by name", async () => {
+    const user = userEvent.setup()
+    const createProject = vi.spyOn(api, "createProject")
+    await mount(<CreateProjectDialog open onOpenChange={() => undefined} onCreated={() => undefined} />)
+    await user.type(screen.getByLabelText("Name"), "Faztudo")
+    await user.click(screen.getByRole("button", { name: "Create project" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("#faztudo-dev is already in use.")
+    expect(createProject).not.toHaveBeenCalled()
+  })
+
+  it("opens a saved project when a first channel cannot be created", async () => {
+    const user = userEvent.setup()
+    const project: Project = { handle: "studio", name: "Studio", channels: ["studio-dev"], departments: [], specialists: [] }
+    const createProject = vi.spyOn(api, "createProject").mockResolvedValue(project)
+    vi.spyOn(api, "createChannel").mockRejectedValue(new Error("Channel name already used"))
+    const onCreated = vi.fn()
+    await mount(<CreateProjectDialog open onOpenChange={() => undefined} onCreated={onCreated} />)
+    await user.type(screen.getByLabelText("Name"), "Studio")
+    await user.click(screen.getByRole("button", { name: "Create project" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("The project was saved.")
+    await user.click(screen.getByRole("button", { name: "Open project" }))
+    expect(onCreated).toHaveBeenCalledWith(project)
+    expect(createProject).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -142,7 +168,7 @@ describe("CreateTeamChannelDialog", () => {
     expect(screen.getByLabelText("Ada")).toBeDisabled()
     expect(screen.getByLabelText("Coder")).toBeChecked()
     expect(screen.getByLabelText("Reviewer")).toBeChecked()
-    expect(screen.getByLabelText("Writer")).not.toBeChecked()
+    expect(screen.queryByLabelText("Writer")).not.toBeInTheDocument()
     expect(screen.getByLabelText("Default agent")).toHaveValue(coder.id)
 
     await user.click(screen.getByLabelText("Reviewer"))
@@ -157,7 +183,8 @@ describe("CreateTeamChannelDialog", () => {
     expect(body.member_ids).toEqual(expect.arrayContaining([ada.id, coder.id, bob.id]))
     expect(body.member_ids).not.toContain(reviewer.id)
     expect(patchChannel).toHaveBeenCalledWith("c9", { default_agent_id: coder.id })
-    expect(patchProject).toHaveBeenCalledWith("faztudo", { channels: ["faztudo-dev", "faztudo-design"] })
+    expect(patchProject).toHaveBeenCalledWith("faztudo", { reserve_channels: ["faztudo-design"] })
+    expect(patchProject.mock.invocationCallOrder[0]).toBeLessThan(createChannel.mock.invocationCallOrder[0]!)
   })
 
   it("drops the default agent when that agent is unpicked", async () => {

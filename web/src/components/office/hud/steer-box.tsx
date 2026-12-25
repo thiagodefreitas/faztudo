@@ -43,15 +43,15 @@ export function SteerBox({ desk, channels }: { desk: DeskInfo; channels: readonl
 
   return (
     <section aria-label={`Follow-up for ${desk.member.display_name}`} data-testid="office-steer-box" className="rounded-lg border border-line bg-surface p-3 text-[12px]">
-      <h3 className="font-semibold text-ink">Start a new run for {desk.member.display_name}</h3>
+      <h3 className="font-semibold text-ink">Follow up in {channel ? `#${channel.name}` : "the run's channel"}</h3>
       <p data-testid="office-steer-activity" className="mt-1 truncate text-muted" title={activity?.line}>
         {activity ? `${ACTIVITY_LABEL[activity.kind]}: ${activity.line}` : active ? "No output yet" : disabledReason}
       </p>
       <div className="mt-2 flex gap-1">
         <input
           type="text"
-          aria-label={`New run for ${desk.member.display_name}`}
-          placeholder={`New request for ${desk.member.display_name}...`}
+          aria-label={`Follow-up for ${desk.member.display_name}`}
+          placeholder={`Message @${desk.member.handle}...`}
           value={text}
           onChange={(event) => { setText(event.target.value); setStatus("") }}
           onKeyDown={(event) => {

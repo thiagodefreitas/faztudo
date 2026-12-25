@@ -163,6 +163,11 @@ Director area to zoom to it. The control in the bottom right corner has zoom
 in and out, **Fit all** and **Jump to** a zone; `+`, `-`, `0` and the arrow
 keys do the same. In 3D, **Jump to** moves the camera to that zone.
 
+In the live 2D office, idle agents take turns walking through the room to
+check the board or take a break by the coffee station or window. Click a
+character at a stop to open its details. When work arrives, it heads
+back to its desk. The walks are visual and respect reduced motion.
+
 ![The 2D office](https://raw.githubusercontent.com/thiagodefreitas/faztudo/main/docs/images/office-2d.png)
 
 ![The 3D office](https://raw.githubusercontent.com/thiagodefreitas/faztudo/main/docs/images/office-3d.png)
@@ -181,6 +186,15 @@ Each project also has a home page with what needs you, active runs,
 channels, team, recent merges and routines:
 
 ![A project home](https://raw.githubusercontent.com/thiagodefreitas/faztudo/main/docs/images/project-home.png)
+
+The 2D Office project picker shows the assigned team and activity in that
+project's channels. Use **Project overview** to open its home page or
+**New task** to create work for its team.
+
+If a project is declared in `lanes.toml`, the daemon reads its name,
+repository, lead and channel list from that file at startup. Edit those
+fields in the file to keep them across restarts. Team assignments made in
+the app are saved separately.
 
 ## Slash commands
 

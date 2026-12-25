@@ -1,4 +1,5 @@
 import { mentionHandles } from "../lib/mentions"
+import { isAssigned, projectOfChannel } from "../lib/projects"
 import { iso } from "../lib/time"
 import { ulid } from "../lib/id"
 import type {
@@ -50,6 +51,8 @@ import type {
   SearchHit,
   StreamEvent,
   Task,
+  TaskInput,
+  TaskPatch,
   ThreadPage,
 } from "../types"
 import type { Clock } from "./clock"
@@ -117,8 +120,7 @@ export class MockWorld {
   private projects: Project[] = [
     { handle: "faztudo", name: "Faztudo", channels: ["faztudo-dev"], departments: ["engineering"], specialists: [] },
   ]
-  // The mock lists tasks for the board and project homes; it does not create
-  // or run them.
+  private showcase = false
   private tasks: Task[] = []
   private computerResets = new Map<string, string>()
   // Two lessons for the demo: one for every channel, one for #faztudo-dev.
@@ -416,6 +418,7 @@ export class MockWorld {
   // agent CLI plus two more personas, one run working and one waiting for
   // an approval. Tests use the small default world.
   seedShowcase(): void {
+    this.showcase = true
     const minute = 60_000
     const now = this.clock.now()
     this.approvalRules.push({ id: ulid(now), channel_id: IDS.dev, persona: "coder", paths: ["web/src/**"], max_lines: 100, created_by: this.me.id, created_at: iso(now - 2 * minute) })
@@ -447,7 +450,16 @@ export class MockWorld {
       this.emit("lane.updated", undefined, agy, "system")
     }
     const dev = this.channels.find((channel) => channel.id === IDS.dev)
-    if (dev) dev.member_ids = [...dev.member_ids, ...added.map((member) => member.id)]
+    if (dev) {
+      dev.member_ids = [...dev.member_ids, ...added.map((member) => member.id)]
+      dev.default_agent_id = IDS.coder
+      this.emit("channel.updated", dev.id, dev, "system")
+    }
+    const project = this.projects.find((item) => item.handle === "faztudo")
+    if (project) {
+      project.lead = "coder"
+      project.specialists = ["claude", ...added.map((member) => member.handle)]
+    }
     const [architect, writer] = added
     const working: Run = {
       id: ulid(now),
@@ -513,8 +525,10 @@ export class MockWorld {
       { handle: "quality", display_name: "Quality", lead: "reviewer", members: ["reviewer"] },
       { handle: "product", display_name: "Product", lead: "architect", members: ["architect", "writer"] },
     )
-    const project = this.projects.find((item) => item.handle === "faztudo")
-    if (project) project.departments = [...new Set([...project.departments, "quality", "product"])]
+    if (project) {
+      project.departments = [...new Set([...project.departments, "quality", "product"])]
+      this.emit("project.updated", undefined, project, "system")
+    }
     const task = (title: string, assignee: string, status: Task["status"], order: number, runIds: string[] = []): Task => ({
       id: ulid(now),
       channel_id: IDS.dev,
@@ -616,12 +630,106 @@ export class MockWorld {
     )
   }
 
+  createTask(input: TaskInput): Result<Task> {
+    if (!this.channels.some((channel) => channel.id === input.channel_id)) return err(404, "not_found", "channel not found")
+    const fields = this.taskFields(input)
+    if (!fields.ok) return fields
+    const at = iso(this.clock.now())
+    const task: Task = {
+      ...fields.data,
+      id: ulid(this.clock.now()),
+      channel_id: input.channel_id,
+      status: "todo",
+      order: this.tasks.filter((item) => item.channel_id === input.channel_id).reduce((max, item) => Math.max(max, item.order), 0) + 1,
+      run_ids: [],
+      created_by: this.me.id,
+      created_at: at,
+      updated_at: at,
+    }
+    this.tasks.push(task)
+    this.emit("task.created", task.channel_id, task, `human:${this.me.id}`)
+    if (!input.start) return ok(structuredClone(task), 201)
+    const started = this.startTask(task.id)
+    return started.ok ? ok(started.data, 201) : started
+  }
+
+  patchTask(id: ID, patch: TaskPatch): Result<Task> {
+    const task = this.tasks.find((item) => item.id === id)
+    if (!task) return err(404, "not_found", "task not found")
+    if (task.status !== "todo") return err(409, "conflict", "Only Todo tasks can be edited.")
+    const fields = this.taskFields({ ...task, ...patch })
+    if (!fields.ok) return fields
+    Object.assign(task, fields.data, { order: patch.order ?? task.order })
+    return this.updateTask(task)
+  }
+
+  startTask(id: ID): Result<Task> {
+    const task = this.tasks.find((item) => item.id === id)
+    if (!task) return err(404, "not_found", "task not found")
+    if (!["todo", "failed", "cancelled"].includes(task.status)) return err(409, "conflict", `This task is already ${task.status}.`)
+    const channel = this.channels.find((item) => item.id === task.channel_id)
+    if (!channel) return err(404, "not_found", "channel not found")
+    const agent = this.members.find((member) => member.kind === "agent" && member.handle === task.assignee)
+    if (!agent) return err(400, "bad_request", "agent not found")
+    const problem = this.agentProjectProblem(channel, agent)
+    if (problem) return err(409, "conflict", problem)
+    if (task.mode === "write" && !channel.repo_path) return err(409, "conflict", "Write tasks need a repository on the channel.")
+    if (task.lane) {
+      const lane = this.lanes.find((item) => item.id === task.lane)
+      if (!lane || !agent.agent?.lanes.includes(lane.id) || lane.health === "exhausted" || lane.health === "unavailable") {
+        return err(409, "conflict", "The selected lane is unavailable for this agent.")
+      }
+    }
+    const body = [`@${agent.handle} Task: ${task.title}`, task.body]
+    for (const [label, items] of [["Scope", task.scope], ["Checks", task.checks], ["Acceptance criteria", task.acceptance]] as const) {
+      if (items.length) body.push(`${label}:\n${items.map((item) => `- ${item}`).join("\n")}`)
+    }
+    const trigger: Message = {
+      id: ulid(this.clock.now()), channel_id: channel.id, author_id: this.me.id,
+      body: body.filter(Boolean).join("\n\n"), mentions: [agent.id], task: task.id, created_at: iso(this.clock.now()),
+    }
+    this.insertMessage(trigger)
+    const run = this.startRun(channel, trigger, agent, { task })
+    Object.assign(task, { status: "running", message_id: trigger.id, run_ids: [run.id] })
+    delete task.approval_id
+    delete task.dismissed_at
+    delete task.dismissed_by
+    return this.updateTask(task)
+  }
+
+  cancelTask(id: ID): Result<Task> {
+    const task = this.tasks.find((item) => item.id === id)
+    if (!task) return err(404, "not_found", "task not found")
+    if (task.status !== "todo" && task.status !== "running") return err(409, "conflict", `This task is already ${task.status}.`)
+    task.status = "cancelled"
+    for (const id of task.run_ids) this.settle(id, { state: "cancelled" })
+    return this.updateTask(task)
+  }
+
+  private taskFields(input: TaskInput): Result<Pick<Task, "title" | "body" | "assignee" | "lane" | "mode" | "scope" | "checks" | "acceptance">> {
+    const title = input.title.trim()
+    const assignee = input.assignee.trim().replace(/^@/, "").toLowerCase()
+    const mode = input.mode || "read"
+    if (!title || title.length > 200) return err(400, "bad_request", "A task needs a title of 200 characters or fewer.")
+    if (!this.members.some((item) => item.kind === "agent" && item.handle === assignee)) return err(400, "bad_request", "Choose a known agent.")
+    if (mode !== "read" && mode !== "write") return err(400, "bad_request", "Mode must be read or write.")
+    const tidy = (items: string[]) => items.map((item) => item.trim()).filter(Boolean)
+    return ok({
+      title, assignee, mode, body: input.body?.trim() ?? "", lane: input.lane?.trim() ?? "",
+      scope: tidy(input.scope), checks: tidy(input.checks), acceptance: tidy(input.acceptance),
+    })
+  }
+
+  private updateTask(task: Task): Result<Task> {
+    task.updated_at = iso(this.clock.now())
+    this.emit("task.updated", task.channel_id, task, `human:${this.me.id}`)
+    return ok(structuredClone(task))
+  }
+
   getLanes(): Lane[] {
     return structuredClone(this.lanes)
   }
 
-  // The mock lists the organization and keeps assignments, but does not
-  // refuse mentions in project channels the way the daemon does.
   getOrg(): Org {
     return structuredClone({ director_id: this.me.id, departments: this.departments, projects: this.projects })
   }
@@ -677,6 +785,14 @@ export class MockWorld {
     if (body.repo_path !== undefined) next.repo_path = body.repo_path.trim() || undefined
     if (body.lead !== undefined) next.lead = body.lead.trim() || undefined
     if (body.channels !== undefined) next.channels = dedupe(body.channels)
+    if (body.reserve_channels?.length) {
+      for (const name of dedupe(body.reserve_channels)) {
+        if (!project.channels.some((item) => item.toLowerCase() === name.toLowerCase()) &&
+          this.channels.some((item) => item.name.toLowerCase() === name.toLowerCase())) return `channel ${name} already exists`
+      }
+      next.channels = dedupe([...next.channels, ...body.reserve_channels])
+    }
+    if ("archived" in body && body.archived !== undefined) next.archived = body.archived
     if ("departments" in body && body.departments !== undefined) next.departments = dedupe(body.departments)
     if ("specialists" in body && body.specialists !== undefined) next.specialists = dedupe(body.specialists)
     const agent = (handle: string) => this.members.some((item) => item.kind === "agent" && item.handle.toLowerCase() === handle.toLowerCase())
@@ -1082,39 +1198,88 @@ export class MockWorld {
     if (!body.body.trim()) return err(400, "bad_request", "body is empty")
     // Replies attach to the thread root, one level deep, as the server does.
     let rootId: ID | undefined
+    let questionAuthor: ID | undefined
+    let pickedOption = false
     if (body.thread_id) {
       const parent = this.messages.find((message) => message.id === body.thread_id && message.channel_id === channelId)
       if (!parent) return err(400, "bad_request", "invalid thread_id")
       rootId = parent.thread_id ?? parent.id
+      if (parent.options?.length) {
+        questionAuthor = parent.author_id
+        pickedOption = parent.options.some((option, i) => body.body === `${String.fromCharCode(65 + i)}: ${option}`)
+      }
     }
     if (body.idempotency_key) {
       const existing = this.idempotency.get(body.idempotency_key)
       if (existing) return ok(structuredClone(existing))
     }
-    const handles = mentionHandles(body.body)
-    const mentions = handles
-      .map((handle) => this.members.find((member) => member.handle === handle)?.id)
-      .filter((id): id is ID => Boolean(id))
+    const handles = pickedOption ? [] : mentionHandles(body.body)
+    const agents = new Map<ID, Member>()
+    const mentions = new Set<ID>()
+    const problems: string[] = []
+    for (const handle of new Set(handles)) {
+      const member = this.members.find((item) => item.handle.toLowerCase() === handle)
+      const group = this.projects.find((item) => item.handle.toLowerCase() === handle) ??
+        this.departments.find((item) => item.handle.toLowerCase() === handle)
+      const lead = group?.lead && this.members.find((item) =>
+        item.kind === "agent" && item.handle.toLowerCase() === group.lead?.toLowerCase(),
+      )
+      if (member) {
+        mentions.add(member.id)
+        if (member.kind === "agent") agents.set(member.id, member)
+      }
+      if (group && "archived" in group && group.archived) {
+        problems.push(`@${handle} is archived, so its lead did not run.`)
+      } else if (lead) {
+        mentions.add(lead.id)
+        agents.set(lead.id, lead)
+      } else if (group && !member) {
+        problems.push(`@${handle} has no agent lead.`)
+      }
+    }
     const message: Message = {
       id: ulid(this.clock.now()),
       channel_id: channelId,
       ...(rootId ? { thread_id: rootId } : {}),
       author_id: this.me.id,
       body: body.body,
-      mentions,
+      mentions: [...mentions],
       created_at: iso(this.clock.now()),
     }
     this.addMessage(message)
     if (body.idempotency_key) this.idempotency.set(body.idempotency_key, message)
     this.emit("message.posted", channelId, message, `human:${this.me.id}`)
-    const mentioned = handles
-      .map((handle) => this.members.find((member) => member.kind === "agent" && member.handle === handle))
-      .find((member): member is Member => Boolean(member))
-    // A direct channel with exactly one agent needs no @mention.
-    // A plain message (no mention, not a command) goes to the channel's default agent.
-    const agent = mentioned ?? this.directAgent(channel) ?? (mentions.length === 0 && !body.body.trim().startsWith("/") ? this.defaultAgent(channel) : undefined)
-    if (agent) this.startRun(channel, message, agent, /verify-fail/i.test(body.body) || agent.handle === "reviewer")
+    const command = body.body.trimStart().split(/\s+/, 1)[0]?.toLowerCase()
+    if (command === "/status") {
+      const running = this.runs.filter((run) => run.channel_id === channel.id && !terminal(run.state)).length
+      this.emit("notice", channel.id, { level: "info", text: `${running} active run(s).` }, "system")
+      return ok(structuredClone(message))
+    }
+    const plain = mentions.size === 0 && problems.length === 0 && !command?.startsWith("/")
+    if (agents.size === 0) {
+      const asker = plain ? this.members.find((member) => member.kind === "agent" && member.id === questionAuthor) : undefined
+      const target = asker ?? this.directAgent(channel) ?? (plain ? this.defaultAgent(channel) : undefined)
+      if (target) agents.set(target.id, target)
+    }
+    if (command !== "/lane") {
+      for (const agent of agents.values()) {
+        const problem = this.agentProjectProblem(channel, agent)
+        if (problem) problems.push(problem)
+        else this.startRun(channel, message, agent, {
+          fail: /verify-fail/i.test(body.body) || agent.handle === "reviewer",
+          reply: this.showcase && plain && !rootId && channel.id === IDS.dev,
+        })
+      }
+    }
+    for (const problem of problems) this.emit("notice", channel.id, { level: "warn", text: problem }, "system")
     return ok(structuredClone(message))
+  }
+
+  private agentProjectProblem(channel: Channel, agent: Member): string | undefined {
+    const project = projectOfChannel(channel, this.projects)
+    if (!project) return undefined
+    if (project.archived) return `${project.name} is archived, so @${agent.handle} did not run.`
+    if (!isAssigned(project, this.departments, agent.handle)) return `@${agent.handle} is not assigned to ${project.name}.`
   }
 
   private defaultAgent(channel: Channel): Member | undefined {
@@ -1578,9 +1743,10 @@ export class MockWorld {
     for (const line of lines) this.appendOutput(runId, line.stream, line.text)
   }
 
-  private startRun(channel: Channel, trigger: Message, agent: Member, fail: boolean): void {
-    const picked = this.pickLane(agent)
-    const mode: RunMode = agent.handle === "reviewer" || fail ? "read" : "write"
+  private startRun(channel: Channel, trigger: Message, agent: Member, options: { fail?: boolean; task?: Task; reply?: boolean }): Run {
+    const { fail, task, reply } = options
+    const picked = task?.lane ? { laneId: task.lane } : this.pickLane(agent)
+    const mode: RunMode = task?.mode ?? (agent.handle === "reviewer" || fail || reply ? "read" : "write")
     const run: Run = {
       id: ulid(this.clock.now()),
       channel_id: channel.id,
@@ -1615,7 +1781,8 @@ export class MockWorld {
     this.addMessage(followup)
     this.emit("message.posted", channel.id, followup, `agent:${agent.id}`)
     this.bumpUnread(channel.id)
-    this.script(run.id, fail ? "fail" : "approval", picked.laneId)
+    this.script(run.id, fail ? "fail" : mode === "read" ? "read" : "approval", picked.laneId)
+    return run
   }
 
   private pickLane(agent: Member): { laneId: string; from?: string; reason?: string } {
@@ -1639,7 +1806,7 @@ export class MockWorld {
     return { laneId: next, from: first, reason }
   }
 
-  private script(runId: ID, kind: "approval" | "fail", laneId: string): void {
+  private script(runId: ID, kind: "approval" | "fail" | "read", laneId: string): void {
     this.later(runId, 200, () => {
       const run = this.runs.find((item) => item.id === runId)
       if (!run || terminal(run.state)) return
@@ -1652,6 +1819,27 @@ export class MockWorld {
       this.replaceRun(started)
       this.emit("run.updated", started.channel_id, started, `agent:${started.agent_id}`)
     })
+    if (kind === "read") {
+      this.later(runId, 620, () => this.appendOutput(runId, "stdout", "Reading the request in the demo workspace.\n"))
+      this.later(runId, 2300, () => {
+        const run = this.runs.find((item) => item.id === runId)
+        if (!run || terminal(run.state)) return
+        const trigger = this.messages.find((item) => item.id === run.trigger_message_id)
+        this.settle(runId, { state: "done", exit_code: 0 })
+        this.insertMessage({
+          id: ulid(this.clock.now()),
+          channel_id: run.channel_id,
+          author_id: run.agent_id,
+          ...(trigger?.thread_id ? { thread_id: trigger.thread_id } : {}),
+          body: "Demo run complete. I received the request and the run is recorded here.",
+          mentions: [],
+          run_id: run.id,
+          created_at: iso(this.clock.now()),
+        })
+        this.bumpUnread(run.channel_id)
+      })
+      return
+    }
     const lines =
       kind === "approval"
         ? [
@@ -1717,6 +1905,12 @@ export class MockWorld {
     }
     this.approvals.push(approval)
     this.emit("approval.requested", run.channel_id, approval, `agent:${run.agent_id}`)
+    const task = this.tasks.find((item) => item.run_ids.includes(run.id))
+    if (task && task.status === "running") {
+      task.status = "review"
+      task.approval_id = approval.id
+      this.updateTask(task)
+    }
   }
 
   private continueAfterPush(runId: ID): void {
@@ -1745,6 +1939,11 @@ export class MockWorld {
     this.replaceRun(next)
     this.emit("run.updated", next.channel_id, next, `agent:${next.agent_id}`)
     this.release(current.lane_id)
+    const task = this.tasks.find((item) => item.run_ids.includes(runId))
+    if (task && (task.status === "running" || task.status === "review") && terminal(next.state)) {
+      task.status = next.state === "done" ? "done" : next.state === "failed" ? "failed" : "cancelled"
+      this.updateTask(task)
+    }
   }
 
   private acquire(laneId: string): void {

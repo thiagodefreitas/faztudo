@@ -2,20 +2,21 @@ import { useFrame, useThree } from "@react-three/fiber"
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { Color, type DirectionalLight, type Group } from "three"
 import type { WorldRect } from "./life"
-import { GEO, stdMat } from "./materials"
+import { basicMat, GEO, LAMP_POOL_MAT, stdMat } from "./materials"
 import type { TimeOfDayLighting } from "./poses"
 import type { ScenePalette } from "./scene3d"
 import { studioFloorTexture, studioPrintTexture, studioTextileTexture } from "./studio-textures"
 import { StudioWindows } from "./studio-windows"
 
 export const STUDIO_WALL_THICKNESS = 0.22
-const WALL_HEIGHT = 1.25
+const WALL_HEIGHT = 1.68
 const SIDE_HEIGHT = 1.08
 const TEXTILE = studioTextileTexture()
 const WALL_PRINT = studioPrintTexture()
 
 export function StudioRug({ bounds, tint, height = 0.006 }: { bounds: WorldRect; tint: string; height?: number }) {
-  const border = useMemo(() => new Color(tint).multiplyScalar(0.65), [tint])
+  const border = useMemo(() => new Color(tint).multiplyScalar(0.51), [tint])
+  const binding = useMemo(() => new Color(tint).lerp(new Color("#b89977"), 0.36), [tint])
   return (
     <group position={[bounds.x, height, bounds.z]} rotation={[-Math.PI / 2, 0, 0]}>
       <mesh receiveShadow>
@@ -23,7 +24,11 @@ export function StudioRug({ bounds, tint, height = 0.006 }: { bounds: WorldRect;
         <meshStandardMaterial color={border} roughness={0.96} />
       </mesh>
       <mesh receiveShadow position={[0, 0, 0.001]}>
-        <planeGeometry args={[Math.max(bounds.w - 0.1, 0.1), Math.max(bounds.d - 0.1, 0.1)]} />
+        <planeGeometry args={[Math.max(bounds.w - 0.08, 0.1), Math.max(bounds.d - 0.08, 0.1)]} />
+        <meshStandardMaterial color={binding} roughness={0.96} />
+      </mesh>
+      <mesh receiveShadow position={[0, 0, 0.002]}>
+        <planeGeometry args={[Math.max(bounds.w - 0.16, 0.1), Math.max(bounds.d - 0.16, 0.1)]} />
         <meshStandardMaterial color={tint} map={TEXTILE} bumpMap={TEXTILE} bumpScale={0.012} roughness={0.97} />
       </mesh>
     </group>
@@ -55,7 +60,7 @@ export function StudioKeyLight({ lighting, span, layoutKey }: {
       position={[x, y, z]}
       intensity={lighting.keyIntensity + (lighting.deskLamps ? 0.36 : 0.1)}
       shadow-autoUpdate={false}
-      shadow-mapSize={[1024, 1024]}
+      shadow-mapSize={[1536, 1536]}
       shadow-camera-left={-reach}
       shadow-camera-right={reach}
       shadow-camera-top={reach}
@@ -64,7 +69,7 @@ export function StudioKeyLight({ lighting, span, layoutKey }: {
       shadow-camera-far={reach * 2 + 25}
       shadow-bias={-0.00032}
       shadow-normalBias={0.018}
-      shadow-intensity={0.63}
+      shadow-intensity={0.56}
       shadow-radius={2.2}
     />
   )
@@ -83,15 +88,20 @@ export function StudioArchitecture({ width, depth, palette, lighting, rearDispla
   const wallThickness = STUDIO_WALL_THICKNESS
   const cap = stdMat(palette.deskTop, 0.68)
   const plaster = stdMat(palette.wall, 0.93)
-  const trim = stdMat("#826049", 0.7)
-  const lowWall = stdMat("#516f6a", 0.9)
+  const trim = stdMat("#946444", 0.7)
+  const lowWall = stdMat("#264342", 0.9)
+  const metal = stdMat("#38444b", 0.78)
+  const brass = stdMat("#b28759", 0.54)
+  const inlay = stdMat("#886344", 0.86)
+  const plinth = stdMat("#26343d", 0.79)
   const rear = -depth / 2 + wallThickness / 2
   const innerWidth = width - 2 * wallThickness
+  const innerRear = rear + wallThickness / 2
   const rearWall = useRef<Group>(null)
   const leftWall = useRef<Group>(null)
   const rightWall = useRef<Group>(null)
   // Reveal the room through the wall crossed by a close camera. The complete
-  // room remains visible from the higher overview.
+  // room remains visible from the higher overview. The rig samples first.
   useFrame(({ camera }) => {
     const { x, y, z } = camera.position
     const close = y < 3.45
@@ -101,21 +111,39 @@ export function StudioArchitecture({ width, depth, palette, lighting, rearDispla
   })
   return (
     <group>
-      <mesh geometry={GEO.unitBox} position={[0, -0.22, 0]} scale={[width, 0.28, depth]} material={stdMat("#493a39", 0.88)} />
-      <mesh geometry={GEO.unitBox} position={[0, -0.065, 0]} scale={[width + 0.04, 0.084, depth + 0.04]} material={trim} />
-      <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh geometry={GEO.unitBox} position={[0, -0.27, 0]} scale={[width + 0.12, 0.35, depth + 0.12]} material={plinth} />
+      <mesh geometry={GEO.unitBox} position={[0, -0.415, 0]} scale={[width + 0.2, 0.065, depth + 0.2]} material={metal} />
+      <mesh geometry={GEO.unitBox} position={[0, -0.098, 0]} scale={[width + 0.12, 0.022, depth + 0.12]} material={brass} />
+      <mesh geometry={GEO.unitBox} position={[0, -0.065, 0]} scale={[width + 0.04, 0.064, depth + 0.04]} material={trim} />
+      <mesh receiveShadow position={[0, -0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[width, depth]} />
-        <meshStandardMaterial color={palette.floor} map={floor} roughness={0.72} bumpMap={floor} bumpScale={0.025} />
+        <meshStandardMaterial color={palette.floor} map={floor} roughness={0.76} bumpMap={floor} bumpScale={0.022} />
       </mesh>
-
+      <mesh geometry={GEO.unitBox} position={[0, -0.017, depth / 2 - 0.045]} scale={[innerWidth, 0.012, 0.07]} material={inlay} />
+      {[-1, 1].map((side) => (
+        <mesh key={side} geometry={GEO.unitBox} position={[side * (width / 2 - wallThickness - 0.065), -0.017, 0]} scale={[0.07, 0.012, depth - 0.08]} material={inlay} />
+      ))}
       <group ref={rearWall}>
         <mesh geometry={GEO.unitBox} receiveShadow position={[0, WALL_HEIGHT / 2, rear]} scale={[width, WALL_HEIGHT, wallThickness]} material={plaster} />
         <mesh geometry={GEO.unitBox} receiveShadow position={[0, 0.25, rear + wallThickness / 2 + 0.006]} scale={[innerWidth, 0.5, 0.026]} material={lowWall} />
         <mesh geometry={GEO.unitBox} position={[0, 0.51, rear + wallThickness / 2 + 0.024]} scale={[innerWidth, 0.049, 0.061]} material={cap} />
         <mesh geometry={GEO.unitBox} position={[0, 0.057, rear + wallThickness / 2 + 0.025]} scale={[innerWidth, 0.098, 0.065]} material={trim} />
         <mesh geometry={GEO.unitBox} position={[0, WALL_HEIGHT + 0.016, rear]} scale={[width + 0.036, 0.043, wallThickness + 0.046]} material={cap} />
+        <mesh geometry={GEO.unitBox} position={[0, 1.42, innerRear + 0.025]} scale={[innerWidth, 0.025, 0.048]} material={metal} />
+        {[-1, 1].map((side) => (
+          <group key={side} position={[side * width * 0.46, 0.82, innerRear + 0.08]}>
+            <mesh geometry={GEO.unitBox} scale={[0.14, 1.43, 0.15]} material={metal} />
+            <mesh geometry={GEO.furnitureBox} position={[0, 0.18, 0.108]} scale={[0.21, 0.34, 0.13]} material={brass} />
+            <mesh geometry={GEO.furnitureBox} position={[0, 0.18, 0.172]} scale={[0.144, 0.24, 0.018]} material={basicMat("#ffd5a1")} />
+          </group>
+        ))}
         <StudioWindows width={width} depth={depth} phase={lighting.period} />
         {rearDisplay}
+        {[-1, 1].map((side) => (
+          <mesh key={side} material={LAMP_POOL_MAT} position={[side * width * 0.29, 0.019, innerRear + Math.min(depth * 0.14, 1.6)]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[Math.min(width * 0.27, 4), Math.min(depth * 0.34, 3.8)]} />
+          </mesh>
+        ))}
       </group>
       {[-1, 1].map((side) => {
         const x = side * (width / 2 - wallThickness / 2)
@@ -127,6 +155,9 @@ export function StudioArchitecture({ width, depth, palette, lighting, rearDispla
             <mesh geometry={GEO.unitBox} position={[inside, 0.51, 0]} scale={[0.073, 0.049, depth - wallThickness]} material={cap} />
             <mesh geometry={GEO.unitBox} position={[inside, 0.057, 0]} scale={[0.069, 0.098, depth - wallThickness]} material={trim} />
             <mesh geometry={GEO.unitBox} position={[x, SIDE_HEIGHT + 0.016, 0]} scale={[wallThickness + 0.046, 0.043, depth]} material={cap} />
+            {[-0.36, 0.36].map((stride) => (
+              <mesh key={stride} geometry={GEO.unitBox} position={[inside + side * -0.021, 0.26, stride * depth]} scale={[0.024, 0.42, 0.045]} material={brass} />
+            ))}
             {side < 0 ? leftDisplay : (
               <group position={[width / 2 - wallThickness - 0.035, 0.8, depth * 0.12]} rotation={[0, -Math.PI / 2, 0]}>
                 <mesh geometry={GEO.furnitureBox} material={trim} scale={[0.64, 0.48, 0.03]} />

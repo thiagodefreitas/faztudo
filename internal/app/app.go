@@ -1545,20 +1545,34 @@ func (a *App) CancelRun(ctx context.Context, id string) error {
 	a.activeMu.Lock()
 	cancel := a.active[id]
 	a.activeMu.Unlock()
-	if cancel == nil {
-		if a.Runner.CancelRecovered(id) {
-			return nil
-		}
-		run, err := a.Store.Run(ctx, id)
-		if err == nil && run.State == domain.RunQueued {
-			a.failQueuedRun(ctx, id, context.Canceled)
-			go a.syncTask(context.Background(), run.TriggerMessageID, true)
-			return nil
-		}
-		return errors.New("run is not active")
+	if cancel != nil {
+		cancel()
+		return nil
 	}
-	cancel()
-	return nil
+	if a.Runner.CancelRecovered(id) {
+		return nil
+	}
+
+	run, err := a.Store.Run(ctx, id)
+	queued := err == nil && run.State == domain.RunQueued
+	if queued {
+		a.failQueuedRun(ctx, id, context.Canceled)
+		go a.syncTask(context.Background(), run.TriggerMessageID, true)
+	}
+
+	// A dispatcher can register after the first lookup. If cancellation
+	// was recorded, a dispatcher registering later sees the terminal run.
+	a.activeMu.Lock()
+	cancel = a.active[id]
+	a.activeMu.Unlock()
+	if cancel != nil {
+		cancel()
+		return nil
+	}
+	if queued {
+		return nil
+	}
+	return errors.New("run is not active")
 }
 
 func (a *App) RetryRun(ctx context.Context, id, laneID string) error {

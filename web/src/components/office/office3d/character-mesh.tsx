@@ -374,7 +374,7 @@ function RolePinMesh({
 function FocusRing({ scale, color }: { scale: number; color: string }) {
   return (
     <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-      <ringGeometry args={[0.86 * scale, 1.02 * scale, 40]} />
+      <ringGeometry args={[1.015 * scale, 1.06 * scale, 56]} />
       <meshBasicMaterial color={color} transparent opacity={0.92} depthWrite={false} />
     </mesh>
   )
@@ -516,8 +516,6 @@ export function CharacterSeatGroup({
   const away = seating !== "desk"
 
   const { x, z, zSign, deskOffsetZ, chairOffsetZ, facingYaw } = seatWorldCoords(seat, roomWidth, roomHeight)
-  const deskW = DESK_GEOM.w * scale
-  const deskD = DESK_GEOM.d * scale
   const topY = DESK_TOP_Y * scale
   const monitorY = MONITOR_CENTER_Y * scale
   // The screen face sits just in front of the bezel, on the sitter's side.
@@ -610,16 +608,7 @@ export function CharacterSeatGroup({
         onHover?.(member.id, false)
       }}
     >
-      {/* Floor selection highlight */}
-      {selected && (
-        <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[deskW + 0.5, deskD + 0.95]} />
-          <meshBasicMaterial color={palette.accent} transparent opacity={0.28} />
-        </mesh>
-      )}
-
-      {/* Keyboard focus ring, kept visible under reduced motion */}
-      {focused && <FocusRing scale={scale} color={palette.accent} />}
+      {(selected || focused) && <FocusRing scale={scale} color={palette.accent} />}
 
       {/* Soft pulse on a desk mentioned in the last minute. Off under reduced motion. */}
       {mentioned && !reducedMotion && <MentionPulseRing color={palette.accent} />}

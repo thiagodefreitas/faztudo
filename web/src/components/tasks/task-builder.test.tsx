@@ -90,18 +90,28 @@ describe("TaskBuilder", () => {
   })
 
   it("starts the task at once from Start now", async () => {
-    const create = vi.spyOn(api, "createTask").mockResolvedValue(task("n", "running"))
+    const create = vi.spyOn(api, "createTask").mockResolvedValue(task("n", "todo"))
+    const start = vi.spyOn(api, "startTask").mockResolvedValue(task("n", "running"))
     await open({ initialTitle: "Look at it" })
     await userEvent.click(screen.getByRole("button", { name: "Start now" }))
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: "Look at it", start: true }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: "Look at it" }))
+    expect(start).toHaveBeenCalledWith("n")
   })
 
-  it("keeps the dialog open and shows the server's reason when it refuses", async () => {
-    vi.spyOn(api, "createTask").mockRejectedValue(new Error("Write tasks need a channel repo_path."))
+  it("saves one task when starting fails and retries the same task after correction", async () => {
+    const create = vi.spyOn(api, "createTask").mockResolvedValue(task("n", "todo"))
+    const patch = vi.spyOn(api, "patchTask").mockResolvedValue(task("n", "todo"))
+    const start = vi.spyOn(api, "startTask")
+      .mockRejectedValueOnce(new Error("Write tasks need a channel repo_path."))
+      .mockResolvedValueOnce(task("n", "running"))
     const { onOpenChange } = await open({ initialTitle: "x" })
     await userEvent.click(screen.getByRole("button", { name: "Start now" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Write tasks need a channel repo_path.")
+    expect(await screen.findByRole("alert")).toHaveTextContent("Task saved in Todo. Write tasks need a channel repo_path.")
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    await userEvent.click(screen.getByRole("button", { name: "Retry start" }))
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(patch).toHaveBeenCalledWith("n", expect.objectContaining({ title: "x" }))
+    expect(start.mock.calls).toEqual([["n"], ["n"]])
   })
 
   it("lets me pick the channel when none is given", async () => {

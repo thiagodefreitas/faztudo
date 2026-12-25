@@ -8,7 +8,8 @@ import type { DeskInfo } from "./state"
 export const ROOM_W = 1200
 export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
-export const STUDIO_WINDOW_H = 50
+export const STUDIO_WINDOW_H = 100
+export const STUDIO_COMPACT_WINDOW_H = 68
 export const DESK_W = 120
 export const DESK_H = 108
 export const DIRECTOR_SCALE = 1.2
@@ -137,6 +138,7 @@ export interface LayoutRoomOptions {
   lounge?: boolean | undefined
   departments?: readonly Department[] | undefined
   compact?: boolean | undefined
+  studio?: boolean | undefined
   // Width over height of the box the room is drawn in. Without it the room is ROOM_W wide.
   aspect?: number | undefined
 }
@@ -249,7 +251,8 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
   const zones: PlacedZone[] = []
   const seats: Seat[] = []
   const studioWindow = options?.lounge && desks.some((desk) => !desk.isDirector)
-  let y = WALL_H + (studioWindow ? STUDIO_WINDOW_H : 0) + 8
+  const windowHeight = compact && options?.studio ? STUDIO_COMPACT_WINDOW_H : STUDIO_WINDOW_H
+  let y = WALL_H + (studioWindow ? windowHeight : 0) + 8
   function placeBox(box: ZoneBox, x: number, top: number) {
     zones.push({ id: box.id, label: box.label, x, y: top, w: box.w, h: box.h,
       pods: box.pods.map((pod) => ({ ...pod, x: pod.x + x, y: pod.y + top })) })
@@ -309,7 +312,38 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
     // Beside the rug when there is room: the pair shares one row, so the room grows less and
     // the lounge stays clear of the corner controls. Otherwise it goes under the rug.
     const beside = rug !== null && span - rug.w - LOUNGE_GAP >= LOUNGE_MIN_W
-    if (rug && beside) {
+    // Fit the lounge under a shorter bank of desks when the adjacent bank is
+    // taller. The floor keeps an aisle around the working area.
+    const nook = compact ? undefined : zones.map((zone) => {
+      const top = zone.y + zone.h + ZONE_GAP
+      const conflicts = zones.filter((other) =>
+        other.x + other.w > zone.x && other.y < top + LOUNGE_BESIDE_H + ZONE_GAP && other.y + other.h > top,
+      )
+      const end = Math.min(roomWidth - margin, ...conflicts.map((other) => other.x - ZONE_GAP))
+      return { x: zone.x, y: top, w: end - zone.x, h: LOUNGE_BESIDE_H }
+    }).find((area) => area.w >= LOUNGE_MIN_W && area.y + area.h <= (rug?.y ?? y))
+    if (nook) {
+      const consoleScale = 0.88
+      const consoleWidth = DESK_W * consoleScale + 44
+      const director = directors.length === 1 ? seats.find((seat) => seat.desk.isDirector) : undefined
+      if (rug && director && nook.w >= LOUNGE_MIN_W + consoleWidth + LOUNGE_GAP) {
+        const w = Math.min(LOUNGE_MAX_W, nook.w - consoleWidth - LOUNGE_GAP)
+        lounge = { ...nook, w }
+        y = rug.y
+        rug = { x: nook.x + w + LOUNGE_GAP, y: nook.y, w: consoleWidth, h: nook.h }
+        director.scale = consoleScale
+        director.x = rug.x + 22
+        director.y = rug.y + 4
+      } else {
+        lounge = { ...nook, w: Math.min(LOUNGE_MAX_W, nook.w) }
+      }
+      if (rug && !director) {
+        const left = Math.max(margin, Math.min(roomWidth - margin - rug.w, maxX - rug.w))
+        const dx = left - rug.x
+        rug = { ...rug, x: left }
+        for (const seat of seats) if (seat.desk.isDirector) seat.x += dx
+      }
+    } else if (rug && beside) {
       const w = Math.min(LOUNGE_MAX_W, span - rug.w - LOUNGE_GAP)
       const left = Math.max(margin, Math.min(roomWidth - margin - (rug.w + LOUNGE_GAP + w), (minX + maxX) / 2 - (rug.w + LOUNGE_GAP + w) / 2))
       const dx = left - rug.x

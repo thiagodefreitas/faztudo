@@ -12,6 +12,41 @@ function world() {
 }
 
 describe("mock world", () => {
+  it("routes a plain showcase message to Coder and posts a completed demo reply", () => {
+    const { clock, world: mock } = world()
+    mock.seedShowcase()
+    const posted = mock.postMessage(IDS.dev, { body: "How is the rollout going?" })
+    if (!posted.ok) throw new Error("post failed")
+    clock.advance(2500)
+    const runs = mock.getRuns(IDS.dev)
+    if (!runs.ok) throw new Error("runs unavailable")
+    const run = runs.data.find((item) => item.trigger_message_id === posted.data.id)
+    expect(run).toMatchObject({ agent_id: IDS.coder, mode: "read", state: "done" })
+    const messages = handleMock(mock, "GET", new URL(`http://localhost/api/v1/channels/${IDS.dev}/messages`))
+    expect(messages.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ run_id: run?.id, author_id: IDS.coder, body: expect.stringContaining("Demo run complete") }),
+    ]))
+  })
+
+  it("creates and edits a Todo task and reports the linked run back to its project", () => {
+    const { clock, world: mock } = world()
+    const root = "http://localhost/api/v1/tasks"
+    const posted = handleMock(mock, "POST", new URL(root), JSON.stringify({
+      channel_id: IDS.dev, title: "Check the release", assignee: "coder", mode: "read", checks: ["npm test"],
+    }))
+    expect(posted.status).toBe(201)
+    const id = (posted.body as { id: string }).id
+    expect(handleMock(mock, "PATCH", new URL(`${root}/${id}`), JSON.stringify({ order: 4 })).body)
+      .toMatchObject({ id, status: "todo", order: 4 })
+    const started = handleMock(mock, "POST", new URL(`${root}/${id}/start`))
+    expect(started.status).toBe(200)
+    expect(started.body).toMatchObject({ id, status: "running", run_ids: [expect.any(String)] })
+    clock.advance(2500)
+    expect(handleMock(mock, "GET", new URL(root + "?project=faztudo")).body).toEqual([
+      expect.objectContaining({ id, status: "done", message_id: expect.any(String) }),
+    ])
+  })
+
   it("dismisses a failed run through the mock API and keeps it in history", () => {
     const { clock, world: mock } = world()
     const posted = mock.postMessage(IDS.dev, { body: "@reviewer check this branch" })

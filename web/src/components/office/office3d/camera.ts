@@ -42,9 +42,9 @@ export function poseRadius(pose: CameraPose): number {
   return Math.hypot(dx, dy, dz)
 }
 
-// The walls are 1.25 m tall; the fit keeps their tops in view with a little room for
+// The rear wall is 1.68 m tall; the fit keeps their tops in view with a little room for
 // the wall board. Fit all leaves a thin margin, the home view none.
-const FIT_WALL_TOP = 1.35
+const FIT_WALL_TOP = 1.78
 const FIT_FILL = 0.96
 // The home view frames the desks: the heads of every row and the pills over the back
 // row stay in, the walls and the floor round the desks may not.
@@ -323,6 +323,29 @@ export function defaultCameraPose(roomWidth: number, roomHeight: number, aspect 
   const corners = boxCorners(-floorW / 2, floorW / 2, -floorD / 2, floorD / 2, FIT_WALL_TOP)
   const fill = { x: FIT_FILL, top: FIT_FILL, bottom: FIT_FILL }
   const { position, target } = bestFrame(() => corners, overviewDir(floorW, floorD, aspect), aspect, fill, 4)
+  return { position, target }
+}
+
+// A three-quarter view frames the entire cutaway, including the wall and
+// the front of the plinth. Mobile keeps the closer character framing.
+export function studioCameraPose(roomWidth: number, roomHeight: number, aspect: number): CameraPose {
+  const width = roomWidth * SCALE_3D
+  const depth = roomHeight * SCALE_3D
+  const corners = boxCorners(-width / 2 - 0.1, width / 2 + 0.1, -depth / 2, depth / 2 + 0.1, FIT_WALL_TOP)
+    .map(([x, y, z]): [number, number, number] => [x, y === 0 ? -0.43 : y, z])
+  const { position, target } = framePoints(corners, viewDir(-0.3, 0.73), aspect, { x: 0.95, top: 0.87, bottom: 0.94 }, 4)
+  return { position, target }
+}
+
+// A steep view gives a readable plan of desk positions. The phone looks along
+// the long side of the room so the plan uses the portrait canvas.
+export function floorPlanCameraPose(roomWidth: number, roomHeight: number, aspect = 1.6): CameraPose {
+  const width = roomWidth * SCALE_3D
+  const depth = roomHeight * SCALE_3D
+  const yaw = isPortrait(aspect) && width > depth ? Math.PI / 2 : 0
+  const direction = viewDir(yaw, Math.PI * 0.35)
+  const corners = boxCorners(-width / 2, width / 2, -depth / 2, depth / 2, FIT_WALL_TOP)
+  const { position, target } = framePoints(corners, direction, aspect, { x: 0.93, top: 0.92, bottom: 0.92 }, 4)
   return { position, target }
 }
 

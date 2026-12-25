@@ -1,12 +1,13 @@
 import { QueryClientContext } from "@tanstack/react-query"
 import { motion } from "motion/react"
-import { useContext, useMemo, useState } from "react"
+import { useContext, useMemo, useState, useSyncExternalStore } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
 import { deriveCharacterIdentity, type HeadSilhouette } from "./avatar"
 import { CharacterHead2D } from "./character-head-2d"
 import { hueVars } from "./desk"
-import { DESK_H, LOUNGE_LABEL_W, LOUNGE_SLOT_W, loungeSlots, type LoungeSlot, type PlacedZone, type Rect, type RoomLayout, type Seat } from "./layout"
+import { breakPoint, deskFeet, floorObstacles, floorPath, floorWalkBounds, loungeFurniture, walkDistances, walkDuration, type FloorPlace, type FloorPoint } from "./floor-path"
+import { LOUNGE_LABEL_W, LOUNGE_SLOT_W, loungeSlots, type LoungeSlot, type PlacedZone, type Rect, type RoomLayout, type Seat } from "./layout"
 import {
   ACTIVITY_LABEL,
   type Activity,
@@ -136,7 +137,7 @@ function LoungeFigure({
           <path d="M-4 3H0V7H-4Z" fill={hue.accent} />
         </g>
       </motion.g>
-      <text x="0" y="19" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--color-ink)">
+      <text x="0" y="19" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--office-name, var(--color-ink))">
         {clip(name, 9)}
       </text>
     </g>
@@ -188,57 +189,67 @@ export function LoungeFigures({
   )
 }
 
-type FloorPoint = { x: number; y: number }
-
 interface Walk {
   id: ID
   toLounge: boolean
+  activity?: FloorPlace["activity"]
   points: FloorPoint[]
+  startedAt: number
   silhouette: HeadSilhouette
   hue: { accent: string; soft: string }
 }
 
-function WalkingFigure({ walk, visible, onDone }: { walk: Walk; visible: boolean; onDone: (walk: Walk) => void }) {
-  const [start] = walk.points
-  if (!start) return null
-  let distance = 0
-  let previous = start
-  const distances = [0]
-  for (const point of walk.points.slice(1)) {
-    distance += Math.hypot(previous.x - point.x, previous.y - point.y)
-    distances.push(distance)
-    previous = point
-  }
-  const duration = Math.max(0.65, Math.min(5.5, distance / 136))
-  const swing = { duration: 0.5, repeat: Infinity, ease: "linear" } as const
+const CAPTION: Record<NonNullable<FloorPlace["activity"]>, string> = {
+  coffee: "Coffee break",
+  board: "Checking the board",
+  window: "By the window",
+  walk: "Away from the desk",
+}
+
+const swing = { duration: 0.5, repeat: Infinity, ease: "linear" } as const
+const sides = [-1, 1] as const
+
+function StrollingSprite({ silhouette, hue, walking }: Pick<Walk, "silhouette" | "hue"> & { walking: boolean }) {
   return (
-    <motion.g
-      data-testid={`walker-${walk.id}`}
-      data-destination={walk.toLounge ? "lounge" : "desk"}
-      visibility={visible ? undefined : "hidden"}
-      initial={{ x: start.x, y: start.y }}
-      animate={{ x: walk.points.map((point) => point.x), y: walk.points.map((point) => point.y) }}
-      transition={{ duration, times: distances.map((length) => length / distance), ease: "linear" }}
-      onAnimationComplete={() => onDone(walk)}
-    >
+    <>
       <ellipse cx="0" cy="1" rx="15" ry="4" fill="#231c24" opacity="0.29" />
-      {[-1, 1].map((side) => (
-        <motion.g key={side} animate={{ y: [0, -5, 0, 2, 0] }} transition={{ ...swing, delay: side === 1 ? -0.25 : 0 }}>
+      {sides.map((side) => (
+        <motion.g key={side} animate={walking ? { y: [0, -5, 0, 2, 0] } : undefined} transition={{ ...swing, delay: side === 1 ? -0.25 : 0 }}>
           <path d="M-5-13H2V-4H4V0H-6V-3H-5Z" fill="#243545" transform={`translate(${side * 6} 0)`} />
           <path d="M-5-3h7v1h-7Z" fill="#9eb4b6" transform={`translate(${side * 6} 0)`} />
         </motion.g>
       ))}
-      <motion.g animate={{ y: [0, -2, 0, -2, 0] }} transition={swing}>
+      <motion.g animate={walking ? { y: [0, -2, 0, -2, 0] } : undefined} transition={swing}>
         <g shapeRendering="crispEdges">
           <path d="M-8-28H8V-26H13V-22H16V-14H12V-9H-12V-14H-16V-22H-13V-26H-8Z" fill="#253544" />
-          <path d="M-9-24H9V-22H12V-13H8V-11H-8V-13H-12V-22H-9Z" fill={walk.hue.accent} />
-          <path d="M-8-23H6V-21H-8ZM-3-18H3V-16H-3Z" fill={walk.hue.soft} opacity="0.78" />
+          <path d="M-9-24H9V-22H12V-13H8V-11H-8V-13H-12V-22H-9Z" fill={hue.accent} />
+          <path d="M-8-23H6V-21H-8ZM-3-18H3V-16H-3Z" fill={hue.soft} opacity="0.78" />
           <path d="M-15-16h4v3h-4Zm26 0h4v3h-4Z" fill="#c6d5bd" />
         </g>
         <g transform="translate(0 -33)">
-          <CharacterHead2D silhouette={walk.silhouette} accent={walk.hue.accent} expression="focused" />
+          <CharacterHead2D silhouette={silhouette} accent={hue.accent} expression="focused" />
         </g>
       </motion.g>
+    </>
+  )
+}
+
+function WalkingFigure({ walk, visible, onDone }: { walk: Walk; visible: boolean; onDone: (walk: Walk) => void }) {
+  const start = walk.points[0]!
+  const distances = walkDistances(walk.points)
+  const distance = distances.at(-1)!
+  return (
+    <motion.g
+      data-testid={`walker-${walk.id}`}
+      data-destination={walk.activity ?? (walk.toLounge ? "lounge" : "desk")}
+      visibility={visible ? undefined : "hidden"}
+      initial={{ x: start.x, y: start.y }}
+      animate={{ x: walk.points.map((point) => point.x), y: walk.points.map((point) => point.y) }}
+      transition={{ duration: walkDuration(distances), times: distances.map((length) => length / distance), ease: "linear" }}
+      onAnimationComplete={() => onDone(walk)}
+    >
+      {walk.silhouette === "human" && <PlayerGroundMark />}
+      <StrollingSprite silhouette={walk.silhouette} hue={walk.hue} walking />
     </motion.g>
   )
 }
@@ -250,66 +261,131 @@ export function Walkers({ walks, isVisible, onDone }: {
 }) {
   return (
     <g data-testid="walkers" pointerEvents="none" aria-hidden="true">
-      {walks.map((walk) => <WalkingFigure key={walk.id} walk={walk} visible={isVisible(walk.id)} onDone={onDone} />)}
+      {walks.map((walk) => (
+        <WalkingFigure key={`${walk.id}/${walk.startedAt}/${walk.activity ?? walk.toLounge}`} walk={walk} visible={isVisible(walk.id)} onDone={onDone} />
+      ))}
     </g>
   )
 }
 
-// Desk tops project into the floor between y=37 and y=77. Use the chair's
-// side aisle or the room perimeter, checking each straight segment.
-function walkPoints(seat: Seat, slot: LoungeSlot, room: RoomLayout, toLounge: boolean): FloorPoint[] | undefined {
-  const chairExit = { x: seat.x + 60 * seat.scale, y: seat.y + 35 * seat.scale }
-  const approach = { x: slot.x, y: slot.y + 12 }
-  const obstacles = room.seats.map(({ x, y, facing, scale }) => ({
-    x: x + 5 * scale,
-    y: y + (facing === "up" ? 14 : 37) * scale,
-    w: 110 * scale,
-    h: 40 * scale,
-  }))
-  function clear(a: FloorPoint, b: FloorPoint) {
-    return !obstacles.some(({ x, y, w, h }) =>
-      Math.max(a.x, b.x) > x && Math.min(a.x, b.x) < x + w &&
-      Math.max(a.y, b.y) > y && Math.min(a.y, b.y) < y + h,
-    )
-  }
-  const destination = { x: slot.x, y: slot.y }
-  const rowEnd = seat.y + (DESK_H - 4) * seat.scale
-  const candidates = [3, 117].flatMap((side) => {
-    const x = seat.x + side * seat.scale
-    const aisle = { x, y: chairExit.y }
-    return [
-      [chairExit, aisle, { x, y: approach.y }, approach, destination],
-      ...[11, room.width - 11].map((wall) => [
-        chairExit, aisle, { x, y: rowEnd }, { x: wall, y: rowEnd }, { x: wall, y: approach.y }, approach, destination,
-      ]),
-    ]
-  })
-  let best: FloorPoint[] | undefined
-  let bestLength = Infinity
-  for (const candidate of candidates) {
-    const points = candidate.filter((point, index, list) => index === 0 || point.x !== list[index - 1]?.x || point.y !== list[index - 1]?.y)
-    let length = 0
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1]!
-      const b = points[i]!
-      length += clear(a, b) ? Math.abs(a.x - b.x) + Math.abs(a.y - b.y) : Infinity
-    }
-    if (length < bestLength) {
-      bestLength = length
-      best = points
-    }
-  }
-  return toLounge ? best : best?.reverse()
+function PlayerGroundMark() {
+  return <ellipse rx="19" ry="7" fill="#192732" fillOpacity="0.74" stroke="#9be5d2" strokeWidth="1.5" />
 }
 
-// Take stationary figures out of both seats during a live transition. A replay,
-// a layout change or disabling animations puts everyone in their current seats.
+export function BreakFigure({ place, desk, selected, onSelect }: {
+  place: FloorPlace
+  desk: DeskInfo
+  selected: boolean
+  onSelect: (desk: DeskInfo) => void
+}) {
+  const activity = place.activity
+  if (!activity) return null
+  return (
+    <svg
+      data-testid={`break-agent-${place.id}`}
+      data-activity={activity}
+      role="button"
+      tabIndex={0}
+      aria-label={activity === "walk" ? `${desk.member.display_name}, your avatar` : `${desk.member.display_name}, ${CAPTION[activity]}`}
+      aria-pressed={selected}
+      className="group cursor-pointer outline-none"
+      x={place.x - 35}
+      y={place.y - 56}
+      width="70"
+      height="72"
+      viewBox="-35 -56 70 72"
+      overflow="hidden"
+      onClick={() => onSelect(desk)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return
+        event.preventDefault()
+        onSelect(desk)
+      }}
+    >
+      <title>{CAPTION[activity]}</title>
+      <rect x="-22" y="-55" width="44" height="62" rx="8" fill="transparent" stroke="var(--color-accent)" strokeWidth="2"
+        className={selected ? undefined : "stroke-transparent group-focus-visible:stroke-accent"} />
+      <g pointerEvents="none">
+        {activity === "walk" && <PlayerGroundMark />}
+        <StrollingSprite silhouette={deriveCharacterIdentity(desk).headSilhouette} hue={hueVars(desk)} walking={false} />
+        {activity === "coffee" && (
+          <path d="M10-20h7v2h2v3h-2v2h-7Z" fill="#ffe2aa" stroke="#483331" strokeWidth="1.2" />
+        )}
+        <text x="0" y="12" textAnchor="middle" fontSize="11" fontFamily={SANS} fontWeight="600" fill="var(--office-name, var(--color-ink))">
+          {activity === "walk" ? "You" : clip(desk.member.display_name, 11)}
+        </text>
+      </g>
+    </svg>
+  )
+}
+
+function subscribeRoomVisibility(listener: () => void) {
+  document.addEventListener("visibilitychange", listener)
+  return () => document.removeEventListener("visibilitychange", listener)
+}
+
+function roomVisible() {
+  return document.visibilityState === "visible"
+}
+
+// One break at a time, rotating through agents who have genuinely gone idle.
+export function useIdleVisit(room: RoomLayout, slots: readonly LoungeSlot[], idleIds: readonly ID[], layout: string, now: number, live: boolean): FloorPlace | undefined {
+  const visible = useSyncExternalStore(subscribeRoomVisibility, roomVisible, () => false)
+  const enabled = live && visible && room.lounge !== null
+  const [agenda, setAgenda] = useState<{ layout: string; enabled: boolean; next: number; turn: number; place?: FloorPlace }>(
+    () => ({ layout, enabled, next: now + 4_000, turn: 0 }),
+  )
+  if (agenda.layout !== layout || agenda.enabled !== enabled) {
+    setAgenda({ layout, enabled, next: now + 4_000, turn: 0 })
+    return undefined
+  }
+  if (!enabled) return undefined
+  if (agenda.place) {
+    const canStay = agenda.place.activity !== "coffee" ||
+      (room.lounge && loungeFurniture(room.lounge, slots).coffee)
+    if (now >= agenda.next || !idleIds.includes(agenda.place.id) || !canStay) {
+      setAgenda({ layout, enabled, next: now + 6_000, turn: agenda.turn + 1 })
+      return undefined
+    }
+    return agenda.place
+  }
+  if (now < agenda.next || idleIds.length === 0) return undefined
+  const id = idleIds[agenda.turn % idleIds.length]!
+  const coffee = room.lounge && loungeFurniture(room.lounge, slots).coffee
+  const activity = agenda.turn % 2 === 0 ? "board" : coffee ? "coffee" : "window"
+  const place = { id, ...breakPoint(room, slots, activity), activity } as const
+  setAgenda({ layout, enabled, next: now + 12_000, turn: agenda.turn, place })
+  return place
+}
+
+function positionOnWalk(walk: Walk, now: number): FloorPoint {
+  const distances = walkDistances(walk.points)
+  const distance = distances.at(-1)! * Math.min(1, Math.max(0, (now - walk.startedAt) / (walkDuration(distances) * 1000)))
+  const index = distances.findIndex((length) => length >= distance)
+  if (index <= 0) return walk.points[0]!
+  const a = walk.points[index - 1]!
+  const b = walk.points[index]!
+  const t = (distance - distances[index - 1]!) / (distances[index]! - distances[index - 1]!)
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+}
+
+function samePlace(a: FloorPlace | undefined, b: FloorPlace | undefined) {
+  return a?.x === b?.x && a?.y === b?.y && a?.activity === b?.activity
+}
+
+// Seats approach through the front of the sofa rather than through its back.
+function approach(place: FloorPlace | undefined, feet: FloorPoint): FloorPoint {
+  return place && !place.activity ? { x: place.x, y: place.y + 12 } : feet
+}
+
 export function useWalks(
-  slots: readonly LoungeSlot[],
+  slots: readonly FloorPlace[],
   room: RoomLayout,
   seatOf: (id: ID) => Seat | undefined,
   layout: string,
   enabled: boolean,
+  now = 0,
+  sofaSlots: readonly LoungeSlot[] = slots,
 ): { walks: Walk[]; done: (walk: Walk) => void } {
   const [walks, setWalks] = useState<Walk[]>([])
   const [prev, setPrev] = useState({ slots, layout, enabled })
@@ -318,28 +394,34 @@ export function useWalks(
     if (!enabled || !prev.enabled || layout !== prev.layout) {
       if (walks.length) setWalks([])
     } else {
-      const before = prev.slots
-      const after = slots
-      const left = before.filter((slot) => !after.some(({ id }) => id === slot.id))
-      const entered = after.filter((slot) => !before.some(({ id }) => id === slot.id))
-      const changed = new Set([...left, ...entered].map(({ id }) => id))
-      const moved = new Set(after.filter((slot) =>
-        before.some((previous) => previous.id === slot.id && (previous.x !== slot.x || previous.y !== slot.y)),
-      ).map(({ id }) => id))
-      if (changed.size || moved.size) {
-        const next = walks.filter((walk) => !changed.has(walk.id) && !moved.has(walk.id))
-        for (const slot of [...left, ...entered]) {
-          // A fast reversal settles directly at the newest destination.
-          if (walks.some(({ id }) => id === slot.id)) continue
-          const seat = seatOf(slot.id)
+      const before = new Map(prev.slots.map((slot) => [slot.id, slot]))
+      const after = new Map(slots.map((slot) => [slot.id, slot]))
+      const changed = [...new Set([...before.keys(), ...after.keys()])].filter((id) => !samePlace(before.get(id), after.get(id)))
+      if (changed.length) {
+        const obstacles = floorObstacles(room, sofaSlots)
+        const bounds = floorWalkBounds(room)
+        const next = walks.filter((walk) => !changed.includes(walk.id))
+        for (const id of changed) {
+          const seat = seatOf(id)
           if (!seat) continue
-          const toLounge = entered.includes(slot)
-          const points = walkPoints(seat, slot, room, toLounge)
-          if (!points) continue
+          const oldPlace = before.get(id)
+          const target = after.get(id)
+          const liveWalk = walks.find((walk) => walk.id === id)
+          const feet = deskFeet(seat)
+          const start = liveWalk ? positionOnWalk(liveWalk, now) : oldPlace ? { x: oldPlace.x, y: oldPlace.y } : feet
+          const end = target ? { x: target.x, y: target.y } : feet
+          const startAisle = liveWalk ? start : approach(oldPlace, start)
+          const endAisle = approach(target, end)
+          const path = floorPath(startAisle, endAisle, obstacles, bounds)
+          if (!path) continue
+          const points = [start, ...path, end].filter((p, i, list) => i === 0 || p.x !== list[i - 1]?.x || p.y !== list[i - 1]?.y)
+          if (points.length < 2) continue
           next.push({
-            id: slot.id,
-            toLounge,
+            id,
+            toLounge: Boolean(target),
+            activity: target?.activity,
             points,
+            startedAt: now,
             hue: hueVars(seat.desk),
             silhouette: deriveCharacterIdentity(seat.desk).headSilhouette,
           })
@@ -348,7 +430,7 @@ export function useWalks(
       }
     }
   }
-  return { walks: enabled ? walks : [], done: (walk) => setWalks((current) => current.filter((item) => item !== walk)) }
+  return { walks: enabled ? walks : [], done: (walk: Walk) => setWalks((current) => current.filter((item) => item !== walk)) }
 }
 
 // ---- Zone moments ---------------------------------------------------------------------
