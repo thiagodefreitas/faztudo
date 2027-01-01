@@ -1,30 +1,39 @@
 import fixtureAtlas from "./studio-fixtures-pixel.webp"
 import furnitureAtlas from "./studio-furniture-pixel.webp"
+import deskAtlas from "./studio-workshop-desks.webp"
 
 const FURNITURE = {
-  desk: "43 202 730 346",
   chair: "865 91 303 491",
   sofa: "35 756 747 381",
   plant: "851 673 360 490",
 } as const
 
+const DESKS = { deskWalnut: 0, deskOak: 1, deskSlate: 2 } as const
+
 const FIXTURES = { coffee: 0, shelves: 1, readingLamp: 2, planter: 3 } as const
 
-function isFixture(sprite: keyof typeof FURNITURE | keyof typeof FIXTURES): sprite is keyof typeof FIXTURES {
-  return Object.hasOwn(FIXTURES, sprite)
+type Sprite = keyof typeof FURNITURE | keyof typeof FIXTURES | keyof typeof DESKS
+
+function spriteFrame(sprite: Sprite) {
+  if (sprite in FIXTURES) {
+    return { atlas: fixtureAtlas, frame: `${FIXTURES[sprite as keyof typeof FIXTURES] * 72} 0 72 72`, w: 288, h: 72 }
+  }
+  if (sprite in DESKS) {
+    return { atlas: deskAtlas, frame: `${DESKS[sprite as keyof typeof DESKS] * 240} 0 240 100`, w: 720, h: 100 }
+  }
+  return { atlas: furnitureAtlas, frame: FURNITURE[sprite as keyof typeof FURNITURE], w: 1254, h: 1254 }
 }
 
 // Coordinates stay in the selected atlas's logical grid so the pieces share
 // their respective image and the browser can reuse it across the whole room.
 export function StudioProp({ sprite, x, y, width, height }: {
-  sprite: keyof typeof FURNITURE | keyof typeof FIXTURES
+  sprite: Sprite
   x: number
   y: number
   width: number
   height: number
 }) {
-  const fixture = isFixture(sprite)
-  const frame = fixture ? `${FIXTURES[sprite] * 72} 0 72 72` : FURNITURE[sprite]
+  const { atlas, frame, w, h } = spriteFrame(sprite)
   return (
     <svg
       x={x}
@@ -39,9 +48,9 @@ export function StudioProp({ sprite, x, y, width, height }: {
     >
       <image
         className="office-pixel-sprite"
-        href={fixture ? fixtureAtlas : furnitureAtlas}
-        width={fixture ? 288 : 1254}
-        height={fixture ? 72 : 1254}
+        href={atlas}
+        width={w}
+        height={h}
       />
     </svg>
   )

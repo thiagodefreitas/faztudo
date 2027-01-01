@@ -2,9 +2,10 @@ import { useId } from "react"
 import { loungeFurniture } from "./floor-path"
 import type { LaneMeterBar, TaskBoardNote } from "./avatar"
 import type { LoungeSlot, PlacedLaneStrip, PlacedTaskBoard, PlacedZone, Rect } from "./layout"
-import { layoutWallFixtures, ROOM_W, STUDIO_COMPACT_WINDOW_H, STUDIO_WINDOW_H, WALL_H } from "./layout"
+import { layoutWallFixtures, roomWindowHeight, ROOM_W, WALL_H } from "./layout"
 import type { DayPhase } from "./life"
 import studioLoft from "./studio-loft-pixel.webp"
+import workshopWall from "./studio-workshop-wall.webp"
 import { StudioProp } from "./studio-props-2d"
 
 const SANS = "Inter, ui-sans-serif, system-ui, sans-serif"
@@ -32,11 +33,11 @@ function Plant({ x, y, size = 1 }: { x: number; y: number; size?: number }) {
   )
 }
 
-function StudioFacade({ width, height, phase }: { width: number; height: number; phase: DayPhase }) {
+function StudioFacade({ width, height, phase, studio }: { width: number; height: number; phase: DayPhase; studio: boolean }) {
   return (
     <g aria-hidden="true" pointerEvents="none">
-      <image href={studioLoft} width={width} height={height} preserveAspectRatio={width < 640 ? "xMidYMax slice" : "none"} className="office-pixel-sprite" />
-      {phase === "night" && <rect width={width} height={height} fill="#17254c" opacity="0.28" />}
+      <image href={studio ? workshopWall : studioLoft} width={width} height={height} preserveAspectRatio={width < 640 ? "xMidYMax slice" : "none"} className="office-pixel-sprite" />
+      {phase === "night" && <rect width={width} height={height} fill="#17254c" opacity={studio ? 0.13 : 0.28} />}
       <path d={`M0 ${height - 4}H${width}v4H0Z`} fill="#20191c" />
     </g>
   )
@@ -59,7 +60,7 @@ function Shelf({ x }: { x: number }) {
   )
 }
 
-function WallTaskBoard({ board }: { board: PlacedTaskBoard }) {
+function WallTaskBoard({ board, onOpen }: { board: PlacedTaskBoard; onOpen?: ((memberId: string) => void) | undefined }) {
   return (
     <g data-testid="office-task-board" aria-label="Task board">
       <rect
@@ -86,6 +87,20 @@ function WallTaskBoard({ board }: { board: PlacedTaskBoard }) {
           key={note.id}
           data-testid={`task-note-${note.id}`}
           data-hue={note.hue}
+          role={onOpen ? "button" : undefined}
+          tabIndex={onOpen ? 0 : undefined}
+          aria-label={onOpen ? `Open @${note.handle}'s desk: ${note.title}` : undefined}
+          className={onOpen ? "office-wall-note" : undefined}
+          onClick={onOpen ? (event) => {
+            event.stopPropagation()
+            onOpen(note.memberId)
+          } : undefined}
+          onKeyDown={onOpen ? (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return
+            event.preventDefault()
+            event.stopPropagation()
+            onOpen(note.memberId)
+          } : undefined}
         >
           <title>{`@${note.handle}: ${note.title}`}</title>
           <rect
@@ -93,12 +108,13 @@ function WallTaskBoard({ board }: { board: PlacedTaskBoard }) {
             y={y}
             width={w}
             height={h}
-            rx="3.5"
+            rx="2.5"
+            className="office-note-paper"
             fill={`var(--office-note-bg, ${note.bg})`}
             stroke={note.accent}
             strokeWidth="1"
           />
-          <rect x={x} y={y} width={w} height="5" rx="2" fill={note.accent} />
+          <path d={`M${x + 2} ${y + 3}h${w - 4}v2h-${w - 4}Z`} fill={note.accent} />
           <text
             x={x + 6}
             y={y + 16}
@@ -318,6 +334,7 @@ export function RoomBackdrop({
   phase = "day",
   alarmZoneIds,
   onAreaClick,
+  onOpenTask,
   studio = false,
   compactLayout = false,
 }: {
@@ -336,6 +353,7 @@ export function RoomBackdrop({
   alarmZoneIds?: ReadonlySet<string>
   // Clicking bare floor of a zone, a pod or the Director rug zooms to it.
   onAreaClick?: ((area: Rect) => void) | undefined
+  onOpenTask?: ((memberId: string) => void) | undefined
   studio?: boolean
   compactLayout?: boolean
 }) {
@@ -343,7 +361,12 @@ export function RoomBackdrop({
     onAreaClick ? { onClick: () => onAreaClick(area), style: AREA_CLICK_STYLE } : {}
   const compact = width < 640
   const fixtures = layoutWallFixtures(width, taskNotes, laneBars)
-  const windowHeight = studio && compactLayout ? STUDIO_COMPACT_WINDOW_H : STUDIO_WINDOW_H
+  const fixturesStart = Math.min(fixtures.taskBoard?.x ?? width, fixtures.laneStrip?.x ?? width)
+  const fixturesEnd = Math.max(
+    fixtures.taskBoard ? fixtures.taskBoard.x + fixtures.taskBoard.w : 0,
+    fixtures.laneStrip ? fixtures.laneStrip.x + fixtures.laneStrip.w : 0,
+  )
+  const windowHeight = roomWindowHeight(studio, compactLayout)
   const fixtureOffset = lounge ? windowHeight : 0
   const wallHeight = WALL_H + fixtureOffset
   const floorPattern = useId()
@@ -354,6 +377,9 @@ export function RoomBackdrop({
   const roomShade = useId()
   const rugLight = useId()
   const windowPool = useId()
+  const oak = useId()
+  const dado = useId()
+  const aisle = useId()
   return (
     <g>
       <defs>
@@ -364,6 +390,25 @@ export function RoomBackdrop({
           <path d="M5 4H46V5H5ZM72 11H98V12H72ZM141 5H184V6H141ZM10 24H36V25H10ZM77 21H119V22H77ZM142 26H171V27H142ZM26 37H64V38H26ZM83 43H109V44H83ZM132 36H175V37H132Z" fill="var(--office-paper)" opacity={studio ? "0.12" : "0.19"} />
           <path d="M21 11h7v1h-7Zm88-4h13v1h-13ZM41 24h9v1h-9Zm125-4h11v1h-11ZM33 42h10v1H33Zm122 0h19v1h-19Z" fill="var(--office-seam)" opacity="0.28" />
         </pattern>
+        {studio && (
+          <>
+            <pattern id={oak} width="144" height="96" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
+              <path d="M0 0h48v24H0Zm96 0h48v24H96Zm-48 24h48v24H48ZM0 48h48v24H0Zm96 0h48v24H96Zm-48 24h48v24H48Z" fill="#ca9363" fillOpacity=".22" />
+              <path d="M0 24h48v24H0Zm96 0h48v24H96ZM48 48h48v24H48ZM0 72h48v24H0Zm96 0h48v24H96ZM48 0h48v24H48Z" fill="#3e2525" fillOpacity=".11" />
+              <path d="M0 0h144M0 48h144M0 0v96M48 0v96M96 0v96M0 12h48m-48 12h48m-48 12h48m-48 24h48m-48 12h48m-48 12h48m48-72h48m-48 12h48m-48 12h48m-48 24h48m-48 12h48m-48 12h48M60 0v96M72 0v96M84 0v96" stroke="#483129" strokeOpacity=".44" fill="none" />
+              <path d="M5 5h24m-15 14h25m-33 10h16m5 13h16M55 8v22m10-15v18m13 1v10m12-39v27m12-17h11m12-10h13m-33 23h21m-16 13h10M4 54h23m-12 11h29m-36 13h13m8 13h13M55 60v21m10-30v26m11-1v15m15-31v20m13-24h25m-9 12h16m-34 11h19m4 10h12" stroke="#f4cb9a" strokeOpacity=".21" fill="none" />
+            </pattern>
+            <linearGradient id={dado} x2="0" y2="1">
+              <stop stopColor="#284543" />
+              <stop offset=".18" stopColor="#1f3838" />
+              <stop offset="1" stopColor="#172b30" />
+            </linearGradient>
+            <linearGradient id={aisle} x2="0" y2="1">
+              <stop stopColor="#422e27" stopOpacity=".48" />
+              <stop offset="1" stopColor="#8b6445" stopOpacity=".12" />
+            </linearGradient>
+          </>
+        )}
         <pattern id={weave} width="12" height="8" patternUnits="userSpaceOnUse" shapeRendering="crispEdges">
           <path d="M1 1H7V2H1ZM6 5H11V6H6Z" fill="var(--office-paper)" opacity="var(--office-weave-light, 0.26)" />
           <path d="M2 3H6V4H2ZM6 7H10V8H6Z" fill="var(--office-label)" opacity="0.18" />
@@ -398,7 +443,7 @@ export function RoomBackdrop({
         </linearGradient>
       </defs>
       <rect width={width} height={height} fill="var(--office-floor)" />
-      <rect width={width} height={height} fill={`url(#${floorPattern})`} />
+      <rect width={width} height={height} fill={`url(#${studio ? oak : floorPattern})`} />
       <rect y={wallHeight} width={width} height={height - wallHeight} fill={`url(#${roomShade})`} pointerEvents="none" />
       {!studio && lounge && [0.17, 0.42, 0.67].map((pane) => {
         const x = width * pane
@@ -417,12 +462,21 @@ export function RoomBackdrop({
       <rect y={wallHeight - 6} width={width} height="6" fill="var(--office-wood-edge)" />
       <rect y={wallHeight} width={width} height="4" fill="#3c2415" opacity="0.15" />
       <path d={`M0 0H${width}V4H0ZM0 ${wallHeight}h3V${height}H0ZM${width - 3} ${wallHeight}h3V${height}h-3Z`} fill="var(--office-frame)" />
-      {lounge && <StudioFacade width={width} height={wallHeight} phase={phase} />}
+      {lounge && <StudioFacade width={width} height={studio ? windowHeight : wallHeight} phase={phase} studio={studio} />}
+      {studio && (
+        <g aria-hidden="true" pointerEvents="none">
+          <rect y={fixtureOffset} width={width} height={WALL_H} fill={`url(#${dado})`} />
+          <rect y={fixtureOffset} width={width} height={WALL_H} fill={`url(#${wallBricks})`} opacity=".55" />
+          <path d={`M0 ${fixtureOffset + 1}H${width}M0 ${wallHeight - 4}H${width}`} stroke="#b09b69" strokeOpacity=".65" strokeWidth="2" />
+          <path d={`M0 ${wallHeight}H${width}v18H0Z`} fill={`url(#${aisle})`} />
+          <path d={`M8 ${wallHeight + 3}H${width - 8}`} stroke="#edba83" strokeOpacity=".48" />
+        </g>
+      )}
       <g transform={`translate(0 ${fixtureOffset})`}>
         {fixtures.shelves.map((x) => <Shelf key={x} x={x} />)}
-        {fixtures.taskBoard && <WallTaskBoard board={fixtures.taskBoard} />}
+        {fixtures.taskBoard && <WallTaskBoard board={fixtures.taskBoard} onOpen={onOpenTask} />}
         {fixtures.laneStrip && <WallLaneStrip strip={fixtures.laneStrip} />}
-        <Plant x={compact ? 26 : 36} y={WALL_H - 6} size={1.1} />
+        {(compact || fixturesStart >= 58) && <Plant x={compact ? 26 : 36} y={WALL_H - 6} size={1.1} />}
       </g>
 
       {zones.map((zone, index) => (
@@ -445,7 +499,7 @@ export function RoomBackdrop({
             <rect x={zone.x + 1} y={zone.y + 1} width={zone.w - 2} height={zone.h - 2} rx="3" fill={`url(#${rugLight})`} pointerEvents="none" />
           )}
           <rect x={zone.x + 5} y={zone.y + 5} width={zone.w - 10} height={zone.h - 10} rx="2" fill={`url(#${weave})`} stroke="var(--office-paper)" strokeOpacity="0.42" pointerEvents="none" />
-          <path d={`M${zone.x + 10} ${zone.y + zone.h - 11}h${zone.w - 20}`} fill="none" stroke="var(--office-paper)" strokeOpacity="0.42" strokeDasharray={studio ? undefined : "2 5"} pointerEvents="none" />
+          <path d={`M${zone.x + 10} ${zone.y + zone.h - 11}h${zone.w - 20}`} fill="none" stroke="var(--office-paper)" strokeOpacity="0.42" strokeDasharray={studio ? "7 2 2 2" : "2 5"} pointerEvents="none" />
           {studio && (
             <path
               d={`M${zone.x + 10} ${zone.y + 13}v-3h6m${zone.w - 32} 0h6v3m0 ${zone.h - 26}v3h-6m-${zone.w - 32} 0h-6v-3`}
@@ -519,14 +573,16 @@ export function RoomBackdrop({
 
       {!compact && (
         <g aria-hidden="true" pointerEvents="none">
-          <StudioProp sprite="shelves" x={7} y={wallHeight - 50} width={75} height={53} />
-          <StudioProp sprite="planter" x={width - 87} y={wallHeight - 42} width={80} height={45} />
+          {fixturesStart >= 84 && <StudioProp sprite="shelves" x={7} y={wallHeight - 50} width={75} height={53} />}
+          {fixturesEnd <= width - 89 && <StudioProp sprite="planter" x={width - 87} y={wallHeight - 42} width={80} height={45} />}
         </g>
       )}
       {studio && (
         <g pointerEvents="none" aria-hidden="true">
           <path d={`M1 ${wallHeight}h5v${height - wallHeight - 4}h${width - 13}v-${height - wallHeight - 4}h6v${height - wallHeight}H1Z`} fill="#201a24" opacity=".65" />
           <path d={`M7 ${wallHeight + 4}V${height - 8}H${width - 8}V${wallHeight + 4}`} stroke="#e0b587" strokeOpacity=".48" fill="none" />
+          <path d={`M0 ${height - 7}H${width}v7H0ZM0 ${wallHeight}h4V${height}H0ZM${width - 4} ${wallHeight}h4V${height}h-4Z`} fill="#243337" />
+          <path d={`M4 ${height - 7}H${width - 4}`} stroke="#9d8057" />
         </g>
       )}
       <path d={`M3 ${height - 4}H${width - 3}v4H3Z`} fill="var(--office-wood-edge)" pointerEvents="none" />

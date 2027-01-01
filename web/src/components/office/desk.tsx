@@ -435,7 +435,7 @@ function SeatedCharacter2D({
               : undefined
           }
         >
-          <g transform={isHuman ? undefined : "translate(0 1) scale(1.16)"}>
+          <g transform={isHuman ? "translate(0 -1) scale(1.13)" : "translate(0 -1) scale(1.25)"}>
             <CharacterHead2D
               silhouette={identity.headSilhouette}
               accent={hue.accent}
@@ -569,10 +569,27 @@ export function RoomDesk({
     onSelect(desk)
   }
 
+  const deskTop = faceUp ? 15 : 37
+  const deskSprite = isHuman ? "deskOak" : view.identity.pinMotif ? "deskWalnut" : "deskSlate"
   const deskElement = (
     <g opacity={dimmed ? 0.65 : 1}>
-      <ellipse cx="62" cy={faceUp ? 47 : 71} rx="50" ry="8" fill="#332523" fillOpacity="0.18" />
-      <StudioProp sprite="desk" x={7} y={faceUp ? 15 : 37} width={106} height={40} />
+      <ellipse cx="62" cy={deskTop + 35} rx="51" ry="8" fill="#201f24" fillOpacity=".42" />
+      <ellipse cx="61" cy={deskTop + 35} rx="41" ry="5" fill="#201f24" fillOpacity=".24" />
+      <StudioProp sprite={deskSprite} x={7} y={deskTop} width={106} height={40} />
+      <g transform={`translate(0 ${deskTop})`} shapeRendering="crispEdges" aria-hidden="true">
+        <path d="M37 9H82L85 22H34Z" fill="#243739" fillOpacity=".82" />
+        <path d="M16 13h16v6H15Zm2-4h13v4H17Z" fill="#3b3631" />
+        <path d="M16 12h16v4H16Zm2-4h13v4H18Z" fill={isHuman ? "#b3744f" : hue.accent} />
+        <path d="M16 16h16v2H16Zm2-4h13v1H18Zm3-3h5v1h-5Z" fill="#ead7ad" />
+        {!isHuman && !pose.showRedLamp && !inLounge && (
+          <>
+            <path d="M94 14h10v3H94Z" fill="#46332a" />
+            <path d="M99 14v-7l-4-3" stroke="#483630" strokeWidth="2" fill="none" />
+            <path d="M91 3h7v3h-7Z" fill={lampLit ? "#ffdb87" : "#cba16a"} />
+            <path d="M92 3h5v1h-5Z" fill="#f3d09b" />
+          </>
+        )}
+      </g>
       {isHuman ? (
         <g data-testid={`nameplate-${member.id}`}>
           <rect
@@ -696,6 +713,12 @@ export function RoomDesk({
             color={hue.accent}
             scale={1.25}
           />
+        </g>
+      ) : pose.monitorMode === "approval" || pose.monitorMode === "error" ? (
+        <g transform={`translate(60 ${deskTop + 10})`} shapeRendering="crispEdges">
+          <path d="M-11-3h2v6h-2Z" fill={screenStroke} />
+          <path d={pose.monitorMode === "approval" ? "M-4-3H0V-1H-1V2H0V4H-4V2H-3V-1H-4Z" : "M-4-3h5v2h-1v3h-3v-3h-1Zm1 6h3v1h-3Z"} fill={screenStroke} />
+          <path d="M3-2h6v1H3Zm0 3h8v1H3Z" fill="#ded6ad" />
         </g>
       ) : pose.monitorMode === "clock" ? (
         <g data-testid={`monitor-clock-${member.id}`} transform={`translate(60 ${faceUp ? 25 : 47})`}>

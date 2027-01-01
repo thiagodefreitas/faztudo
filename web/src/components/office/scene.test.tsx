@@ -390,6 +390,19 @@ describe("OfficeScene", () => {
     expect(screen.getByRole("complementary", { name: "Codex details" })).toBeInTheDocument()
   })
 
+  it("opens the assignee from a run-backed wall task even when their desk is filtered out", async () => {
+    await renderScene({ studio: true })
+    const task = screen.getByRole("button", { name: /^Open @codex's desk/ })
+    expect(task).toHaveAttribute("data-testid", "task-note-run-approval")
+    fireEvent.click(screen.getByRole("button", { name: "Working" }))
+    expect(screen.queryByTestId("desk-m-codex")).not.toBeInTheDocument()
+
+    task.focus()
+    fireEvent.keyDown(task, { key: " " })
+    expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible()
+    expect(screen.getByTestId("desk-m-codex")).toHaveAttribute("aria-pressed", "true")
+  })
+
   it("renders 2D flat character silhouettes, role pins, failed red lamp + slumped pose, done stretch, empty chair with reset time, task board, and lane strip", async () => {
     const customLanes: Lane[] = lanes.map((l) =>
       l.id === "grok/default"

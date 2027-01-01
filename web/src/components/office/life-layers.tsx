@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query"
 import { motion } from "motion/react"
-import { useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { useContext, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useOutput } from "../../state/queries"
 import type { ID } from "../../types"
 import { deriveCharacterIdentity, type HeadSilhouette } from "./avatar"
@@ -206,28 +206,59 @@ const CAPTION: Record<NonNullable<FloorPlace["activity"]>, string> = {
   walk: "Away from the desk",
 }
 
-const swing = { duration: 0.5, repeat: Infinity, ease: "linear" } as const
+const stride = { duration: 0.52, repeat: Infinity, ease: "linear" } as const
 const sides = [-1, 1] as const
+type Heading = "north" | "east" | "south" | "west"
 
-function StrollingSprite({ silhouette, hue, walking }: Pick<Walk, "silhouette" | "hue"> & { walking: boolean }) {
+function walkHeading(from: FloorPoint, to: FloorPoint): Heading {
+  const x = to.x - from.x
+  const y = to.y - from.y
+  if (Math.abs(x) > Math.abs(y)) return x > 0 ? "east" : "west"
+  return y < 0 ? "north" : "south"
+}
+
+function StrollingSprite({ silhouette, hue, walking, heading = "south" }: Pick<Walk, "silhouette" | "hue"> & {
+  walking: boolean
+  heading?: Heading
+}) {
+  const sideOn = heading === "east" || heading === "west"
+  const forward = heading === "east" ? 1 : -1
+  const back = heading === "north"
   return (
     <>
-      <ellipse cx="0" cy="1" rx="15" ry="4" fill="#231c24" opacity="0.29" />
+      <ellipse cx="0" cy="1" rx="14" ry="3.5" fill="#192831" opacity="0.47" />
       {sides.map((side) => (
-        <motion.g key={side} animate={walking ? { y: [0, -5, 0, 2, 0] } : undefined} transition={{ ...swing, delay: side === 1 ? -0.25 : 0 }}>
-          <path d="M-5-13H2V-4H4V0H-6V-3H-5Z" fill="#243545" transform={`translate(${side * 6} 0)`} />
-          <path d="M-5-3h7v1h-7Z" fill="#9eb4b6" transform={`translate(${side * 6} 0)`} />
+        <motion.g
+          key={side}
+          animate={walking ? { x: sideOn ? [0, forward * 5, forward * 2, -forward * 4, 0] : 0, y: [0, -4, -1, 0, 0] } : undefined}
+          transition={{ ...stride, delay: side === 1 ? -0.26 : 0 }}
+        >
+          <g transform={`translate(${side * (sideOn ? 3 : 6)} 0)`} shapeRendering="crispEdges">
+            <path d="M-5-13H2V-5H5V0H-6V-3H-5Z" fill="#203443" />
+            <path d="M-4-10h5v5h-5ZM-4-2h8v1h-8Z" fill="#8ca7a9" />
+          </g>
         </motion.g>
       ))}
-      <motion.g animate={walking ? { y: [0, -2, 0, -2, 0] } : undefined} transition={swing}>
-        <g shapeRendering="crispEdges">
-          <path d="M-8-28H8V-26H13V-22H16V-14H12V-9H-12V-14H-16V-22H-13V-26H-8Z" fill="#253544" />
+      <motion.g animate={walking ? { y: [0, -2, 0, -2, 0] } : undefined} transition={stride}>
+        <g transform={sideOn ? `scale(${forward * 0.8} 1)` : undefined} shapeRendering="crispEdges">
+          <path d="M-8-28H8V-26H13V-22H16V-14H12V-9H-12V-14H-16V-22H-13V-26H-8Z" fill="#192c38" />
           <path d="M-9-24H9V-22H12V-13H8V-11H-8V-13H-12V-22H-9Z" fill={hue.accent} />
           <path d="M-8-23H6V-21H-8ZM-3-18H3V-16H-3Z" fill={hue.soft} opacity="0.78" />
-          <path d="M-15-16h4v3h-4Zm26 0h4v3h-4Z" fill="#c6d5bd" />
+          <path d={back ? "M-8-19H8V-13H-8ZM-3-14H3V-12H-3Z" : "M-15-16h4v3h-4Zm26 0h4v3h-4Z"} fill={back ? "#354f5a" : "#c6d5bd"} />
+          {sideOn && (
+            <motion.path
+              d="M-5-22h5v12h-5Z"
+              fill={hue.soft}
+              stroke="#2c4550"
+              strokeWidth="1.5"
+              style={{ transformOrigin: "-3px -21px" }}
+              animate={walking ? { rotate: [-20, 20, -20] } : undefined}
+              transition={stride}
+            />
+          )}
         </g>
-        <g transform="translate(0 -33)">
-          <CharacterHead2D silhouette={silhouette} accent={hue.accent} expression="focused" />
+        <g transform={sideOn ? `translate(${forward * 3} -33) scale(${forward * 0.8} 1)` : "translate(0 -33)"}>
+          <CharacterHead2D silhouette={silhouette} accent={hue.accent} expression="focused" facing={back ? "back" : sideOn ? "side" : "front"} />
         </g>
       </motion.g>
     </>
@@ -238,18 +269,31 @@ function WalkingFigure({ walk, visible, onDone }: { walk: Walk; visible: boolean
   const start = walk.points[0]!
   const distances = walkDistances(walk.points)
   const distance = distances.at(-1)!
+  const last = useRef(start)
+  const initialHeading = walkHeading(start, walk.points[1] ?? start)
+  const [heading, setHeading] = useState(initialHeading)
+  const headingRef = useRef(initialHeading)
   return (
     <motion.g
       data-testid={`walker-${walk.id}`}
       data-destination={walk.activity ?? (walk.toLounge ? "lounge" : "desk")}
+      data-heading={heading}
       visibility={visible ? undefined : "hidden"}
       initial={{ x: start.x, y: start.y }}
       animate={{ x: walk.points.map((point) => point.x), y: walk.points.map((point) => point.y) }}
       transition={{ duration: walkDuration(distances), times: distances.map((length) => length / distance), ease: "linear" }}
+      onUpdate={({ x, y }) => {
+        if (typeof x !== "number" || typeof y !== "number" || Math.hypot(x - last.current.x, y - last.current.y) < 0.5) return
+        const next = walkHeading(last.current, { x, y })
+        last.current = { x, y }
+        if (next === headingRef.current) return
+        headingRef.current = next
+        setHeading(next)
+      }}
       onAnimationComplete={() => onDone(walk)}
     >
       {walk.silhouette === "human" && <PlayerGroundMark />}
-      <StrollingSprite silhouette={walk.silhouette} hue={walk.hue} walking />
+      <StrollingSprite silhouette={walk.silhouette} hue={walk.hue} walking heading={heading} />
     </motion.g>
   )
 }

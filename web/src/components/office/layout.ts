@@ -9,7 +9,12 @@ export const ROOM_W = 1200
 export const COMPACT_ROOM_W = 336
 export const WALL_H = 58
 export const STUDIO_WINDOW_H = 100
-export const STUDIO_COMPACT_WINDOW_H = 68
+const STUDIO_DESKTOP_WINDOW_H = 124
+export const STUDIO_COMPACT_WINDOW_H = 76
+
+export function roomWindowHeight(studio: boolean, compact: boolean) {
+  return studio ? (compact ? STUDIO_COMPACT_WINDOW_H : STUDIO_DESKTOP_WINDOW_H) : STUDIO_WINDOW_H
+}
 export const DESK_W = 120
 export const DESK_H = 108
 export const DIRECTOR_SCALE = 1.2
@@ -251,7 +256,7 @@ function layoutRoomAt(desks: DeskInfo[], options: LayoutRoomOptions | undefined,
   const zones: PlacedZone[] = []
   const seats: Seat[] = []
   const studioWindow = options?.lounge && desks.some((desk) => !desk.isDirector)
-  const windowHeight = compact && options?.studio ? STUDIO_COMPACT_WINDOW_H : STUDIO_WINDOW_H
+  const windowHeight = roomWindowHeight(Boolean(options?.studio), compact)
   let y = WALL_H + (studioWindow ? windowHeight : 0) + 8
   function placeBox(box: ZoneBox, x: number, top: number) {
     zones.push({ id: box.id, label: box.label, x, y: top, w: box.w, h: box.h,

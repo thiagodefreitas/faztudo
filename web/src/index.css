@@ -1022,31 +1022,43 @@ html:fullscreen [data-office-page] {
 }
 
 .office-studio-stage [data-studio-floor] {
-  --office-note-bg: #292f35;
-  --office-note-ink: #fff0d6;
-  --office-note-caption: #c8bba8;
-  --office-floor: #74533f;
-  --office-seam: #412e2b;
-  --office-sage: #405d52;
-  --office-sand: #754d3b;
-  --office-blue: #3a5368;
-  --office-rose: #62485d;
-  --office-lounge: #355952;
-  --office-weave-light: 0.095;
+  --office-note-bg: #e6d5aa;
+  --office-note-ink: #283535;
+  --office-note-caption: #404b46;
+  --office-floor: #906748;
+  --office-seam: #48332e;
+  --office-sage: #42675b;
+  --office-sand: #83583e;
+  --office-blue: #435b72;
+  --office-rose: #715365;
+  --office-lounge: #365b56;
+  --office-weave-light: 0.055;
   --office-pod-tint: 0.025;
   background-color: #14222d;
   background-image:
-    radial-gradient(ellipse at 50% 35%, transparent 35%, #07131d 100%),
-    radial-gradient(circle, #425763 1px, transparent 1px);
-  background-size: 100% 100%, 16px 16px;
+    radial-gradient(ellipse at 54% 5%, #253d47, transparent 86%),
+    radial-gradient(ellipse at 10% 100%, #2c262c, transparent 63%),
+    linear-gradient(#17232d, #0d1922);
 }
 
 .dark .office-studio-stage [data-studio-floor] {
-  --office-floor: #543c34;
-  --office-sage: #334d49;
-  --office-sand: #654538;
-  --office-blue: #344659;
-  --office-lounge: #2b4849;
+  --office-floor: #7e593f;
+  --office-sage: #35574d;
+  --office-sand: #6f4835;
+  --office-blue: #3b5064;
+  --office-lounge: #2d514e;
+}
+
+.office-wall-note {
+  cursor: pointer;
+  outline: none;
+}
+
+.office-wall-note:hover .office-note-paper,
+.office-wall-note:focus-visible .office-note-paper {
+  fill: #fff0c7;
+  stroke: #fff0be;
+  stroke-width: 2;
 }
 
 .office-3d-stage {

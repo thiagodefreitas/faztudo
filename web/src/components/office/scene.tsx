@@ -632,6 +632,9 @@ function OfficeSceneBody({
                   studio={studio}
                   compactLayout={compact}
                   onAreaClick={walkOn ? undefined : zoomToArea}
+                  onOpenTask={studio ? (memberId) => {
+                    if (seatById.has(memberId)) setSelectedId(memberId)
+                  } : undefined}
                 />
                 {playerWalk && (
                   <polyline

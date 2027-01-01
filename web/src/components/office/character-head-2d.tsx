@@ -27,18 +27,20 @@ const LIDS = [
   { cover: "M10 31h9v9h-9ZM26 30h9v9h-9Z", eyes: "M11 35h7v1h-7ZM27 34h7v1h-7Z", glass: "#cc886b" },
 ] as const
 
-export function CharacterHead2D({ silhouette, accent, expression, blink = false, seed = 0 }: {
+export function CharacterHead2D({ silhouette, accent, expression, blink = false, seed = 0, facing = "front" }: {
   silhouette: HeadSilhouette
   accent: string
   expression: Expression
   blink?: boolean
   seed?: number
+  facing?: "front" | "side" | "back"
 }) {
   const sprite = SPRITES[silhouette]
   const lids = LIDS[sprite]
   const resting = expression === "resting"
   const antenna = silhouette === "round_one_antenna"
   const filter = antenna ? "hue-rotate(43deg)" : silhouette === "neutral" ? "saturate(0.35)" : undefined
+  const rearPlate = silhouette === "human" ? "#433139" : "#273e4c"
   return (
     <g aria-hidden="true">
       {antenna && (
@@ -53,7 +55,24 @@ export function CharacterHead2D({ silhouette, accent, expression, blink = false,
           className="office-pixel-sprite"
           style={{ filter }}
         />
-        {(resting || blink) && (
+        {facing !== "front" && (
+          <g shapeRendering="crispEdges">
+            {facing === "back" ? (
+              <>
+                <path d="M8 28h32v9h-3v4H11v-4H8Z" fill={rearPlate} />
+                <path d="M14 30h20v2H14Zm0 4h15v2H14Z" fill={silhouette === "human" ? "#6c473c" : "#68898a"} opacity=".76" />
+                <path d="M33 35h3v3h-3Z" fill={silhouette === "human" ? "#503339" : accent} />
+              </>
+            ) : (
+              <>
+                <path d={lids.cover} fill={lids.glass} />
+                <path d="M24 28h6v2h4v6h-4v2h-6Z" fill={silhouette === "human" ? "#c98969" : "#354e59"} />
+                <path d="M31 31h3v4h-3Z" fill={silhouette === "human" ? "#3d2734" : "#b6ebd6"} />
+              </>
+            )}
+          </g>
+        )}
+        {facing === "front" && (resting || blink) && (
           <g
             className={resting ? undefined : "office-character-blink"}
             style={{ "--blink-period": `${4.9 + (seed % 8) * 0.39}s`, "--blink-offset": `-${(seed % 13) * 0.32}s` } as CSSProperties}
