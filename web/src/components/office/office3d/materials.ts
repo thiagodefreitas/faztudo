@@ -104,11 +104,41 @@ function keyboardGeometry() {
   return geometry
 }
 
+// Each desk shares one batch for its notebook, mouse mat, mug and paperwork.
+function deskAccessoriesGeometry() {
+  const parts: BoxGeometry[] = []
+  const color = new Color()
+  function piece(size: [number, number, number], at: [number, number, number], tint: string, yaw = 0) {
+    const box = new BoxGeometry(...size).rotateY(yaw).translate(...at)
+    color.set(tint)
+    const rgb = [color.r, color.g, color.b]
+    box.setAttribute("color", new Float32BufferAttribute(
+      Float32Array.from({ length: box.attributes.position.count * 3 }, (_, i) => rgb[i % 3]!),
+      3,
+    ))
+    parts.push(box)
+  }
+  piece([0.24, 0.032, 0.25], [-0.55, 0.016, -0.19], "#623d38", 0.09)
+  piece([0.22, 0.014, 0.225], [-0.55, 0.033, -0.19], "#b98c65", 0.09)
+  piece([0.18, 0.012, 0.224], [0.37, 0.006, -0.22], "#364852")
+  piece([0.074, 0.035, 0.101], [0.37, 0.025, -0.196], "#9aacaf")
+  piece([0.176, 0.009, 0.135], [-0.54, 0.009, 0.22], "#decc9b", -0.18)
+  piece([0.095, 0.008, 0.012], [-0.55, 0.015, 0.242], "#a47c59", -0.18)
+  piece([0.12, 0.013, 0.014], [-0.41, 0.017, 0.21], "#375a56", 0.55)
+  piece([0.082, 0.025, 0.082], [0.57, 0.013, 0.224], "#506e68")
+  piece([0.059, 0.056, 0.059], [0.57, 0.055, 0.224], "#b67151")
+  piece([0.044, 0.004, 0.044], [0.57, 0.085, 0.224], "#46352f")
+  const geometry = mergeGeometries(parts)
+  parts.forEach((part) => part.dispose())
+  return geometry
+}
+
 export const GEO = {
   unitBox: new BoxGeometry(1, 1, 1),
   furnitureBox: new RoundedBoxGeometry(1, 1, 1, 2, 0.1),
   deskLamp,
   keyboard: keyboardGeometry(),
+  deskAccessories: deskAccessoriesGeometry(),
   disc: new CircleGeometry(0.5, 20),
   torso: new RoundedBoxGeometry(RIG.torsoW, RIG.torsoH, RIG.torsoD, 1, 0.052),
   arm: new CapsuleGeometry(RIG.armRadius, RIG.armLength, 3, 6),

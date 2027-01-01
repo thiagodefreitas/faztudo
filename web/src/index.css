@@ -1064,5 +1064,31 @@ html:fullscreen [data-office-page] {
 
 .office-3d-stage [data-testid="office3d-frame"] {
   background:
-    radial-gradient(ellipse at 42% 23%, #314857 0%, #233543 42%, #142330 75%, #101a25 100%);
+    radial-gradient(ellipse at 58% 10%, #355464 0%, #223d4b 38%, transparent 76%),
+    radial-gradient(ellipse at 8% 69%, #3b2c33, transparent 53%),
+    #111f2c;
+}
+
+
+.office-3d-desk-camera {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+  border: 1px solid #40565f;
+  border-radius: 0.65rem;
+  background: #192b36;
+  padding: 0.18rem;
+}
+
+.office-3d-camera-name {
+  max-width: min(7rem, 26vw);
+  overflow: hidden;
+  padding-inline: 0.35rem;
+  color: #b6d4d7;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

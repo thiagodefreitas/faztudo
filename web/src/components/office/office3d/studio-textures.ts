@@ -1,35 +1,73 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from "three"
+import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace } from "three"
+
+export function studioCanvasTexture(width: number, height: number) {
+  if (typeof document === "undefined") return null
+  const canvas = document.createElement("canvas")
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext("2d")
+  if (!ctx) return null
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  return { ctx, texture }
+}
 
 const TILE_SIZE = 256
-const PLANKS = 8
-const BOARD_TONES = [228, 213, 237, 220, 207, 231, 217, 234]
+const PARQUET_BLOCKS = 4
+const BLOCK_SIZE = TILE_SIZE / PARQUET_BLOCKS
+const BOARD_TONES = [217, 232, 223, 239, 211, 227, 234, 219]
 
-// Staggered seams and low-contrast grain read at a distance without adding
-// geometry or a render pass.
+// Alternate the plank direction in each parquet block. The board relief and
+// grain are sampled from the same texture as the wood color.
 export function studioFloorTexture(width: number, depth: number) {
   const pixels = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
-  const boardHeight = TILE_SIZE / PLANKS
   for (let y = 0; y < TILE_SIZE; y += 1) {
-    const board = Math.floor(y / boardHeight)
-    const row = y % boardHeight
-    const joint = (board * 89 + 43) % TILE_SIZE
-    const tone = BOARD_TONES[board] ?? 220
     for (let x = 0; x < TILE_SIZE; x += 1) {
-      const seam = row === 0 || x === joint
-      const grain = Math.sin(row * 1.4 + Math.sin(x * 0.045 + board) * 2) * 3
-      const variation = ((x * 41 + y * 61) % 13) / 3 - 2
-      const shade = Math.round(tone + grain + variation + (seam ? -26 : row === 1 ? 9 : 0))
+      const col = Math.floor(x / BLOCK_SIZE)
+      const row = Math.floor(y / BLOCK_SIZE)
+      const across = (col + row) % 2 === 0 ? x % BLOCK_SIZE : y % BLOCK_SIZE
+      const length = (col + row) % 2 === 0 ? y % BLOCK_SIZE : x % BLOCK_SIZE
+      const plank = Math.floor(across / (BLOCK_SIZE / 4))
+      const edge = across % (BLOCK_SIZE / 4)
+      const tone = BOARD_TONES[(col + row * 3 + plank) % BOARD_TONES.length]!
+      const grain = Math.sin(across * 1.35 + Math.sin(length * 0.13 + plank) * 2) * 4
+      const seam = edge === 0 || length === 0 ? -31 : edge === 1 || length === 1 ? 8 : 0
+      const shade = Math.round(tone + grain + seam)
       const i = (y * TILE_SIZE + x) * 4
       pixels[i] = shade
-      pixels[i + 1] = shade - 9
-      pixels[i + 2] = shade - 20
+      pixels[i + 1] = shade - 11
+      pixels[i + 2] = shade - 23
       pixels[i + 3] = 255
     }
   }
+  return repeatTexture(pixels, width / 4, depth / 4)
+}
+
+// Fine staggered mortar courses read from the studio camera and in closeups.
+export function studioBrickTexture(width: number, height: number) {
+  const pixels = new Uint8Array(TILE_SIZE * TILE_SIZE * 4)
+  for (let y = 0; y < TILE_SIZE; y += 1) {
+    for (let x = 0; x < TILE_SIZE; x += 1) {
+      const course = Math.floor(y / 32)
+      const offset = (x + (course % 2) * 32) % TILE_SIZE
+      const mortar = y % 32 < 2 || offset % 64 < 2
+      const tone = mortar ? 148 : 212 + ((Math.floor(offset / 64) * 11 + course * 17) % 26)
+      const speckle = ((x * 23 + y * 31 + x * y) % 13) - 6
+      const i = (y * TILE_SIZE + x) * 4
+      pixels[i] = tone + speckle
+      pixels[i + 1] = tone + speckle - 9
+      pixels[i + 2] = tone + speckle - 15
+      pixels[i + 3] = 255
+    }
+  }
+  return repeatTexture(pixels, width / 2.4, height / 1.2)
+}
+
+function repeatTexture(pixels: Uint8Array, x: number, y: number) {
   const texture = new DataTexture(pixels, TILE_SIZE, TILE_SIZE)
   texture.colorSpace = SRGBColorSpace
   texture.wrapS = texture.wrapT = RepeatWrapping
-  texture.repeat.set(width / 3.8, depth / 2.4)
+  texture.repeat.set(x, y)
   texture.generateMipmaps = true
   texture.minFilter = LinearMipmapLinearFilter
   texture.anisotropy = 4

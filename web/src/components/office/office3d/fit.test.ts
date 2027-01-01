@@ -10,6 +10,7 @@ import {
   overviewDir,
   poseRadius,
   projectPoint,
+  workstationCameraPose,
 } from "./camera"
 import { DESK_GEOM, MONITOR_TOP_Y } from "./coords"
 import {
@@ -73,6 +74,21 @@ const deskUnder = g.topY - g.topH
 const monitorFront = g.offsetZ - g.monitorT / 2
 const bodyNear = g.offsetZ + g.d / 2 - 0.03 - g.bodyD
 const chairBackFront = g.chairZ + g.backZ + g.backT / 2
+
+it.each(["up", "down"] as const)("shows the monitor from the sitter side of a %s-facing desk", (facing) => {
+  const x = 1.2
+  const z = -0.5
+  const forward = facing === "up" ? -1 : 1
+  const pose = workstationCameraPose({ x, z, facing })
+  const monitorZ = z + DESK_GEOM.offsetZ * forward
+  expect((pose.position[2] - monitorZ) * forward).toBeLessThan(0)
+  expect(pose.position[1]).toBeGreaterThan(MONITOR_TOP_Y)
+  const radius = poseRadius(pose)
+  const direction = pose.position.map((coordinate, index) => (coordinate - pose.target[index]!) / radius) as [number, number, number]
+  const monitor = projectPoint([x, MONITOR_TOP_Y, monitorZ], pose.target, direction, radius, 0.62)
+  expect(Math.abs(monitor!.x)).toBeLessThan(1)
+  expect(Math.abs(monitor!.y)).toBeLessThan(1)
+})
 
 describe("office 3D seated figures fit their desks", () => {
   it("rests the forearms on the desk top, over the desk and short of the monitor", () => {

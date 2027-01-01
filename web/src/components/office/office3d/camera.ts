@@ -1,4 +1,4 @@
-import { SCALE_3D } from "./coords"
+import { DESK_GEOM, SCALE_3D, STUDIO_REAR_WALL_HEIGHT } from "./coords"
 
 export interface CameraPose {
   position: [number, number, number]
@@ -42,9 +42,8 @@ export function poseRadius(pose: CameraPose): number {
   return Math.hypot(dx, dy, dz)
 }
 
-// The rear wall is 1.68 m tall; the fit keeps their tops in view with a little room for
-// the wall board. Fit all leaves a thin margin, the home view none.
-const FIT_WALL_TOP = 1.78
+// Keep the tall window wall and its trim inside the full room views.
+const FIT_WALL_TOP = STUDIO_REAR_WALL_HEIGHT + 0.12
 const FIT_FILL = 0.96
 // The home view frames the desks: the heads of every row and the pills over the back
 // row stay in, the walls and the floor round the desks may not.
@@ -459,6 +458,18 @@ export function deskCameraPose(anchor: DeskAnchor, limits: CameraLimits = CAMERA
     },
     limits,
   )
+}
+
+// A three-quarter view over the chair shoulder. The monitor faces the sitter,
+// so its unobstructed side is opposite the direction the agent faces.
+export function workstationCameraPose(anchor: DeskAnchor, limits: CameraLimits = CAMERA_LIMITS): CameraPose {
+  const scale = anchor.scale ?? 1
+  const forward = anchor.facing === "up" ? -1 : 1
+  const target: Vec3 = [anchor.x, DESK_GEOM.topY * scale, anchor.z + DESK_GEOM.offsetZ * scale * forward]
+  return clampCameraPose({
+    target,
+    position: [target[0] + 2.92 * scale * forward, target[1] + 1.85 * scale, target[2] - 2.52 * scale * forward],
+  }, limits)
 }
 
 export interface AreaFrame {

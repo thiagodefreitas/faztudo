@@ -28,6 +28,7 @@ function plural(count: number, one: string, many: string): string {
 export function RoomOverlay({
   placement,
   defaultOpen = false,
+  openRequest = 0,
   cameraControls,
   members,
   desks,
@@ -48,6 +49,7 @@ export function RoomOverlay({
   // block above the 2D fallback.
   placement: "bar" | "block"
   defaultOpen?: boolean
+  openRequest?: number | undefined
   cameraControls?: ReactNode
   members: readonly Member[]
   desks: readonly DeskInfo[]
@@ -65,6 +67,11 @@ export function RoomOverlay({
   onResetView: () => void
 }) {
   const [open, setOpen] = useState(defaultOpen)
+  const [seenRequest, setSeenRequest] = useState(openRequest)
+  if (seenRequest !== openRequest) {
+    setSeenRequest(openRequest)
+    setOpen(true)
+  }
   const panelId = useId()
   const deskOf = (id: string) => desks.find((desk) => desk.member.id === id)
   const alarms = moments.filter((moment) => moment.kind === "alarm")
@@ -135,8 +142,7 @@ export function RoomOverlay({
       <div
         className={cx(
           "pointer-events-auto flex min-h-0 max-w-full flex-col rounded-lg border border-line bg-surface shadow-xs",
-          // On a phone the panel spans the bar, not the Room button near the right edge.
-          placement === "bar" ? "sm:relative" : "overflow-hidden",
+          placement === "block" && "overflow-hidden",
         )}
       >
         <button
@@ -161,7 +167,7 @@ export function RoomOverlay({
           className={cx(
             "flex min-h-0 flex-col gap-2 overflow-y-auto px-2 py-1.5",
             placement === "bar"
-              ? "absolute top-full mt-1 max-h-[50dvh] rounded-lg border border-line bg-surface shadow-md max-sm:inset-x-2 sm:left-0 sm:w-[24rem]"
+              ? "absolute inset-x-2 top-full mt-1 max-h-[50dvh] max-w-96 rounded-lg border border-line bg-surface shadow-md"
               : "border-t border-line",
           )}
         >

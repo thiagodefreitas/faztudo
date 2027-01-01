@@ -207,6 +207,9 @@ export function CharacterRig({
       </group>
       <group ref={torso} position={[0, RIG.torsoY, 0]} rotation={[rest.lean, 0, 0]}>
         <mesh geometry={GEO.torso} material={body} position={[0, RIG.torsoCenterY, 0]} />
+        {!identity.isDirector && (
+          <mesh geometry={GEO.furnitureBox} material={stdMat("#263540", 0.45)} position={[0, 0.193, RIG.torsoD / 2 - 0.006]} scale={[0.162, 0.087, 0.032]} />
+        )}
         {identity.pinMotif && (
           <mesh
             geometry={GEO.pin}
@@ -247,9 +250,9 @@ export function CharacterHead({
 }) {
   const { headSilhouette, mainColor, fgColor } = identity
   const { shell, edge, eyes } = useMemo(() => ({
-    shell: stdMat(`#${new Color(mainColor).lerp(new Color("#e5f0ec"), 0.34).getHexString()}`, 0.36),
-    edge: stdMat(`#${new Color(mainColor).lerp(new Color("#242d3e"), 0.56).getHexString()}`, 0.37),
-    eyes: basicMat(`#${new Color("#e6f9e3").lerp(new Color(mainColor), 0.12).getHexString()}`),
+    shell: stdMat(`#${new Color(mainColor).lerp(new Color("#c4d2cc"), 0.25).getHexString()}`, 0.29),
+    edge: stdMat(`#${new Color(mainColor).lerp(new Color("#a5bdc0"), 0.58).getHexString()}`, 0.28),
+    eyes: basicMat(`#${new Color("#c8fff4").lerp(new Color(mainColor), 0.16).getHexString()}`),
   }), [mainColor])
   if (headSilhouette === "human") {
     const ink = basicMat(fgColor)

@@ -1,47 +1,71 @@
 import { useEffect, useState } from "react"
-import { SRGBColorSpace, type Texture, TextureLoader } from "three"
+import { Float32BufferAttribute, Shape, ShapeGeometry, SRGBColorSpace, type Texture, TextureLoader } from "three"
 import studioSkyline from "../studio-skyline.webp"
 import type { DayPhase } from "../life"
+import { STUDIO_WALL_THICKNESS } from "./coords"
 import { GEO, stdMat } from "./materials"
+
+function archGeometry() {
+  const arch = new Shape()
+  arch.moveTo(-0.5, -0.5)
+  arch.lineTo(0.5, -0.5)
+  arch.lineTo(0.5, 0.12)
+  arch.bezierCurveTo(0.5, 0.63, -0.5, 0.63, -0.5, 0.12)
+  arch.closePath()
+  const geometry = new ShapeGeometry(arch, 20)
+  const position = geometry.getAttribute("position")
+  const uv = new Float32Array(position.count * 2)
+  for (let i = 0; i < position.count; i++) {
+    uv[i * 2] = position.getX(i) + 0.5
+    uv[i * 2 + 1] = position.getY(i) + 0.5
+  }
+  geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2))
+  return geometry
+}
+
+const ARCH = archGeometry()
+const TRANSOMS = [-0.28, 0, 0.28]
 
 export function StudioWindows({ width, depth, phase }: { width: number; depth: number; phase: DayPhase }) {
   const [skyline, setSkyline] = useState<Texture | null>(null)
   useEffect(() => {
     let active = true
-    // Both panes share the texture. A failed decorative asset leaves the room
-    // usable with plain glass.
     const texture = new TextureLoader().load(studioSkyline, (loaded) => {
       if (active) setSkyline(loaded)
     })
     texture.colorSpace = SRGBColorSpace
+    texture.anisotropy = 4
     return () => {
       active = false
       texture.dispose()
     }
   }, [])
-  const paneWidth = Math.min(4.5, width * 0.23)
-  const paneHeight = Math.min(1.02, paneWidth / 2.45)
-  const frame = stdMat("#2f4149", 0.56)
-  const sill = stdMat("#b27f55", 0.64)
-  const skylineTint = phase === "night" ? "#aacbe9" : phase === "day" ? "#fff5e3" : "#ffe0bc"
-  return [-0.29, 0.29].map((side) => (
-    <group key={side} position={[width * side, 0.97, -depth / 2 + 0.23]}>
-      <mesh geometry={GEO.furnitureBox} material={sill} scale={[paneWidth + 0.16, paneHeight + 0.15, 0.076]} />
-      <mesh geometry={GEO.furnitureBox} material={frame} position={[0, 0, 0.022]} scale={[paneWidth + 0.056, paneHeight + 0.06, 0.05]} />
-      <mesh position={[0, 0, 0.051]}>
-        <planeGeometry args={[paneWidth, paneHeight]} />
+
+  const paneWidth = Math.min(5.4, width * 0.245)
+  const paneHeight = Math.min(1.38, paneWidth / 1.8)
+  const y = 1.4
+  const rear = -depth / 2 + STUDIO_WALL_THICKNESS + 0.025
+  const sash = stdMat("#354b50", 0.4)
+  const surround = stdMat("#bc8654", 0.57)
+  const glassTint = phase === "night" ? "#a4c8ee" : phase === "day" ? "#fff3de" : "#ffd5aa"
+  return [-0.296, 0.296].map((side) => (
+    <group key={side} position={[width * side, y, rear]} dispose={null}>
+      <mesh geometry={ARCH} material={surround} scale={[paneWidth + 0.22, paneHeight + 0.2, 1]} />
+      <mesh geometry={ARCH} material={sash} scale={[paneWidth + 0.08, paneHeight + 0.075, 1]} position-z={0.018} />
+      <mesh geometry={ARCH} scale={[paneWidth, paneHeight, 1]} position-z={0.038}>
         <meshBasicMaterial
           key={skyline ? "skyline" : "plain"}
           map={skyline}
-          color={skyline ? skylineTint : "#465f72"}
+          color={skyline ? glassTint : "#557088"}
           toneMapped={false}
         />
       </mesh>
-      {[-1, 0, 1].map((mullion) => (
-        <mesh key={mullion} geometry={GEO.unitBox} material={frame} position={[mullion * paneWidth / 4, 0, 0.067]} scale={[0.047, paneHeight, 0.023]} />
-      ))}
-      <mesh geometry={GEO.unitBox} material={frame} position={[0, paneHeight * 0.27, 0.067]} scale={[paneWidth, 0.045, 0.025]} />
-      <mesh geometry={GEO.furnitureBox} material={sill} position={[0, -paneHeight / 2 - 0.033, 0.075]} scale={[paneWidth + 0.17, 0.06, 0.18]} />
+      {TRANSOMS.map((offset) => {
+        const height = paneHeight * (offset === 0 ? 0.98 : 0.85)
+        return <mesh key={offset} geometry={GEO.unitBox} material={sash} position={[offset * paneWidth, (height - paneHeight) / 2, 0.057]} scale={[0.043, height, 0.026]} />
+      })}
+      <mesh geometry={GEO.unitBox} material={sash} position={[0, paneHeight * 0.05, 0.06]} scale={[paneWidth, 0.042, 0.031]} />
+      <mesh geometry={GEO.furnitureBox} material={surround} position={[0, -paneHeight / 2 - 0.05, 0.09]} scale={[paneWidth + 0.3, 0.095, 0.26]} />
     </group>
   ))
 }

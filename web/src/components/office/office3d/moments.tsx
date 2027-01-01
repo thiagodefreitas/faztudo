@@ -22,7 +22,7 @@ import {
   sampleArc,
   sampleConfetti,
 } from "./life"
-import { basicMat, CONTACT_SHADOW_MAT, GEO, stdMat } from "./materials"
+import { basicMat, CONTACT_SHADOW_MAT, GEO, stdMat, WALNUT_DETAIL } from "./materials"
 import { sceneNowAt } from "./motion"
 import { SceneClockContext } from "./rig"
 import type { ScenePalette } from "./scene3d"
@@ -43,8 +43,9 @@ export function LoungeSet3D({
   // sofa instead. The names and buttons are in the Room panel over the canvas.
   compactNames?: readonly string[] | undefined
 }) {
-  const frame = stdMat("#3f6570", 0.87)
-  const cushions = stdMat("#649a9c", 0.92)
+  const frame = stdMat("#294b51", 0.86)
+  const cushions = stdMat("#739b93", 0.92)
+  const trim = stdMat("#a9784e", 0.56)
   return (
     <group>
       <mesh position={[layout.x, 0.006, layout.z]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -70,18 +71,27 @@ export function LoungeSet3D({
         scale={[layout.sofa.w * 0.96, layout.sofa.h * 0.95, 0.15]}
         material={frame}
       />
-      <mesh geometry={GEO.furnitureBox} position={[layout.table.x, layout.table.y, layout.table.z]} scale={[layout.table.w, 0.09, layout.table.d]} material={stdMat(palette.deskTop, 0.68)} />
+      <mesh geometry={GEO.furnitureBox} position={[layout.table.x, layout.table.y, layout.table.z]} scale={[layout.table.w, 0.09, layout.table.d]}>
+        <meshStandardMaterial color={palette.deskTop} map={WALNUT_DETAIL} roughness={0.62} />
+      </mesh>
       <mesh geometry={GEO.furnitureBox} position={[layout.table.x, layout.table.y / 2, layout.table.z]} scale={[layout.table.w * 0.55, layout.table.y, layout.table.d * 0.55]} material={stdMat(palette.deskBody, 0.82)} />
       {[-1, 1].map((side) => (
         <group key={side}>
           <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * (layout.sofa.w / 2 + SOFA_ARM_W / 2), layout.sofa.y + 0.08, layout.sofa.z]} scale={[SOFA_ARM_W, layout.sofa.h + 0.16, layout.sofa.d]} material={frame} />
           <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * layout.sofa.w * 0.25, layout.sofa.y + layout.sofa.h / 2 + 0.035, layout.sofa.z]} scale={[layout.sofa.w * 0.47, 0.1, layout.sofa.d * 0.83]} material={cushions} />
+          <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * layout.sofa.w * 0.25, layout.sofa.y + layout.sofa.h * 0.55, layout.sofa.z - layout.facing * layout.sofa.d * 0.24]} scale={[layout.sofa.w * 0.455, layout.sofa.h * 0.77, 0.13]} material={cushions} />
+          <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + side * layout.sofa.w * 0.38, 0.057, layout.sofa.z]} scale={[0.06, 0.1, layout.sofa.d * 0.88]} material={trim} />
         </group>
       ))}
       <mesh geometry={GEO.furnitureBox} position={[layout.sofa.x + layout.sofa.w * 0.34, layout.sofa.y + layout.sofa.h * 0.8, layout.sofa.z - layout.facing * 0.15]} rotation={[0.18 * layout.facing, 0.2, -0.22]} scale={[0.24, 0.24, 0.10]} material={stdMat("#d9a86f", 0.9)} />
       <mesh position={[layout.table.x, layout.table.y + layout.table.h / 2 + 0.03, layout.table.z]} material={stdMat(palette.accent, 0.6)}>
         <cylinderGeometry args={[0.05, 0.04, 0.07, 10]} />
       </mesh>
+      <group position={[layout.table.x - layout.table.w * 0.29, layout.table.y + 0.05, layout.table.z]} rotation={[0, 0.34, 0]}>
+        <mesh geometry={GEO.furnitureBox} position-y={0.018} scale={[0.19, 0.035, 0.15]} material={stdMat("#885f52", 0.72)} />
+        <mesh geometry={GEO.unitBox} position-y={0.034} scale={[0.17, 0.01, 0.13]} material={stdMat("#ccb59a", 0.78)} />
+        <mesh geometry={GEO.furnitureBox} position-y={0.049} scale={[0.2, 0.014, 0.145]} material={stdMat("#af8459", 0.72)} />
+      </group>
       <group position={[layout.plant.x, 0, layout.plant.z]}>
         <mesh position={[0, 0.12, 0]} material={stdMat("#b97759", 0.74)}>
           <cylinderGeometry args={[0.14, 0.11, 0.24, 12]} />

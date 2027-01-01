@@ -2,6 +2,8 @@ import { DESK_H, DESK_W, type Rect, type Seat } from "../layout"
 
 // Convert 2D SVG layout units (1200 wide) into compact 3D world meters.
 export const SCALE_3D = 0.02
+export const STUDIO_REAR_WALL_HEIGHT = 2.32
+export const STUDIO_WALL_THICKNESS = 0.22
 
 export function toWorld(rect: Rect, roomWidth: number, roomHeight: number): { x: number; z: number; w: number; d: number } {
   const w = rect.w * SCALE_3D
@@ -39,8 +41,8 @@ export const DESK_GEOM = {
   // Desk center ahead of the seat center, toward the way the sitter faces.
   offsetZ: 0.16,
   // The monitor stands on the far half of the desk, low, so the head shows above it.
-  monitorW: 0.56,
-  monitorH: 0.24,
+  monitorW: 0.65,
+  monitorH: 0.258,
   monitorBottom: 0.03,
   monitorT: 0.06,
   // The chair, ahead of the seat center (negative: behind the desk). Seat center height

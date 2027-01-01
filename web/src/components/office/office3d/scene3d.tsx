@@ -1,5 +1,5 @@
 import { SceneLabel } from "./scene-label"
-import type { Mesh } from "three"
+import { type Mesh, Vector3 } from "three"
 import { Canvas, useFrame, useThree } from "@react-three/fiber"
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { cx } from "../../../lib/cx"
@@ -20,7 +20,7 @@ import {
   type WaitStage,
 } from "../life"
 import { DeskDetailPanel, deskMatchesLegend, Legend, type LegendKey, toggleLegendKey } from "../scene"
-import type { DeskInfo } from "../state"
+import { type DeskInfo, STUDIO_WIDE, useOfficeMedia } from "../state"
 import { OfficeStudio } from "../studio"
 import { ZoomControls } from "../zoom-controls"
 import {
@@ -42,7 +42,7 @@ import {
   type WaitBubbleState,
 } from "./character-mesh"
 import { CodeScreenDriver } from "./code-screen"
-import { DESK_GEOM, SCALE_3D, toWorld } from "./coords"
+import { DESK_GEOM, SCALE_3D, STUDIO_WALL_THICKNESS, toWorld } from "./coords"
 import { cycleDeskIndex, isTypingTarget, mapOfficeKey } from "./input"
 import {
   activeMentionIds,
@@ -97,7 +97,7 @@ import {
   type TimeOfDayLighting,
 } from "./poses"
 import { CameraRig, type LabelAnchor, LabelPlacement, NameLabelDriver } from "./view-rig"
-import { STUDIO_WALL_THICKNESS, StudioArchitecture, StudioKeyLight, StudioRug } from "./studio-stage"
+import { StudioArchitecture, StudioKeyLight, StudioRug } from "./studio-stage"
 import {
   areaCameraPose,
   defaultCameraPose,
@@ -109,6 +109,7 @@ import {
   openingCameraPose,
   type CameraPose,
   type OrbitDelta,
+  workstationCameraPose,
   ZOOM_STEP,
 } from "./camera"
 
@@ -251,6 +252,8 @@ interface OfficeProbe {
   reset: () => void
   info: () => { calls: number; triangles: number; programs: number }
   meshes: () => number
+  camera: () => number[]
+  project: (name: string) => { x: number; y: number } | null
 }
 
 // Dev-only measuring hook for Playwright: window.__office3d counts rendered frames and
@@ -258,6 +261,7 @@ interface OfficeProbe {
 function DevProbe() {
   const gl = useThree((state) => state.gl)
   const scene = useThree((state) => state.scene)
+  const camera = useThree((state) => state.camera)
   const stats = useRef({ frames: 0, last: 0, times: [] as number[] })
   useEffect(() => {
     const host = window as unknown as { __office3d?: OfficeProbe }
@@ -279,11 +283,19 @@ function DevProbe() {
         })
         return count
       },
+      camera: () => camera.position.toArray(),
+      project: (name) => {
+        const object = scene.getObjectByName(name)
+        if (!object) return null
+        const point = object.getWorldPosition(new Vector3()).project(camera)
+        const box = gl.domElement.getBoundingClientRect()
+        return { x: box.x + (point.x + 1) * box.width / 2, y: box.y + (1 - point.y) * box.height / 2 }
+      },
     }
     return () => {
       delete host.__office3d
     }
-  }, [gl, scene])
+  }, [gl, scene, camera])
   useFrame(() => {
     const s = stats.current
     const t = performance.now()
@@ -347,6 +359,7 @@ function RoomWorld({
   mergesByMember,
   selectedId,
   focusedId,
+  showFloorLabels,
   mentionIds,
   reducedMotion,
   overviewPose,
@@ -358,6 +371,7 @@ function RoomWorld({
   onSelect,
   onOpenApproval,
   onFocusArea,
+  onInspectTaskBoard,
   lounge,
   loungeSlots,
   deskRects,
@@ -389,6 +403,7 @@ function RoomWorld({
   mergesByMember: ReadonlyMap<string, MergeAnimation>
   selectedId: string | null
   focusedId: string | null
+  showFloorLabels: boolean
   mentionIds: ReadonlySet<string>
   reducedMotion: boolean
   overviewPose: CameraPose
@@ -400,6 +415,7 @@ function RoomWorld({
   onSelect: (desk: DeskInfo) => void
   onOpenApproval?: ((desk: DeskInfo) => void) | undefined
   onFocusArea: (area: RoomArea) => void
+  onInspectTaskBoard?: (() => void) | undefined
   lounge: ReturnType<typeof placeLounge>
   loungeSlots: ReadonlyMap<string, LoungeSlot>
   deskRects: readonly WorldRect[]
@@ -575,16 +591,18 @@ function RoomWorld({
           liftPx: halfH,
         }
       })
-    for (const zone of zones) {
-      const anchor = zoneLabelAnchor(toWorld(zone, width, height))
-      anchors.push({ id: `zone-${zone.id}`, x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
-    }
-    if (rug) {
-      const anchor = directorLabelAnchor(toWorld(rug, width, height))
-      anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
+    if (showFloorLabels) {
+      for (const zone of zones) {
+        const anchor = zoneLabelAnchor(toWorld(zone, width, height))
+        anchors.push({ id: `zone-${zone.id}`, x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
+      }
+      if (rug) {
+        const anchor = directorLabelAnchor(toWorld(rug, width, height))
+        anchors.push({ id: "zone-director", x: anchor.x, y: anchor.y, z: anchor.z, yield: true })
+      }
     }
     return anchors
-  }, [seats, visibleIds, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId])
+  }, [seats, visibleIds, zones, rug, width, height, whereaboutsByMember, selectedId, focusedId, hoveredId, showFloorLabels])
   const visibleSeats = useMemo(() => seats.filter((seat) => visibleIds.has(seat.desk.member.id)), [seats, visibleIds])
   const shadowLayoutKey = visibleSeats.map((seat) => `${seat.desk.member.id}:${seat.x},${seat.y},${seat.scale}`).join("|")
 
@@ -613,14 +631,14 @@ function RoomWorld({
         decay={2}
       />
       <StudioKeyLight lighting={lighting} span={Math.max(floorW, floorD)} layoutKey={shadowLayoutKey} />
-      <directionalLight color="#ffe0bd" position={[-6, 8, 6]} intensity={lighting.deskLamps ? 0.77 : 0.42} />
-      <directionalLight color="#b4d7f0" position={[4, 5, -6]} intensity={lighting.deskLamps ? 0.25 : 0.29} />
+      <directionalLight color="#ffe8d1" position={[-6, 8, 6]} intensity={lighting.deskLamps ? 0.92 : 0.55} />
+      <directionalLight color="#a4d5f7" position={[4, 5, -6]} intensity={lighting.deskLamps ? 0.52 : 0.46} />
       <StudioArchitecture
         width={floorW}
         depth={floorD}
         palette={palette}
         lighting={lighting}
-        rearDisplay={<TaskBoard3D notes={taskNotes} floorD={floorD} wallT={wallT} palette={palette} />}
+        rearDisplay={<TaskBoard3D notes={taskNotes} floorW={floorW} floorD={floorD} wallT={wallT} palette={palette} onInspect={onInspectTaskBoard} />}
         leftDisplay={<LaneMeterStrip3D bars={laneBars} floorW={floorW} wallT={wallT} palette={palette} />}
       />
 
@@ -632,15 +650,17 @@ function RoomWorld({
         return (
           <group key={zone.id}>
             <StudioRug bounds={zWorld} tint={tint} />
-            <FloorName
-              id={`zone-${zone.id}`}
-              position={[zoneLabel.x, zoneLabel.y, zoneLabel.z]}
-              placementsRef={placementsRef}
-              testId={`zone3d-label-${zone.id}`}
-              label={zone.label}
-              className="cursor-pointer select-none whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted shadow-xs hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-              onClick={() => onFocusArea({ id: zone.id, label: zone.label, x: zone.x, y: zone.y, w: zone.w, h: zone.h })}
-            />
+            {showFloorLabels && (
+              <FloorName
+                id={`zone-${zone.id}`}
+                position={[zoneLabel.x, zoneLabel.y, zoneLabel.z]}
+                placementsRef={placementsRef}
+                testId={`zone3d-label-${zone.id}`}
+                label={zone.label}
+                className="cursor-pointer select-none whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-muted shadow-xs hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={() => onFocusArea({ id: zone.id, label: zone.label, x: zone.x, y: zone.y, w: zone.w, h: zone.h })}
+              />
+            )}
           </group>
         )
       })}
@@ -652,15 +672,17 @@ function RoomWorld({
         return (
           <group>
             <StudioRug bounds={rWorld} tint={zoneTints[0] ?? palette.directorTop} height={0.008} />
-            <FloorName
-              id="zone-director"
-              position={[rugLabel.x, rugLabel.y, rugLabel.z]}
-              placementsRef={placementsRef}
-              testId="zone3d-label-director"
-              label="Director"
-              className="cursor-pointer select-none whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-accent shadow-xs hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-              onClick={() => onFocusArea({ id: "director", label: "Director", ...rug })}
-            />
+            {showFloorLabels && (
+              <FloorName
+                id="zone-director"
+                position={[rugLabel.x, rugLabel.y, rugLabel.z]}
+                placementsRef={placementsRef}
+                testId="zone3d-label-director"
+                label="Director"
+                className="cursor-pointer select-none whitespace-nowrap rounded-md bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-accent shadow-xs hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                onClick={() => onFocusArea({ id: "director", label: "Director", ...rug })}
+              />
+            )}
           </group>
         )
       })()}
@@ -911,6 +933,9 @@ export function Office3DScene({
   const [focusedId, setFocusedId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraTargetId, setCameraTargetId] = useState<string | null>(initialSelectedId ?? null)
   const [cameraArea, setCameraArea] = useState<RoomArea | null>(null)
+  const [roomPanelRequest, setRoomPanelRequest] = useState(0)
+  const [deskView, setDeskView] = useState<"agent" | "workstation">("agent")
+  const wideStudio = useOfficeMedia(STUDIO_WIDE)
   // With no desk or area in focus the camera rests on the close home view, or on the
   // whole room after Fit all.
   const [restView, setRestView] = useState<"home" | "fit" | "plan">("home")
@@ -1007,6 +1032,7 @@ export function Office3DScene({
   }, [activeQueue])
 
   const selectedDesk = desks.find((desk) => desk.member.id === selectedId) ?? null
+  const cameraDesk = desks.find((desk) => desk.member.id === cameraTargetId)
   const webglAvailable = useMemo(() => webglProp ?? isWebGLAvailable(), [webglProp])
   const room = useMemo(() => layoutRoom(desks, { departments }), [desks, departments])
   const deskRects = useMemo<WorldRect[]>(
@@ -1134,12 +1160,13 @@ export function Office3DScene({
     }
     if (!cameraTargetId) return restPose
     const loungeSlot = loungeSlots.get(cameraTargetId)
-    if (loungeSlot) return deskCameraPose({ x: loungeSlot.x, z: loungeSlot.z, yaw: loungeSlot.yaw })
+    if (loungeSlot && deskView === "agent") return deskCameraPose({ x: loungeSlot.x, z: loungeSlot.z, yaw: loungeSlot.yaw })
     const seat = room.seats.find((item) => item.desk.member.id === cameraTargetId)
     if (!seat) return restPose
     const coords = seatWorldCoords(seat, room.width, room.height)
-    return deskCameraPose({ x: coords.x, z: coords.z, facing: seat.facing, scale: coords.scale })
-  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, restPose, room, loungeSlots])
+    const anchor = { x: coords.x, z: coords.z, facing: seat.facing, scale: coords.scale }
+    return deskView === "workstation" ? workstationCameraPose(anchor) : deskCameraPose(anchor)
+  }, [cameraTargetId, cameraArea, canvasAspect, overviewPose, restPose, room, loungeSlots, deskView])
   const chat = useMemo(
     () => (gathering && !reducedMotion ? chatTurn(loungeIds, now) : null),
     [gathering, reducedMotion, loungeIds, now],
@@ -1218,8 +1245,8 @@ export function Office3DScene({
   }, [])
 
   const visibleSeats = useMemo(
-    () => room.seats.filter((seat) => seat.desk === selectedDesk || deskMatchesLegend(seat.desk, legendActive)),
-    [room.seats, legendActive, selectedDesk],
+    () => room.seats.filter((seat) => seat.desk === selectedDesk || seat.desk === cameraDesk || deskMatchesLegend(seat.desk, legendActive)),
+    [room.seats, legendActive, selectedDesk, cameraDesk],
   )
   const visibleIds = useMemo(() => new Set(visibleSeats.map((seat) => seat.desk.member.id)), [visibleSeats])
   const hasWorkingScreens = visibleSeats.some(({ desk }) => desk.state === "working")
@@ -1252,7 +1279,8 @@ export function Office3DScene({
   useLayoutEffect(() => {
     sceneClockRef.current = { now, at: performance.now() }
   }, [now])
-  const focusDesk = (memberId: string) => {
+  const focusDesk = (memberId: string, view: typeof deskView = "agent") => {
+    setDeskView(view)
     setFocusedId(memberId)
     setCameraTargetId(memberId)
     setCameraArea(null)
@@ -1288,6 +1316,11 @@ export function Office3DScene({
     if (studio) return
     const target = back && back.isConnected ? back : surfaceRef.current
     target?.focus({ preventScroll: true })
+  }
+
+  function inspectWorkstation(desk: DeskInfo) {
+    focusDesk(desk.member.id, "workstation")
+    if (!wideStudio && selectedDesk) closePanel()
   }
 
   function adjustCamera(delta: Partial<OrbitDelta>) {
@@ -1384,12 +1417,30 @@ export function Office3DScene({
     <RoomOverlay
       placement={placement}
       defaultOpen={placement === "block"}
+      openRequest={roomPanelRequest}
       cameraControls={studio && placement === "bar" ? (
-        <div role="group" aria-label="Camera views" className="office-3d-camera">
-          <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "home"} onClick={() => showOverview("home")}>Studio</button>
-          <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "plan"} onClick={() => showOverview("plan")}>Floor plan</button>
-          <button type="button" className="office-explore-control" aria-pressed={cameraArea?.id === loungeArea.id} onClick={() => focusArea(loungeArea)}>Lounge</button>
-        </div>
+        <>
+          <div role="group" aria-label="Camera views" className="office-3d-camera">
+            <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "home"} onClick={() => showOverview("home")}>Studio</button>
+            <button type="button" className="office-explore-control" aria-pressed={!cameraArea && !cameraTargetId && restView === "plan"} onClick={() => showOverview("plan")}>Floor plan</button>
+            <button type="button" className="office-explore-control" aria-pressed={cameraArea?.id === loungeArea.id} onClick={() => focusArea(loungeArea)}>Lounge</button>
+          </div>
+          {cameraDesk && (
+            <div role="group" aria-label={`Camera at ${cameraDesk.member.display_name}'s desk`} className="office-3d-desk-camera">
+              <span className="office-3d-camera-name">{cameraDesk.member.display_name}</span>
+              <button type="button" className="office-explore-control" aria-pressed={deskView === "agent"} onClick={() => focusDesk(cameraDesk.member.id)}>Agent view</button>
+              <button type="button" className="office-explore-control" aria-pressed={deskView === "workstation"} onClick={() => inspectWorkstation(cameraDesk)}>Workstation</button>
+              <button
+                type="button"
+                className="office-explore-control"
+                aria-expanded={selectedDesk?.member.id === cameraDesk.member.id}
+                onClick={() => selectedDesk?.member.id === cameraDesk.member.id ? closePanel() : setSelectedId(cameraDesk.member.id)}
+              >
+                Details
+              </button>
+            </div>
+          )}
+        </>
       ) : undefined}
       members={members}
       desks={desks}
@@ -1544,6 +1595,7 @@ export function Office3DScene({
                     mergesByMember={mergesByMember}
                     selectedId={selectedDesk?.member.id ?? null}
                     focusedId={focusedId}
+                    showFloorLabels={deskView !== "workstation" || !cameraDesk}
                     mentionIds={mentionIds}
                     reducedMotion={reducedMotion}
                     overviewPose={homePose}
@@ -1555,6 +1607,10 @@ export function Office3DScene({
                     onSelect={handleSelect}
                     onOpenApproval={handleApproval}
                     onFocusArea={focusArea}
+                    onInspectTaskBoard={studio ? () => {
+                      setRoomPanelRequest((request) => request + 1)
+                      surfaceRef.current?.querySelector<HTMLButtonElement>('[data-testid="office3d-overlay-toggle"]')?.focus()
+                    } : undefined}
                     lounge={lounge}
                     loungeSlots={loungeSlots}
                     deskRects={deskRects}
@@ -1615,7 +1671,16 @@ export function Office3DScene({
           onOpenApproval={replaying ? undefined : onOpenApproval}
           onResolveApproval={replaying ? undefined : onResolveApproval}
           onMessage={replaying ? undefined : onMessage}
-          extra={renderDeskExtra?.(selectedDesk)}
+          extra={(
+            <>
+              {studio && webglAvailable && !wideStudio && (
+                <button type="button" className="office-explore-control justify-center self-start" onClick={() => inspectWorkstation(selectedDesk)}>
+                  View workstation
+                </button>
+              )}
+              {renderDeskExtra?.(selectedDesk)}
+            </>
+          )}
         />
       )}
     </div>

@@ -1,7 +1,7 @@
 import { SceneLabel } from "./scene-label"
 import { Edges } from "@react-three/drei"
-import { useFrame, useThree } from "@react-three/fiber"
-import { type RefObject, useContext, useLayoutEffect, useMemo, useRef } from "react"
+import { type ThreeEvent, useFrame, useThree } from "@react-three/fiber"
+import { type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { Color, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial, type MeshStandardMaterial, Object3D } from "three"
 import { cx } from "../../../lib/cx"
 import type { Seat } from "../layout"
@@ -36,6 +36,7 @@ import {
 } from "./poses"
 import { CharacterRig, SceneClockContext, seedFromId } from "./rig"
 import type { ScenePalette } from "./scene3d"
+import { studioCanvasTexture } from "./studio-textures"
 import { LabelPlacement } from "./view-rig"
 
 export { seatWorldCoords } from "./coords"
@@ -88,6 +89,7 @@ export function InstancedDeskFurniture({
   const lampRef = useRef<InstancedMesh>(null)
   const lampPoolRef = useRef<InstancedMesh>(null)
   const keyboardRef = useRef<InstancedMesh>(null)
+  const accessoryRef = useRef<InstancedMesh>(null)
 
   const dummy = useMemo(() => new Object3D(), [])
   const colors = useMemo(
@@ -111,10 +113,11 @@ export function InstancedDeskFurniture({
       scale: [number, number, number],
       color?: Color,
       rotationX = 0,
+      rotationY = 0,
     ) => {
       if (!mesh) return
       dummy.position.set(position[0], position[1], position[2])
-      dummy.rotation.set(rotationX, 0, 0)
+      dummy.rotation.set(rotationX, rotationY, 0)
       dummy.scale.set(scale[0], scale[1], scale[2])
       dummy.updateMatrix()
       mesh.setMatrixAt(i, dummy.matrix)
@@ -148,6 +151,7 @@ export function InstancedDeskFurniture({
         [g.monitorW * scale, g.monitorH * scale, g.monitorT * scale],
       )
       put(keyboardRef.current, i, [x, topY + 0.014 * scale, deskZ - 0.24 * scale * zSign], [0.43 * scale, 0.028 * scale, 0.12 * scale])
+      put(accessoryRef.current, i, [x, topY + 0.002, deskZ], [scale, scale, scale], undefined, 0, zSign < 0 ? Math.PI : 0)
       const seatTop = (g.seatY - g.seatH / 2) * scale
       put(chairStemRef.current, i, [x, seatTop / 2, chairZ], [0.18 * scale, seatTop, 0.18 * scale], colors.line)
       put(chairSeatRef.current, i, [x, g.seatY * scale, chairZ], [g.seatW * scale, g.seatH * scale, g.seatD * scale], colors.chair)
@@ -180,7 +184,7 @@ export function InstancedDeskFurniture({
       put(lampPoolRef.current, i, [lampX - 0.07 * scale, topY + 0.004, lampZ], [0.73 * scale, 0.49 * scale, 1], undefined, -Math.PI / 2)
     })
 
-    for (const ref of [deskBaseRef, legRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lipRef, shadowRef, lampRef, lampPoolRef, keyboardRef]) {
+    for (const ref of [deskBaseRef, legRef, deskTopRef, standRef, bezelRef, chairStemRef, chairSeatRef, chairBackRef, lipRef, shadowRef, lampRef, lampPoolRef, keyboardRef, accessoryRef]) {
       if (ref.current) {
         ref.current.instanceMatrix.needsUpdate = true
         if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true
@@ -211,6 +215,9 @@ export function InstancedDeskFurniture({
       </instancedMesh>
       <instancedMesh ref={keyboardRef} args={[GEO.keyboard, undefined, count]}>
         <meshStandardMaterial vertexColors roughness={0.56} />
+      </instancedMesh>
+      <instancedMesh ref={accessoryRef} args={[GEO.deskAccessories, undefined, count]}>
+        <meshStandardMaterial vertexColors roughness={0.69} />
       </instancedMesh>
       <instancedMesh ref={chairStemRef} args={[undefined, undefined, count]}>
         <cylinderGeometry args={[0.45, 0.7, 1, 8]} />
@@ -511,7 +518,11 @@ export function CharacterSeatGroup({
   const wait = useMemo(() => waitVisual(waitStage, reducedMotion), [waitStage, reducedMotion])
   const seed = useMemo(() => seedFromId(member.id), [member.id])
   const label = member.display_name.trim() || member.handle
-  const codeTexture = useContext(CodeScreenContext)
+  const { code: codeTexture, status: statusTextures } = useContext(CodeScreenContext)
+  const monitorMode = pose.monitorMode
+  const statusTexture = monitorMode === "approval" || monitorMode === "error" || monitorMode === "clock" || monitorMode === "dim"
+    ? statusTextures[monitorMode]
+    : undefined
   const clock = useContext(SceneClockContext)
   const away = seating !== "desk"
 
@@ -616,29 +627,19 @@ export function CharacterSeatGroup({
       {/* Monitor screen face, turned toward the sitter. Working screens share one scrolling code texture. */}
       <mesh position={[0, monitorY, screenZ]} rotation={[0, monitorScreenYaw(facing), 0]}>
         <planeGeometry args={[(DESK_GEOM.monitorW - 0.06) * scale, (DESK_GEOM.monitorH - 0.05) * scale]} />
-        <meshStandardMaterial
-          ref={screenMatRef}
-          color={pose.monitorMode === "glow" && codeTexture ? "#d7e4ea" : monitorColor}
-          map={pose.monitorMode === "glow" ? (codeTexture ?? undefined) : undefined}
-          emissive={monitorEmissive}
-          emissiveIntensity={pose.monitorMode === "glow" && codeTexture ? 0.28 : monitorIntensity}
-          roughness={0.4}
-        />
+        {statusTexture ? (
+          <meshBasicMaterial map={statusTexture} toneMapped={false} />
+        ) : (
+          <meshStandardMaterial
+            ref={screenMatRef}
+            color={pose.monitorMode === "glow" && codeTexture ? "#d7e4ea" : monitorColor}
+            map={pose.monitorMode === "glow" ? (codeTexture ?? undefined) : undefined}
+            emissive={monitorEmissive}
+            emissiveIntensity={pose.monitorMode === "glow" && codeTexture ? 0.28 : monitorIntensity}
+            roughness={0.4}
+          />
+        )}
       </mesh>
-
-      {/* Queued state: clock on the monitor */}
-      {pose.monitorMode === "clock" && (
-        <group position={[0, monitorY, screenZ - 0.006 * scale * zSign]}>
-          <mesh>
-            <torusGeometry args={[0.075 * scale, 0.011 * scale, 8, 20]} />
-            <meshBasicMaterial color={palette.ink} />
-          </mesh>
-          <mesh position={[0.02 * scale, 0, 0]} rotation={[0, 0, -Math.PI / 3]}>
-            <boxGeometry args={[0.013 * scale, 0.042 * scale, 0.01]} />
-            <meshBasicMaterial color={palette.accent} />
-          </mesh>
-        </group>
-      )}
 
       {/* Busy for a persona: monitor showing the persona's badge */}
       {pose.monitorMode === "persona_badge" && pose.personaBadgeMotif && (
@@ -884,45 +885,97 @@ export function CharacterSeatGroup({
   )
 }
 
+function paintTaskBoard(board: NonNullable<ReturnType<typeof studioCanvasTexture>>, shown: readonly TaskBoardNote[]) {
+  const { ctx, texture } = board
+  ctx.fillStyle = "#31443e"
+  ctx.fillRect(0, 0, 768, 160)
+  if (shown.length === 0) {
+    ctx.fillStyle = "#c5d0bf"
+    ctx.font = "bold 22px sans-serif"
+    ctx.fillText("No active tasks", 32, 90)
+  } else {
+    const width = Math.min(224, 732 / shown.length)
+    const left = (768 - width * shown.length) / 2
+    shown.forEach((note, index) => {
+      const x = left + index * width
+      ctx.fillStyle = "#ecdec3"
+      ctx.fillRect(x + 8, 24, width - 16, 113)
+      ctx.fillStyle = note.accent
+      ctx.fillRect(x + 8, 24, width - 16, 9)
+      ctx.fillStyle = "#192b29"
+      ctx.font = "bold 20px sans-serif"
+      ctx.fillText(`@${note.handle}`, x + 17, 61, width - 34)
+      ctx.fillStyle = "#4b5143"
+      ctx.font = "17px sans-serif"
+      ctx.fillText(note.title, x + 17, 101, width - 34)
+    })
+  }
+  texture.needsUpdate = true
+}
+
 export function TaskBoard3D({
   notes,
+  floorW,
   floorD,
   wallT,
   palette,
+  onInspect,
 }: {
   notes: TaskBoardNote[]
+  floorW: number
   floorD: number
   wallT: number
   palette: ScenePalette
+  onInspect?: (() => void) | undefined
 }) {
-  const boardW = Math.max(2.6, Math.min(6.4, notes.length * 1.15 + 0.8))
-  const boardH = 0.78
-  const z = -floorD / 2 + wallT + 0.03
+  const boardW = Math.min(floorW * 0.29, Math.max(2.55, Math.min(6.1, notes.length * 1.06 + 0.75)))
+  const boardH = 0.74
+  const z = -floorD / 2 + wallT + 0.034
+  const board = useMemo(() => studioCanvasTexture(768, 160), [])
+  const lastNotes = useRef("")
+  const canvas = useThree((state) => state.gl.domElement)
+  const invalidate = useThree((state) => state.invalidate)
+  useEffect(() => () => board?.texture.dispose(), [board])
+  useLayoutEffect(() => {
+    if (!board) return
+    const shown = notes.slice(0, 6)
+    const signature = JSON.stringify(shown.map(({ handle, title, accent }) => [handle, title, accent]))
+    if (signature === lastNotes.current) return
+    lastNotes.current = signature
+    paintTaskBoard(board, shown)
+    invalidate()
+  }, [board, notes, invalidate])
+
+  const isBoardFront = (event: ThreeEvent<MouseEvent>) =>
+    event.eventObject.parent?.visible && event.ray.origin.z > z
 
   return (
-    <group position={[0, 0.64, z]}>
-      {/* Board frame on the back wall */}
+    <group
+      name="studio-task-board"
+      position={[0, 1.64, z]}
+      onClick={onInspect ? (event) => {
+        if (event.delta > 4 || !isBoardFront(event)) return
+        event.stopPropagation()
+        onInspect()
+      } : undefined}
+      onPointerOver={onInspect ? (event) => {
+        if (isBoardFront(event)) canvas.style.setProperty("cursor", "pointer")
+      } : undefined}
+      onPointerOut={onInspect ? () => { canvas.style.removeProperty("cursor") } : undefined}
+    >
       <mesh>
         <boxGeometry args={[boardW, boardH, 0.04]} />
-        <meshStandardMaterial color={palette.surface} roughness={0.75} />
-        <Edges threshold={15} color={palette.line} />
+        <meshStandardMaterial color="#a47b58" roughness={0.84} />
       </mesh>
-      {notes.slice(0, 6).map((note, index, list) => {
-        const span = (list.length - 1) * 0.92
-        const nx = -span / 2 + index * 0.92
-        return (
-          <group key={note.id} position={[nx, -0.02, 0.03]}>
-            <mesh>
-              <boxGeometry args={[0.78, 0.46, 0.02]} />
-              <meshStandardMaterial color={note.bg} roughness={0.6} />
-            </mesh>
-            <mesh position={[0, 0.18, 0.012]}>
-              <boxGeometry args={[0.78, 0.08, 0.01]} />
-              <meshBasicMaterial color={note.accent} />
-            </mesh>
-          </group>
-        )
-      })}
+      {board && (
+        <mesh position-z={0.025}>
+          <planeGeometry args={[boardW - 0.08, boardH - 0.08]} />
+          <meshBasicMaterial map={board.texture} toneMapped={false} />
+        </mesh>
+      )}
+      <mesh position={[0, -boardH / 2, 0.04]} geometry={GEO.furnitureBox} scale={[boardW + 0.05, 0.045, 0.12]}>
+        <meshStandardMaterial color={palette.deskTop} roughness={0.67} />
+      </mesh>
     </group>
   )
 }
