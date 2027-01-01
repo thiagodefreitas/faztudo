@@ -398,6 +398,12 @@ export function ChannelPage() {
           onMarkRead={markRead}
           onSuggestion={(text) => setSuggestion((current) => ({ id: (current?.id ?? 0) + 1, text, channelId }))}
         />
+        {import.meta.env.VITE_USE_MOCK === "1" && (
+          <p role="note" className="shrink-0 border-t border-line bg-sidebar px-3 py-1.5 text-[12px] text-muted">
+            <strong className="font-semibold text-ink">Demo workspace.</strong>{" "}
+            Runs are simulated. Use your local Faztudo app to run commands, commit, or push.
+          </p>
+        )}
         <Composer
           key={`composer-${channelId}`}
           members={members.data ?? []}
