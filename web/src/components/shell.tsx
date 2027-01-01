@@ -19,12 +19,13 @@ export function Shell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const officePath = pathname.replace(/\/$/, "")
   const officeStudio = officePath === "/office" || officePath === "/office/3d"
+  const channelChat = pathname.startsWith("/c/")
   const standalone = pathname === "/login" || pathname === "/pair"
   if (standalone) {
     return <Outlet />
   }
   return (
-    <div className={cx("flex h-full min-h-0 bg-canvas text-ink", officeStudio && "office-studio")}>
+    <div className={cx("flex h-full min-h-0 bg-canvas text-ink", officeStudio && "office-studio", channelChat && "workspace-chat")}>
       <LiveStreamBridge />
       {!officeStudio && <Sidebar />}
       <CommandPalette />

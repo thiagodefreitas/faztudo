@@ -36,6 +36,14 @@ const EMPTY_MEMBERS: Member[] = []
 const EMPTY_RUNS: Run[] = []
 const EMPTY_NOTICES: NoticeItem[] = []
 const EMPTY_PENDING: PendingMessage[] = []
+const HISTORICAL_DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
+
+function displayTimestamp(value: string) {
+  const time = formatClock(value)
+  if (!time) return ""
+  const date = new Date(value)
+  return date.toDateString() === new Date().toDateString() ? time : `${HISTORICAL_DATE.format(date)} · ${time}`
+}
 
 export function comparePollInterval(groups: CompareGroup[] | undefined): number | false {
   return groups?.some((group) =>
@@ -194,17 +202,19 @@ export function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId, focusIndex >= 0])
 
-  useEffect(() => {
+  const hasTranscript = !messagesQuery.isPending && rows.length > 0
+  useLayoutEffect(() => {
     const parent = parentRef.current
     const inner = innerRef.current
-    if (!parent || !inner) return
-    const observer = new ResizeObserver(() => {
-      if (!stuckRef.current) return
-      parent.scrollTop = parent.scrollHeight
-    })
+    if (!hasTranscript || !parent || !inner) return
+    const pinLatest = () => {
+      if (stuckRef.current) parent.scrollTop = parent.scrollHeight
+    }
+    pinLatest()
+    const observer = new ResizeObserver(pinLatest)
     observer.observe(inner)
     return () => observer.disconnect()
-  }, [channelId])
+  }, [channelId, hasTranscript])
 
   const lastPendingKey = pendingList.at(-1)?.key
   const seenPendingKey = useRef(lastPendingKey)
@@ -337,7 +347,7 @@ export function MessageList({
                   key={row.key}
                   data-index={item.index}
                   ref={virtualizer.measureElement}
-                  className={cx("absolute left-0 top-0 w-full px-3 md:px-4", grouped ? "py-0.5" : row.kind === "day" || row.kind === "new" ? "py-1" : "pb-0.5 pt-1.5")}
+                  className={cx("chat-transcript-row absolute inset-x-0 top-0 w-full px-3 md:px-4", grouped ? "py-0.5" : row.kind === "day" || row.kind === "new" ? "py-1" : "pb-0.5 pt-1.5")}
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   {row.kind === "message" && (
@@ -493,10 +503,10 @@ const MessageRow = memo(function MessageRow({
       </div>
       <div className={cx("min-w-0 flex-1", mine && "max-sm:flex max-sm:flex-col max-sm:items-end")}>
         {!grouped && (
-          <header className={cx("flex items-baseline gap-2 md:pr-40", mine && "max-sm:hidden")}>
-            {author ? <button type="button" onClick={() => openProfile(author.handle)} className="rounded text-[13px] font-semibold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{authorName}</button> : <p className="text-[13px] font-semibold">{authorName}</p>}
-            <time className="font-mono text-[11px] text-faint" dateTime={message.created_at} title={new Date(message.created_at).toLocaleString()}>
-              {time}
+          <header className={cx("flex flex-wrap items-baseline gap-x-2 gap-y-0.5 md:pr-40", mine && "max-sm:justify-end")}>
+            {author ? <button type="button" onClick={() => openProfile(author.handle)} className={cx("rounded text-[13px] font-semibold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent", mine && "max-sm:hidden")}>{authorName}</button> : <p className="text-[13px] font-semibold">{authorName}</p>}
+            <time className="text-[11px] text-faint" dateTime={message.created_at} title={new Date(message.created_at).toLocaleString()}>
+              {displayTimestamp(message.created_at)}
             </time>
             {message.edited_at && <span className="text-[11px] text-faint">edited</span>}
             {pinned && <span className="text-[11px] font-medium text-accent">Pinned</span>}

@@ -141,6 +141,10 @@ const channelRoute = createRoute({
           queryFn: () => api.channels(),
         }),
         context.queryClient.ensureQueryData({
+          queryKey: qk.org,
+          queryFn: () => api.org(),
+        }),
+        context.queryClient.ensureQueryData({
           queryKey: qk.lanes,
           queryFn: () => api.lanes(),
         }),

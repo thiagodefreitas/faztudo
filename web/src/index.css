@@ -496,7 +496,8 @@ html:fullscreen [data-office-page] {
 }
 
 /* The studio chrome uses the colors of the room's windows and desk lights. */
-.office-studio {
+.office-studio,
+html.dark .workspace-chat {
   color-scheme: dark;
   --color-canvas: #101822;
   --color-surface: #182430;
@@ -518,6 +519,117 @@ html:fullscreen [data-office-page] {
   --office-rail-width: clamp(17.5rem, 24vw, 23rem);
   --office-gutter: clamp(0.625rem, 1.4vw, 1.375rem);
   color: var(--color-ink);
+}
+
+.workspace-chat {
+  --chat-surface: #f9fcfd;
+  --chat-frame: #c9d8de;
+  --chat-gutter: clamp(0.625rem, 1.4vw, 1.375rem);
+  background: radial-gradient(ellipse at 32% 0, #e0ecef, transparent 62%), #edf3f5;
+}
+
+html.dark .workspace-chat {
+  --chat-surface: #182430;
+  --chat-frame: #3c5161;
+  background: radial-gradient(ellipse at 36% 0, #263d4a, transparent 62%), var(--color-canvas);
+}
+
+.chat-workspace {
+  padding: 0.6rem var(--chat-gutter) var(--chat-gutter);
+}
+
+.chat-channel {
+  container: chat-channel / inline-size;
+  overflow: clip;
+  border: 1px solid var(--chat-frame);
+  border-radius: 1rem;
+  background: var(--color-canvas);
+  box-shadow: var(--shadow-md);
+}
+
+.chat-workspace > aside {
+  overflow: clip;
+  border: 1px solid var(--chat-frame);
+  border-radius: 1rem;
+}
+
+.chat-channel-header {
+  background: var(--chat-surface);
+}
+
+@container chat-channel (width < 58rem) {
+  .chat-channel-meta {
+    display: none;
+  }
+}
+
+@container chat-channel (width < 43rem) {
+  .chat-channel-actions {
+    display: none;
+  }
+
+  .chat-channel-menu {
+    display: inline-flex;
+  }
+}
+
+.chat-channel-title {
+  color: var(--color-ink);
+  font-size: clamp(0.95rem, 1.35vw, 1.25rem);
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.chat-office-link {
+  border-color: color-mix(in srgb, var(--color-accent) 48%, var(--color-line));
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.chat-office-link:hover {
+  border-color: var(--color-accent);
+}
+
+.chat-channel-filters {
+  border-top: 1px solid var(--color-line);
+  background: var(--chat-surface);
+}
+
+.chat-channel [data-testid="transcript"] {
+  overscroll-behavior-y: contain;
+}
+
+.chat-channel .chat-transcript-row {
+  max-width: 76rem;
+  margin-inline: auto;
+}
+
+.chat-channel .chat-channel-composer {
+  border-top: 1px solid var(--color-line);
+  background: var(--chat-surface);
+}
+
+.chat-channel-composer > div,
+.chat-channel-composer > p {
+  max-width: 74rem;
+  margin-inline: auto;
+}
+
+@media (width < 48rem) {
+  .chat-workspace {
+    padding: 0;
+  }
+
+  .chat-channel,
+  .chat-workspace > aside {
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .chat-channel-title {
+    font-size: 1rem;
+  }
 }
 
 .office-studio-page {

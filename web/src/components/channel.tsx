@@ -210,19 +210,19 @@ export function ChannelPage() {
   const membersLabel = `${others} ${others === 1 ? "member" : "members"}${defaultAgent ? `, default @${defaultAgent.handle}` : ""}`
 
   return (
-    <div className="flex min-h-0 flex-1">
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 px-3 py-2 max-md:pt-3 md:gap-3 md:border-b md:border-line">
+    <div className="chat-workspace flex min-h-0 flex-1 gap-3">
+      <section className="chat-channel flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="chat-channel-header flex shrink-0 items-center gap-2 px-3 py-2.5 md:gap-3 md:px-4">
           <Link
             to="/"
             aria-label="Back to chats"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm md:hidden"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink shadow-sm md:hidden"
           >
             <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="m12 4-6 6 6 6" />
             </svg>
           </Link>
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-md:h-10 max-md:rounded-full max-md:border max-md:border-line max-md:bg-surface max-md:px-3 max-md:shadow-sm">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {direct && peer ? (
               peer.kind === "human" ? <HumanAvatar member={peer} /> : <AgentAvatar member={peer} size={28} decorative />
             ) : (
@@ -237,7 +237,7 @@ export function ChannelPage() {
               </button>
             )}
             <div className="min-w-0 flex-1">
-              <h1 className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
+              <h1 className="chat-channel-title flex min-w-0 items-center gap-2 font-semibold">
                 <span className="truncate">
                   <span className="text-faint">{direct ? "@ " : "# "}</span>
                   {title}
@@ -264,7 +264,7 @@ export function ChannelPage() {
             <button
               type="button"
               onClick={() => setMembersOpen(true)}
-              className="hidden min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-sidebar hover:text-ink sm:flex"
+              className="chat-channel-meta hidden min-h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted hover:bg-sidebar hover:text-ink lg:flex"
               title="Members"
             aria-label={`Members: ${membersLabel}`}
             >
@@ -275,13 +275,26 @@ export function ChannelPage() {
           )}
           {channel.repo_path && (
             <p
-              className="hidden max-w-48 shrink-0 truncate font-mono text-[12px] text-faint sm:block"
+              className="chat-channel-meta hidden max-w-40 shrink-0 truncate rounded-md border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-muted xl:block"
               title={channel.repo_path}
             >
               {repoName(channel.repo_path)}
             </p>
           )}
-          <div className="hidden shrink-0 items-center gap-1 md:flex">
+          <Link
+            to="/office"
+            search={project ? { project: project.handle } : {}}
+            aria-label="Open Office"
+            title="Open Office"
+            className="chat-office-link inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-semibold md:min-h-8"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+              <rect x="3" y="3" width="14" height="14" rx="2" />
+              <path d="M3 9h14M9 3v6m4 0v8" />
+            </svg>
+            <span className="hidden sm:inline">Office</span>
+          </Link>
+          <div className="chat-channel-actions hidden shrink-0 items-center gap-1 md:flex">
             <button type="button" aria-label="Search messages" title="Search messages (Ctrl+Shift+F)" onClick={() => window.dispatchEvent(new Event(OPEN_SEARCH_EVENT))} className={HEADER_ICON}>
               <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
                 <circle cx="9" cy="9" r="5" />
@@ -324,7 +337,7 @@ export function ChannelPage() {
             onClick={() => setSettingsOpen(true)}
             aria-keyshortcuts="Control+Comma Meta+Comma"
             title="Channel settings (Ctrl+, or Cmd+,)"
-            className="hidden min-h-8 shrink-0 rounded-md border border-line px-3 text-[12px] hover:bg-sidebar md:block"
+            className="chat-channel-actions hidden min-h-8 shrink-0 rounded-md border border-line px-3 text-[12px] hover:bg-sidebar md:block"
           >
             Settings <kbd className="ml-1 hidden font-mono text-[11px] text-faint sm:inline">Ctrl+,</kbd>
           </button>
@@ -332,7 +345,7 @@ export function ChannelPage() {
             <Menu.Trigger
               aria-label="More"
               title="More channel actions"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink shadow-sm md:hidden"
+              className="chat-channel-menu inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink shadow-sm md:hidden"
             >
               <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true" fill="currentColor">
                 <circle cx="4.5" cy="10" r="1.6" />
@@ -378,7 +391,9 @@ export function ChannelPage() {
           <ChannelSettingsDialog channel={channel} agents={agents} open={settingsOpen} onOpenChange={setSettingsOpen} />
           <MembersPanel channel={channel} open={membersOpen} onOpenChange={setMembersOpen} />
         </header>
-        <FilterChips value={filter} onChange={(value) => setFilterState({ id: channelId, value })} />
+        <div className="chat-channel-filters">
+          <FilterChips value={filter} onChange={(value) => setFilterState({ id: channelId, value })} />
+        </div>
         {/* Sibling keys must differ: React leaves duplicate-keyed siblings
             behind on a channel switch, stacking old transcripts. */}
         <ActivityStrip
@@ -415,6 +430,7 @@ export function ChannelPage() {
           }}
           channelName={channel.name}
           attach
+          className="chat-channel-composer"
           draftKey={channelId}
           autoFocus
           suggestion={suggestion?.channelId === channelId ? suggestion : undefined}

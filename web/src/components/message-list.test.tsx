@@ -51,12 +51,12 @@ const reviewer: Member = {
 function renderList(
   messages: Message[] = [],
   replies: Message[] = [],
-  extra: { pinned?: string[]; focusId?: string; onOpenThread?: (message: Message) => void; onSuggestion?: (text: string) => void; notices?: NoticeItem[]; filter?: ChatFilter } = {},
+  extra: { pinned?: string[]; focusId?: string; onOpenThread?: (message: Message) => void; onSuggestion?: (text: string) => void; notices?: NoticeItem[]; filter?: ChatFilter; cold?: boolean } = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(qk.messages("c1"), messages)
+  if (!extra.cold) client.setQueryData(qk.messages("c1"), messages)
   client.setQueryData(
     qk.messagePins("c1"),
     (extra.pinned ?? []).map((id) => ({
@@ -339,6 +339,26 @@ describe("MessageList", () => {
     const jump = await screen.findByRole("button", { name: "Jump to latest (1 new)" })
     await userEvent.click(jump)
     expect(screen.queryByRole("button", { name: /Jump to latest/ })).not.toBeInTheDocument()
+  })
+
+  it("pins a cold transcript after the message request resolves over cached notices", async () => {
+    let deliver!: (messages: Message[]) => void
+    const fetchMessages = vi.spyOn(api, "messages").mockReturnValue(new Promise((resolve) => { deliver = resolve }))
+    try {
+      renderList([], [], {
+        cold: true,
+        notices: [{ id: "n1", channel_id: "c1", ts: "2004-01-03T10:00:00Z", level: "info", text: "Cached notice" }],
+      })
+      expect(screen.getByText("Loading messages")).toBeVisible()
+      const transcript = screen.getByTestId("transcript")
+      Object.defineProperty(transcript, "scrollHeight", { configurable: true, value: 500 })
+      deliver([message("recent", coder, "2004-01-04T10:00:00Z", "Historical reply")])
+      const row = (await screen.findByText("Historical reply")).closest("article")!
+      expect(row.querySelector("time")).toHaveTextContent("2004")
+      expect(transcript.scrollTop).toBe(500)
+    } finally {
+      fetchMessages.mockRestore()
+    }
   })
 
   it("pins growing rows at the bottom but leaves a scrolled-up reader alone", () => {

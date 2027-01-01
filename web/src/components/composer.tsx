@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react"
+import { cx } from "../lib/cx"
 import { ApiError, api } from "../api/client"
 import { formatSize } from "../lib/files"
 import { appendDictation } from "../lib/dictation"
@@ -77,6 +78,7 @@ export function Composer({
   memberIds,
   onAddMember,
   projectTeam,
+  className,
 }: {
   members: Member[]
   channelName: string
@@ -98,6 +100,7 @@ export function Composer({
   memberIds?: string[]
   onAddMember?: (member: Member) => Promise<void>
   projectTeam?: { name: string; agentIds: ReadonlySet<string> } | undefined
+  className?: string
 }) {
   const listId = useId()
   const [text, setText] = useState(() => readDraft(draftKey))
@@ -311,7 +314,7 @@ export function Composer({
 
   return (
     <form
-      className="shrink-0 px-3 pb-3 pt-2 md:bg-surface md:px-4"
+      className={cx("shrink-0 px-3 pb-3 pt-2 md:bg-surface md:px-4", className)}
       onSubmit={(event) => {
         event.preventDefault()
         send()
